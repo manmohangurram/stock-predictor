@@ -184,8 +184,10 @@ commit in the same PR. The tag is cut on the merge commit afterwards, which cost
 change therefore costs one CI run, not two.
 
 **Never commit straight to `main`.** Every piece of work — a fix, a page, a migration — lands as a
-pull request that passes the gates below. Open the PR as soon as the first commit exists, so CI runs
-early rather than after the whole thing is written.
+pull request that passes the gates below. Open the PR as a **draft** the moment the first commit
+exists: a draft costs no CI minutes, and marking it ready runs the gates once, on the change as it
+actually is. CI triggers on `ready_for_review`, not on every commit (`.github/workflows/ci.yml`); a
+fix pushed after that point needs `gh pr ready` again, or `gh workflow run CI`.
 
 **A stack is for a large feature, and only when each slice can be reviewed alone** — a schema
 rebuild followed by a page that depends on it, not a two-file fix. Three slices is the usual ceiling;
@@ -218,8 +220,8 @@ Before a release, **the browser flows must pass**: `docs/testing/flows.md` is th
 page, every control, what it must do — and it is walked with the Chrome DevTools MCP against a
 throwaway database. CI does not run it (it needs a browser); a release is not cut until it is green.
 
-**Every push runs build, fmt and audit** — not only a release. They are cheap, and a red one is
-always cheaper to fix now than after it lands.
+**Every offered change runs build, fmt and audit** — not only a release, and not on every commit
+into a draft. They are cheap, and a red one is always cheaper to fix now than after it lands.
 
 ```sh
 go build ./...                               # must compile
