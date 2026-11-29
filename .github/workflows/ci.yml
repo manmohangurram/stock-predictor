@@ -1,15 +1,14 @@
 name: CI
 
-# Merge gate. Runs when a pull request is offered for review, and on pushes to main — not on every
-# commit into a draft PR. Open the PR as a draft (`gh pr create --draft`) and marking it ready is the
-# one run it costs; a fix pushed afterwards needs `gh pr ready` again or `gh workflow run CI`. The
-# gates themselves are the ones AGENTS.md lists: the Go backend builds, vets, is gofmt-clean and
-# passes its tests (no network), and the front end's tests and production build run.
+# Merge gate. Runs when a pull request is offered for review, and only then — not on every commit
+# into a draft, and not again on main after the merge. The tree that lands is the tree that was
+# tested, because the branch is updated from main before the merge (AGENTS.md). Open the PR as a
+# draft (`gh pr create --draft`) and marking it ready is the one run it costs. The gates are the ones
+# AGENTS.md lists: the Go backend builds, vets, is gofmt-clean and passes its tests (no network), and
+# the front end's tests and production build run.
 on:
   pull_request:
     types: [opened, reopened, ready_for_review]
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
