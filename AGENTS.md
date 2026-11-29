@@ -189,6 +189,11 @@ exists: a draft costs no CI minutes, and marking it ready runs the gates once, o
 actually is. CI triggers on `ready_for_review`, not on every commit (`.github/workflows/ci.yml`); a
 fix pushed after that point needs `gh pr ready` again, or `gh workflow run CI`.
 
+**CI does not run on `main` after the merge, so the branch must be current before it merges.** Run
+`gh pr update-branch` (or rebase) first: with the branch up to date, the merge commit's tree is the
+tree CI last tested. If that updated the branch, mark the PR ready again — the combined tree has not
+been tested yet, and that run is the whole point of the rule.
+
 **A stack is for a large feature, and only when each slice can be reviewed alone** — a schema
 rebuild followed by a page that depends on it, not a two-file fix. Three slices is the usual ceiling;
 if a slice cannot be explained in one sentence, fold it back into its neighbour. The tool is
