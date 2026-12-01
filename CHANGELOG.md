@@ -1,4 +1,4 @@
-## v1.2.1
+## v1.3.0
 
 The decision queue has its own endpoint and a cursor, each purse can be self-funded for its own
 window, and the plan weighs the book at the price it has when it is asked.
