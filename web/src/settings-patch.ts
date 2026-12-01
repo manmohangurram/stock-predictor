@@ -34,6 +34,20 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
           trading_budget: num(values.trading_budget),
           mf_budget: num(values.mf_budget),
           currency: text(values.currency),
+          pause: {
+            reason: text(values.pause_reason),
+            purses: {
+              stock: {
+                from: text(values.pause_stock_from),
+                to: text(values.pause_stock_to),
+              },
+              mf: { from: text(values.pause_mf_from), to: text(values.pause_mf_to) },
+              trade: {
+                from: text(values.pause_trade_from),
+                to: text(values.pause_trade_to),
+              },
+            },
+          },
         },
       };
     case "risk":
@@ -106,6 +120,13 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
         mf_budget: String(Math.round(s.mf_budget)),
         trading_budget: String(Math.round(s.trading_budget)),
         currency: s.currency,
+        pause_reason: s.pause.reason,
+        pause_stock_from: s.pause.purses.stock.from,
+        pause_stock_to: s.pause.purses.stock.to,
+        pause_mf_from: s.pause.purses.mf.from,
+        pause_mf_to: s.pause.purses.mf.to,
+        pause_trade_from: s.pause.purses.trade.from,
+        pause_trade_to: s.pause.purses.trade.to,
       };
     case "risk":
       for (const mode of ["long", "trade"] as const) {

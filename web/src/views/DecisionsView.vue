@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
  * The review queue: every decision in its own tab, beside the book it would change. Horizon and
- * status are filters on the same list — a plan is one `plan_id`, and every leg posts together.
+ * status are filters on the endpoint — the server pages the queue, counts what is behind each tab
+ * and answers 304 while nothing changed. A plan is one `plan_id`, and every leg posts together.
  *
- * Both purses are fetched so "All" can show long and short decisions at once; each card quotes the
- * purse its own horizon would spend from.
+ * Each card quotes the purse its own horizon would spend from: a fund plan spends the fund purse
+ * whatever the tab says.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { api, type Dashboard, type Mode, type SignalRow } from "../api";
-import { money } from "../format";
-import { debitOf } from "../lib/decision";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { api, type DecisionPage, type Mode, type SignalRow } from "../api";
+import { money, histDate } from "../format";
 import { ClipboardList } from "lucide-vue-next";
 import DecisionCard from "../components/DecisionCard.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
@@ -24,14 +24,17 @@ interface Decision {
     plan: boolean;
 }
 
-const data = ref<{ long: Dashboard | null; trade: Dashboard | null }>({
-    long: null,
-    trade: null,
-});
+const PAGE = 25;
+
+const page = ref<DecisionPage | null>(null);
+const rows = ref<SignalRow[]>([]);
 const error = ref("");
 const loaded = ref(false);
+const more = ref(false);
 const horizon = ref<Horizon>("all");
 const status = ref<Status>("pending");
+let cursor: string | null = null;
+let etag: string | null = null;
 
 const HORIZONS: { id: Horizon; label: string }[] = [
     { id: "all", label: "All" },
@@ -40,7 +43,7 @@ const HORIZONS: { id: Horizon; label: string }[] = [
 ];
 
 /** A plan's legs share one `plan_id`; the newest leg decides where the plan sits in the queue. */
-function group(rows: SignalRow[], mode: Mode): Decision[] {
+function group(rows: SignalRow[]): Decision[] {
     const sorted = [...rows].sort((a, b) => (a.id < b.id ? 1 : -1));
     const plans = new Map<string, SignalRow[]>();
     for (const s of sorted) {
@@ -55,41 +58,36 @@ function group(rows: SignalRow[], mode: Mode): Decision[] {
             const legs = [...plans.get(s.plan_id)!].sort(
                 (a, b) => (a.action === "SELL" ? -1 : 1) - (b.action === "SELL" ? -1 : 1),
             );
-            out.push({ key: s.plan_id, legs, mode, plan: true });
+            out.push({ key: s.plan_id, legs, mode: legs[0].mode, plan: true });
             continue;
         }
-        out.push({ key: s.id, legs: [s], mode, plan: false });
+        out.push({ key: s.id, legs: [s], mode: s.mode, plan: false });
     }
     return out;
 }
 
-const all = computed<Decision[]>(() => {
-    const rows = [
-        ...group(data.value.long?.signals ?? [], "long"),
-        ...group(data.value.trade?.signals ?? [], "trade"),
-    ];
-    return rows.sort((a, b) => (a.legs[0].id < b.legs[0].id ? 1 : -1));
-});
+const shown = computed(() => group(rows.value));
 
-const inHorizon = computed(() =>
-    horizon.value === "all" ? all.value : all.value.filter((d) => d.mode === horizon.value),
+const counts = computed<Record<Status, number>>(
+    () => page.value?.counts ?? { pending: 0, approved: 0, rejected: 0 },
 );
 
-const counts = computed(() => {
-    const c: Record<Status, number> = { pending: 0, approved: 0, rejected: 0 };
-    for (const d of inHorizon.value) c[d.legs[0].status] += 1;
-    return c;
+const sub = computed(() => {
+    if (!loaded.value) return "Reading the queue…";
+    const n = counts.value.pending;
+    return n === 0
+        ? "Nothing is waiting on you"
+        : `${n} waiting · ${money(page.value?.needed ?? 0)} needed`;
 });
 
-const shown = computed(() => inHorizon.value.filter((d) => d.legs[0].status === status.value));
+const isFundDecision = (d: Decision): boolean =>
+    d.legs[0].plan_scope === "fund" || d.legs[0].class === "mutual_fund";
 
-const waiting = computed(() =>
-    inHorizon.value
-        .filter((d) => d.legs[0].status === "pending")
-        .reduce((n, d) => n + debitOf(d.legs), 0),
-);
-
-const freeFor = (mode: Mode): number => data.value[mode]?.available ?? 0;
+const freeFor = (d: Decision): number => {
+    const a = page.value?.available;
+    if (!a) return 0;
+    return isFundDecision(d) ? a.fund : d.mode === "trade" ? a.trade : a.stock;
+};
 
 const FILTERS: { id: Status; label: string }[] = [
     { id: "pending", label: "Pending" },
@@ -97,10 +95,25 @@ const FILTERS: { id: Status; label: string }[] = [
     { id: "rejected", label: "Rejected" },
 ];
 
-const sub = computed(() => {
-    if (!loaded.value) return "Reading the queue…";
-    const n = counts.value.pending;
-    return n === 0 ? "Nothing is waiting on you" : `${n} waiting · ${money(waiting.value)} needed`;
+const PURSE_LABEL: Record<string, string> = {
+    stock: "long-term stocks",
+    mf: "mutual funds",
+    trade: "short-term",
+};
+
+/** Each purse has its own window; the band names only the ones this tab shows, with its end date. */
+const pausedPurses = computed<{ id: string; label: string; to: string }[]>(() => {
+    const pause = page.value?.pause;
+    if (!pause?.active) return [];
+    const order: ("stock" | "mf" | "trade")[] =
+        horizon.value === "trade"
+            ? ["trade"]
+            : horizon.value === "long"
+              ? ["stock", "mf"]
+              : ["stock", "mf", "trade"];
+    return order
+        .filter((p) => pause.purses?.[p]?.active)
+        .map((p) => ({ id: p, label: PURSE_LABEL[p], to: pause.purses[p].to }));
 });
 
 const emptyText = computed(() =>
@@ -111,13 +124,21 @@ const emptyText = computed(() =>
           : "Nothing rejected yet.",
 );
 
+/** The first page, after a filter change. A filter is a different question, so it asks again. */
 async function load(): Promise<void> {
+    cursor = null;
+    etag = null;
     try {
-        const [long, trade] = await Promise.all([
-            api.dashboard("long", "all"),
-            api.dashboard("trade", "all"),
-        ]);
-        data.value = { long, trade };
+        const res = await api.decisions({
+            status: status.value,
+            mode: horizon.value,
+            limit: PAGE,
+        });
+        const data = res.data!;
+        page.value = data;
+        etag = res.etag ?? null;
+        rows.value = data.rows;
+        cursor = data.next_cursor;
         error.value = "";
     } catch (e) {
         error.value = String(e);
@@ -126,10 +147,59 @@ async function load(): Promise<void> {
     }
 }
 
+/** The quiet poll: the same question again, answered 304 when nothing moved. */
+async function refresh(): Promise<void> {
+    if (rows.value.length > PAGE) return;
+    try {
+        const res = await api.decisions({
+            status: status.value,
+            mode: horizon.value,
+            limit: PAGE,
+            etag,
+        });
+        if (res.notModified) return;
+        const data = res.data!;
+        page.value = data;
+        etag = res.etag ?? null;
+        rows.value = data.rows;
+        cursor = data.next_cursor;
+        error.value = "";
+    } catch (e) {
+        error.value = String(e);
+    }
+}
+
+async function loadMore(): Promise<void> {
+    if (!cursor || more.value) return;
+    more.value = true;
+    try {
+        const res = await api.decisions({
+            status: status.value,
+            mode: horizon.value,
+            limit: PAGE,
+            cursor,
+        });
+        const data = res.data!;
+        page.value = data;
+        rows.value = [...rows.value, ...data.rows];
+        cursor = data.next_cursor;
+        error.value = "";
+    } catch (e) {
+        error.value = String(e);
+    } finally {
+        more.value = false;
+    }
+}
+
+watch([horizon, status], () => {
+    loaded.value = false;
+    void load();
+});
+
 let timer: number | undefined;
 onMounted(async () => {
     await load();
-    timer = window.setInterval(() => void load(), 60_000);
+    timer = window.setInterval(() => void refresh(), 60_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
 </script>
@@ -163,6 +233,18 @@ onBeforeUnmount(() => window.clearInterval(timer));
             </div>
         </header>
 
+        <div v-if="pausedPurses.length" class="pause-band">
+            <b>Self-funded</b>
+            <span>
+                <template v-for="(p, i) in pausedPurses" :key="p.id">
+                    <template v-if="i"> · </template>
+                    {{ p.label }} until {{ histDate(p.to) }}
+                </template>
+                — no new money, a buy must be paid for by a sale.
+                <template v-if="page?.pause.reason"> {{ page.pause.reason }}.</template>
+            </span>
+        </div>
+
         <div class="filters">
             <div class="dseg" role="group" aria-label="Status">
                 <button
@@ -185,9 +267,15 @@ onBeforeUnmount(() => window.clearInterval(timer));
             :legs="d.legs"
             :plan="d.plan"
             :mode="d.mode"
-            :free="freeFor(d.mode)"
+            :free="freeFor(d)"
             @reload="load()"
         />
+
+        <div v-if="cursor" class="more-row">
+            <button class="d-btn d-btn-sm" type="button" :disabled="more" @click="loadMore()">
+                {{ more ? "Loading…" : "Load older" }}
+            </button>
+        </div>
 
         <AppEmpty
             v-if="loaded && !shown.length"
@@ -215,6 +303,30 @@ onBeforeUnmount(() => window.clearInterval(timer));
     font-size: 11px;
     color: var(--ink-tertiary);
 }
+.pause-band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    border: 1px solid var(--rule-subtle);
+    border-left: 3px solid var(--stamp-amber);
+    border-radius: var(--radius-card);
+    background: var(--paper-raised);
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    font-size: 13px;
+}
+.pause-band b {
+    font-weight: 600;
+}
+.pause-band span {
+    color: var(--ink-secondary);
+}
+.more-row {
+    display: flex;
+    justify-content: center;
+    padding: 16px 0 4px;
+}
 .empty-note {
     padding: 18px 14px;
     margin: 0;
@@ -239,6 +351,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
     }
     .filters-note {
         display: none;
+    }
+    .pause-band {
+        font-size: 12px;
+        padding: 8px 12px;
     }
     .pg .pg-eyebrow {
         display: none;

@@ -30,6 +30,94 @@ const proxyStatus = ref("");
 const busy = ref(false);
 const activeKeys = ref(0);
 
+const PAUSES = [
+    { id: "stock", from: "pause_stock_from", to: "pause_stock_to", label: "Long-term stocks" },
+    { id: "mf", from: "pause_mf_from", to: "pause_mf_to", label: "Mutual funds" },
+    { id: "trade", from: "pause_trade_from", to: "pause_trade_to", label: "Short-term" },
+] as const;
+
+const PRESETS = [
+    { id: "week", label: "1 week" },
+    { id: "month", label: "1 month" },
+    { id: "two", label: "2 months" },
+    { id: "custom", label: "Custom" },
+] as const;
+
+type Preset = (typeof PRESETS)[number]["id"] | null;
+
+const isoDay = (d: Date): string =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const todayISO = (): string => isoDay(new Date());
+
+const addDays = (day: string, n: number): string => {
+    const d = new Date(`${day}T00:00:00`);
+    d.setDate(d.getDate() + n);
+    return isoDay(d);
+};
+
+const addMonths = (day: string, n: number): string => {
+    const d = new Date(`${day}T00:00:00`);
+    d.setMonth(d.getMonth() + n);
+    return isoDay(d);
+};
+
+/** The span the stored dates describe; a pair that matches no preset is Custom. */
+function presetOf(from: string, to: string): Preset {
+    if (!from || !to) return null;
+    if (to === addDays(from, 7)) return "week";
+    if (to === addMonths(from, 1)) return "month";
+    if (to === addMonths(from, 2)) return "two";
+    return "custom";
+}
+
+const purseOn = (p: (typeof PAUSES)[number]): boolean => Boolean(values[p.from] && values[p.to]);
+
+/** The date inputs stay open after Custom is chosen, even while the dates still match a span. */
+const customOpen = ref<Record<string, boolean>>({});
+
+const showDates = (p: (typeof PAUSES)[number]): boolean =>
+    presetOf(values[p.from] ?? "", values[p.to] ?? "") === "custom" ||
+    customOpen.value[p.id] === true;
+
+function chipOn(p: (typeof PAUSES)[number], id: (typeof PRESETS)[number]["id"]): boolean {
+    if (id === "custom") return showDates(p);
+    return !customOpen.value[p.id] && presetOf(values[p.from] ?? "", values[p.to] ?? "") === id;
+}
+
+function togglePurse(p: (typeof PAUSES)[number], on: boolean): void {
+    customOpen.value[p.id] = false;
+    if (!on) {
+        values[p.from] = "";
+        values[p.to] = "";
+        return;
+    }
+    const start = todayISO();
+    values[p.from] = start;
+    values[p.to] = addDays(start, 7);
+}
+
+function choosePreset(p: (typeof PAUSES)[number], preset: (typeof PRESETS)[number]["id"]): void {
+    if (preset === "custom") {
+        customOpen.value[p.id] = true;
+        if (!values[p.from] || !values[p.to]) {
+            const start = todayISO();
+            values[p.from] = start;
+            values[p.to] = addDays(start, 7);
+        }
+        return;
+    }
+    customOpen.value[p.id] = false;
+    const start = values[p.from] || todayISO();
+    values[p.from] = start;
+    values[p.to] =
+        preset === "week"
+            ? addDays(start, 7)
+            : preset === "month"
+              ? addMonths(start, 1)
+              : addMonths(start, 2);
+}
+
 const TABS: { id: Tab; title: string; card: string; lede: string }[] = [
     {
         id: "money",
@@ -82,6 +170,7 @@ function seedTab(): void {
     for (const k of Object.keys(values)) delete values[k];
     Object.assign(values, seeded);
     saved.value = { ...seeded };
+    customOpen.value = {};
     status.value = "";
 }
 
@@ -259,6 +348,82 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                         }}
                                     </p>
                                 </div>
+                                <div class="field wide">
+                                    <span class="lbl">Self-funded windows</span>
+                                    <div class="pause-rows">
+                                        <div v-for="p in PAUSES" :key="p.id" class="pause-row">
+                                            <div class="pause-head">
+                                                <span class="pause-name">{{ p.label }}</span>
+                                                <label class="switch">
+                                                    <input
+                                                        type="checkbox"
+                                                        :checked="purseOn(p)"
+                                                        :aria-label="`${p.label}: self-funded`"
+                                                        @change="
+                                                            togglePurse(
+                                                                p,
+                                                                ($event.target as HTMLInputElement)
+                                                                    .checked,
+                                                            )
+                                                        "
+                                                    />
+                                                    <span class="switch-track">
+                                                        <span class="switch-thumb"></span>
+                                                    </span>
+                                                </label>
+                                            </div>
+                                            <div v-if="purseOn(p)" class="pause-choice">
+                                                <div
+                                                    class="dseg"
+                                                    role="group"
+                                                    :aria-label="`${p.label} window`"
+                                                >
+                                                    <button
+                                                        v-for="c in PRESETS"
+                                                        :key="c.id"
+                                                        type="button"
+                                                        :class="{
+                                                            on: chipOn(p, c.id),
+                                                        }"
+                                                        :aria-pressed="chipOn(p, c.id)"
+                                                        @click="choosePreset(p, c.id)"
+                                                    >
+                                                        {{ c.label }}
+                                                    </button>
+                                                </div>
+                                                <div v-if="showDates(p)" class="pause-dates">
+                                                    <label>
+                                                        From
+                                                        <input
+                                                            type="date"
+                                                            v-model="values[p.from]"
+                                                            :aria-label="`${p.label}: self-funded from`"
+                                                        />
+                                                    </label>
+                                                    <label>
+                                                        Until
+                                                        <input
+                                                            type="date"
+                                                            v-model="values[p.to]"
+                                                            :aria-label="`${p.label}: self-funded until`"
+                                                        />
+                                                    </label>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <p class="help">
+                                        A purse inside its window buys only with money its own sales
+                                        free. Switch it off and it keeps buying with its allowance.
+                                    </p>
+                                </div>
+                                <SettingField
+                                    id="pause_reason"
+                                    label="Pause note"
+                                    v-model="values.pause_reason"
+                                    placeholder="why these purses are self-funded"
+                                    help="Shown on the Decisions page while a window is open."
+                                />
                             </template>
 
                             <template v-else-if="tab === 'risk'">
@@ -537,3 +702,114 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
         </div>
     </template>
 </template>
+
+<style scoped>
+.pause-row {
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule-subtle);
+}
+.pause-row:last-child {
+    border-bottom: 0;
+}
+.pause-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.pause-name {
+    font-size: 13px;
+    font-weight: 500;
+}
+.pause-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+}
+.pause-dates {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--ink-tertiary);
+}
+.pause-dates label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.formcard .field .pause-dates input {
+    width: auto;
+    max-width: 150px;
+}
+.switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    user-select: none;
+}
+.switch input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+.switch-track {
+    position: relative;
+    width: 34px;
+    height: 18px;
+    flex: 0 0 auto;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--rule-strong);
+    background: var(--paper-inset);
+    transition: background 0.15s ease;
+}
+.switch-thumb {
+    position: absolute;
+    top: 1px;
+    left: 1px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--paper-raised);
+    border: 1px solid var(--rule-strong);
+    transition: transform 0.15s ease;
+}
+.switch input:checked + .switch-track {
+    background: var(--ink);
+    border-color: var(--ink);
+}
+.switch input:checked + .switch-track .switch-thumb {
+    transform: translateX(16px);
+    background: var(--paper);
+    border-color: var(--ink);
+}
+.switch input:focus-visible + .switch-track {
+    outline: 2px solid var(--rule-focus);
+    outline-offset: 2px;
+}
+@media (max-width: 640px) {
+    .pause-head {
+        align-items: flex-start;
+    }
+    .pause-choice .dseg {
+        display: flex;
+        width: 100%;
+    }
+    .pause-choice .dseg button {
+        flex: 1;
+        padding: 6px 6px;
+        font-size: 11px;
+    }
+    .formcard .field .pause-dates input {
+        max-width: none;
+    }
+}
+</style>

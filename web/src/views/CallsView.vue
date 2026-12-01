@@ -10,7 +10,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ChevronRight, Inbox } from "lucide-vue-next";
-import { api, type CallRow, type RunRow, type ScheduledPrompt } from "../api";
+import { api, type CallRow, type ScheduledPrompt } from "../api";
 import { clock, dayTime, humanLabel, titleCase } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 import FilterMenu from "../components/ui/FilterMenu.vue";
@@ -32,7 +32,7 @@ const prompts = ref<ScheduledPrompt[]>([]);
 const now = ref(new Date().toISOString());
 const rows = ref<CallRow[]>([]);
 const loadedAt = ref<Date | null>(null);
-const runs = ref<RunRow[]>([]);
+const runsToday = ref(0);
 const facets = ref<{ prompts: string[]; calls: string[]; models: string[] }>({
     prompts: [],
     calls: [],
@@ -65,10 +65,6 @@ const tokens = computed(() =>
     rows.value.reduce((n, r) => n + (r.prompt_tokens ?? 0) + (r.completion_tokens ?? 0), 0),
 );
 const openReview = computed(() => rows.value.filter((r) => r.decision_status === "pending").length);
-const runsToday = computed(() => {
-    const today = new Date().toDateString();
-    return runs.value.filter((r) => new Date(r.started_at).toDateString() === today).length;
-});
 
 const tokenText = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
@@ -86,14 +82,14 @@ async function load(): Promise<void> {
             api.schedule(),
             api.callFacets(),
             api.calls(offset.value, limit.value, filters.value),
-            api.runs(50),
+            api.runs(1),
         ]);
         prompts.value = schedule.prompts;
         now.value = schedule.now;
         facets.value = f;
         rows.value = list.rows;
         total.value = list.total;
-        runs.value = log.runs;
+        runsToday.value = log.runs_today;
         running.value = log.running;
         loadedAt.value = new Date();
         error.value = "";
