@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/rules"
 )
 
 func decisionRows(t *testing.T, r *gin.Engine, path string) DecisionPage {
@@ -162,6 +163,36 @@ func TestTheQueueAnswers304UntilSomethingChanges(t *testing.T) {
 		map[string]string{"If-None-Match": etag})
 	if third != http.StatusOK {
 		t.Fatalf("a status change must move the tag, got %d", third)
+	}
+}
+
+func TestASavedPauseMovesTheQueueTag(t *testing.T) {
+	pool, r, _ := setup(t)
+	code, _, headers := getWithHeaders(t, r, "/api/decisions?mode=all&status=pending")
+	if code != http.StatusOK {
+		t.Fatalf("%d", code)
+	}
+	etag := headers.Get("ETag")
+	if etag == "" {
+		t.Fatal("no etag")
+	}
+	from, to := "2026-12-02", "2026-12-09"
+	if err := rules.SetPause(pool, rules.PausePatch{Purses: map[string]rules.PauseSpanPatch{
+		rules.PurseStock: {From: &from, To: &to},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ := getWithHeaders(t, r, "/api/decisions?mode=all&status=pending",
+		map[string]string{"If-None-Match": etag})
+	if code != http.StatusOK {
+		t.Fatalf("a saved pause must move the tag, got %d", code)
+	}
+	var page DecisionPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		t.Fatal(err)
+	}
+	if !page.Pause.Purses["stock"].Active {
+		t.Fatalf("the body it re-sent does not carry the pause: %+v", page.Pause)
 	}
 }
 
