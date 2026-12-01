@@ -24,16 +24,16 @@ interface Decision {
     plan: boolean;
 }
 
-const PAGE = 25;
-
 const page = ref<DecisionPage | null>(null);
 const rows = ref<SignalRow[]>([]);
 const error = ref("");
 const loaded = ref(false);
-const more = ref(false);
 const horizon = ref<Horizon>("all");
 const status = ref<Status>("pending");
-let cursor: string | null = null;
+const limit = ref(25);
+const pageIndex = ref(0);
+/** Where each page starts and the cursor that fetches it; the cursor cannot go backwards. */
+const marks = ref<{ cursor: string | null; start: number }[]>([{ cursor: null, start: 1 }]);
 let etag: string | null = null;
 
 const HORIZONS: { id: Horizon; label: string }[] = [
@@ -71,6 +71,14 @@ const shown = computed(() => group(rows.value));
 const counts = computed<Record<Status, number>>(
     () => page.value?.counts ?? { pending: 0, approved: 0, rejected: 0 },
 );
+
+const total = computed(() => counts.value[status.value]);
+
+const rangeText = computed(() => {
+    if (!rows.value.length) return "0 of 0";
+    const start = marks.value[pageIndex.value]?.start ?? 1;
+    return `Showing ${start}–${start + rows.value.length - 1} of ${total.value}`;
+});
 
 const sub = computed(() => {
     if (!loaded.value) return "Reading the queue…";
@@ -124,21 +132,36 @@ const emptyText = computed(() =>
           : "Nothing rejected yet.",
 );
 
-/** The first page, after a filter change. A filter is a different question, so it asks again. */
-async function load(): Promise<void> {
-    cursor = null;
+/** A filter is a different question, so it starts a new cursor chain at page one. */
+function reset(): void {
+    marks.value = [{ cursor: null, start: 1 }];
     etag = null;
+    loaded.value = false;
+    void load(0);
+}
+
+async function load(index = pageIndex.value): Promise<void> {
+    const mark = marks.value[index];
+    if (!mark) return;
+    pageIndex.value = index;
     try {
         const res = await api.decisions({
             status: status.value,
             mode: horizon.value,
-            limit: PAGE,
+            limit: limit.value,
+            cursor: mark.cursor,
+            etag: index === 0 ? etag : null,
         });
+        if (res.notModified) return;
         const data = res.data!;
         page.value = data;
-        etag = res.etag ?? null;
         rows.value = data.rows;
-        cursor = data.next_cursor;
+        if (index === 0) etag = res.etag ?? null;
+        const next = marks.value.slice(0, index + 1);
+        if (data.next_cursor) {
+            next.push({ cursor: data.next_cursor, start: mark.start + data.rows.length });
+        }
+        marks.value = next;
         error.value = "";
     } catch (e) {
         error.value = String(e);
@@ -147,14 +170,19 @@ async function load(): Promise<void> {
     }
 }
 
-/** The quiet poll: the same question again, answered 304 when nothing moved. */
+function pageSize(size: string): void {
+    limit.value = Number(size);
+    reset();
+}
+
+/** The quiet poll: page one only, answered 304 when nothing moved. */
 async function refresh(): Promise<void> {
-    if (rows.value.length > PAGE) return;
+    if (pageIndex.value !== 0) return;
     try {
         const res = await api.decisions({
             status: status.value,
             mode: horizon.value,
-            limit: PAGE,
+            limit: limit.value,
             etag,
         });
         if (res.notModified) return;
@@ -162,43 +190,22 @@ async function refresh(): Promise<void> {
         page.value = data;
         etag = res.etag ?? null;
         rows.value = data.rows;
-        cursor = data.next_cursor;
+        const next: { cursor: string | null; start: number }[] = [{ cursor: null, start: 1 }];
+        if (data.next_cursor) {
+            next.push({ cursor: data.next_cursor, start: 1 + data.rows.length });
+        }
+        marks.value = next;
         error.value = "";
     } catch (e) {
         error.value = String(e);
     }
 }
 
-async function loadMore(): Promise<void> {
-    if (!cursor || more.value) return;
-    more.value = true;
-    try {
-        const res = await api.decisions({
-            status: status.value,
-            mode: horizon.value,
-            limit: PAGE,
-            cursor,
-        });
-        const data = res.data!;
-        page.value = data;
-        rows.value = [...rows.value, ...data.rows];
-        cursor = data.next_cursor;
-        error.value = "";
-    } catch (e) {
-        error.value = String(e);
-    } finally {
-        more.value = false;
-    }
-}
-
-watch([horizon, status], () => {
-    loaded.value = false;
-    void load();
-});
+watch([horizon, status], reset);
 
 let timer: number | undefined;
 onMounted(async () => {
-    await load();
+    await load(0);
     timer = window.setInterval(() => void refresh(), 60_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
@@ -271,10 +278,34 @@ onBeforeUnmount(() => window.clearInterval(timer));
             @reload="load()"
         />
 
-        <div v-if="cursor" class="more-row">
-            <button class="d-btn d-btn-sm" type="button" :disabled="more" @click="loadMore()">
-                {{ more ? "Loading…" : "Load older" }}
-            </button>
+        <div v-if="rows.length && marks.length > 1" class="pager">
+            <span>{{ rangeText }}</span>
+            <span class="pg-right">
+                <select
+                    class="pg-size"
+                    :value="String(limit)"
+                    aria-label="Decisions per page"
+                    @change="pageSize(($event.target as HTMLSelectElement).value)"
+                >
+                    <option v-for="n in [25, 50, 100]" :key="n" :value="n">{{ n }}</option>
+                </select>
+                <button
+                    class="d-btn d-btn-sm"
+                    type="button"
+                    :disabled="pageIndex === 0"
+                    @click="load(pageIndex - 1)"
+                >
+                    Previous
+                </button>
+                <button
+                    class="d-btn d-btn-sm"
+                    type="button"
+                    :disabled="!marks[pageIndex + 1]"
+                    @click="load(pageIndex + 1)"
+                >
+                    Next
+                </button>
+            </span>
         </div>
 
         <AppEmpty
@@ -322,10 +353,30 @@ onBeforeUnmount(() => window.clearInterval(timer));
 .pause-band span {
     color: var(--ink-secondary);
 }
-.more-row {
+.pager {
     display: flex;
-    justify-content: center;
-    padding: 16px 0 4px;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+    border-top: 1px solid var(--rule-subtle);
+    background: var(--paper-soft);
+    font-size: 11px;
+    color: var(--ink-tertiary);
+}
+.pg-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.pg-size {
+    min-height: 28px;
+    padding: 2px 22px 2px 8px;
+    font-family: var(--font-ledger);
+    font-size: 11px;
+    background-size: 10px 10px;
+    background-position: right 6px center;
 }
 .empty-note {
     padding: 18px 14px;

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -47,9 +48,10 @@ func TestTheQueuePagesOnItsOwnCursor(t *testing.T) {
 		t.Fatalf("first page: %+v", first.Rows)
 	}
 	if first.NextCursor == nil {
+		t.Logf("cursor=%q", *first.NextCursor)
 		t.Fatal("a full page must offer a cursor")
 	}
-	second := decisionRows(t, r, "/api/decisions?mode=all&status=pending&limit=2&cursor="+*first.NextCursor)
+	second := decisionRows(t, r, "/api/decisions?mode=all&status=pending&limit=2&cursor="+url.QueryEscape(*first.NextCursor))
 	if len(second.Rows) != 1 || second.Rows[0].CreatedAt != at[0] {
 		t.Fatalf("second page: %+v", second.Rows)
 	}
@@ -90,6 +92,41 @@ func TestTheQueueFiltersStatusAndPurse(t *testing.T) {
 	}
 	if both.Counts["pending"] != 2 {
 		t.Fatalf("all-purse counts: %+v", both.Counts)
+	}
+}
+
+func TestAPageDoesNotCutAPlanInHalf(t *testing.T) {
+	pool, r, id := setup(t)
+	insert := func(rowID, action string, at string, planID *string) {
+		if _, err := pool.Exec(
+			`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
+                created_at, status, mode, plan_id)
+             VALUES (?, ?, ?, 10, 100, '2030-01-01T00:00:00Z', '{}', ?, 'pending', 'long', ?)`,
+			rowID, id, action, at, planID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := "00000000-0000-4000-8000-000000000008"
+	insert("00000000-0000-4000-8000-000000000009", "BUY", "2026-11-20T09:03:00.000000000+00:00", nil)
+	insert(plan, "SELL", "2026-11-20T09:02:00.000000000+00:00", &plan)
+	insert("00000000-0000-4000-8000-000000000007", "BUY", "2026-11-20T09:02:00.000000000+00:00", &plan)
+	insert("00000000-0000-4000-8000-000000000006", "BUY", "2026-11-20T09:01:00.000000000+00:00", nil)
+
+	first := decisionRows(t, r, "/api/decisions?mode=long&status=pending&limit=2")
+	if len(first.Rows) != 1 || first.Rows[0].ID != "00000000-0000-4000-8000-000000000009" {
+		t.Fatalf("the half plan must move to the next page: %+v", first.Rows)
+	}
+	if first.NextCursor == nil {
+		t.Fatal("a trimmed page still needs a cursor")
+	}
+	second := decisionRows(t, r, "/api/decisions?mode=long&status=pending&limit=2&cursor="+url.QueryEscape(*first.NextCursor))
+	if len(second.Rows) != 2 {
+		t.Fatalf("both legs must land together: %+v", second.Rows)
+	}
+	for _, row := range second.Rows {
+		if row.PlanID == nil || *row.PlanID != plan {
+			t.Fatalf("a plan leg went missing: %+v", second.Rows)
+		}
 	}
 }
 

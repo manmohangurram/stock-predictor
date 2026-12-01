@@ -526,14 +526,15 @@ func signalPredicate(status string) string {
 func loadSignalPage(pool *sql.DB, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
 	predicate := signalPredicate(status)
 	args := []any{}
+	if cursorAt != "" && cursorID != "" {
+		predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
+		args = append(args, cursorAt, cursorAt, cursorID)
+	}
+	// The purse clause lands after the cursor in the SQL, so its argument is appended after it too.
 	modeClause := "s.mode IN ('long', 'trade')"
 	if mode != "all" {
 		modeClause = "s.mode = ?"
 		args = append(args, string(mode))
-	}
-	if cursorAt != "" && cursorID != "" {
-		predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
-		args = append(args, cursorAt, cursorAt, cursorID)
 	}
 	if limit <= 0 {
 		limit = 50
@@ -715,8 +716,23 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 	}
 	var next *string
 	if len(rows) > limit {
-		rows = rows[:limit]
-		last := rows[limit-1]
+		keep := limit
+		// A plan's legs are one decision. A cut through them would show half a plan here and the
+		// other half on the next page, so the whole plan moves to the next page instead.
+		if extra := rows[limit]; extra.PlanID != nil {
+			for keep > 0 {
+				last := rows[keep-1]
+				if last.PlanID == nil || *last.PlanID != *extra.PlanID {
+					break
+				}
+				keep--
+			}
+		}
+		if keep == 0 {
+			keep = limit
+		}
+		rows = rows[:keep]
+		last := rows[keep-1]
 		cur := last.CreatedAt + "|" + last.ID
 		next = &cur
 	}
