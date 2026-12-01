@@ -1,3 +1,37 @@
+## v1.3.0
+
+The decision queue has its own endpoint and a cursor, each purse can be self-funded for its own
+window, and the plan weighs the book at the price it has when it is asked.
+
+### Added
+
+- **The queue answers on its own endpoint.** `GET /api/decisions?status=&mode=&cursor=&limit=`
+  returns the rows, the count behind each status tab, each purse's free cash and what the pending
+  queue would cost. It pages on `(created_at, id)` and answers 304 while nothing has changed, so a
+  quiet 60-second poll costs headers only. The dashboard no longer carries the queue; the Book
+  page asks for its pending count separately.
+- **A self-funded window per purse.** Long-term stocks, mutual funds and the short-term book can
+  each be paused for their own dates in Settings — a switch, then 1 week, 1 month, 2 months or a
+  custom end. Inside its window a purse may only buy with money its own sales free; a purse left
+  off keeps its allowance and keeps running. A paused purse with an empty book asks nothing. The
+  Decisions page names only the purses that are paused, with each one's own end date.
+
+### Changed
+
+- **The recent fills are five, and the API says five.** The dashboard asked for twenty and the
+  page cut it to five; the call now asks for five.
+- **Runs can be filtered by kind.** `GET /api/runs?prompt=plan_stock` (or `plan_fund`,
+  `plan_trade`) narrows the list, and the response carries `runs_today`, so the audit page asks
+  for one run instead of fifty to show the day's count.
+
+### Fixed
+
+- **A holding's price is fetched before the plan reads it.** `loadHoldings` returns the last stored
+  bar, so a book question asked at 10:05 could weigh a position at its 09:45 price — or older, if
+  the poll had skipped the name. Every open stock holding is now re-read from the exchange
+  immediately before the prompt is built, best-effort: a refused quote leaves the stored price and
+  the plan still runs. `TestThePlanRefreshesTheBookBeforeAsking` pins the order of events.
+
 ## v1.2.0
 
 A decision says how sure the model was, the long-term plan finally gets the numbers it kept asking

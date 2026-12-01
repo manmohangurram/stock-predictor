@@ -19,55 +19,57 @@ import (
 )
 
 type Settings struct {
-	Budget              float64 `json:"budget"`
-	Committed           float64 `json:"committed"`
-	Available           float64 `json:"available"`
-	Currency            string  `json:"currency"`
-	CurrencyLocked      bool    `json:"currency_locked"`
-	DeepseekConfigured  bool    `json:"deepseek_configured"`
-	TradingBudget       float64 `json:"trading_budget"`
-	TradingAvailable    float64 `json:"trading_available"`
-	MfBudget            float64 `json:"mf_budget"`
-	MfAvailable         float64 `json:"mf_available"`
-	NtfyURL             string  `json:"ntfy_url"`
-	NtfyTopic           string  `json:"ntfy_topic"`
-	NtfyTokenConfigured bool    `json:"ntfy_token_configured"`
-	LlmProvider         string  `json:"llm_provider"`
-	LlmModel            string  `json:"llm_model"`
-	LlmBaseURL          string  `json:"llm_base_url"`
-	LlmKeyConfigured    bool    `json:"llm_key_configured"`
-	LimitsLong          Limits  `json:"limits_long"`
-	LimitsTrade         Limits  `json:"limits_trade"`
-	Runtime             View    `json:"runtime"`
+	Budget              float64     `json:"budget"`
+	Committed           float64     `json:"committed"`
+	Available           float64     `json:"available"`
+	Currency            string      `json:"currency"`
+	CurrencyLocked      bool        `json:"currency_locked"`
+	DeepseekConfigured  bool        `json:"deepseek_configured"`
+	TradingBudget       float64     `json:"trading_budget"`
+	TradingAvailable    float64     `json:"trading_available"`
+	MfBudget            float64     `json:"mf_budget"`
+	MfAvailable         float64     `json:"mf_available"`
+	NtfyURL             string      `json:"ntfy_url"`
+	NtfyTopic           string      `json:"ntfy_topic"`
+	NtfyTokenConfigured bool        `json:"ntfy_token_configured"`
+	LlmProvider         string      `json:"llm_provider"`
+	LlmModel            string      `json:"llm_model"`
+	LlmBaseURL          string      `json:"llm_base_url"`
+	LlmKeyConfigured    bool        `json:"llm_key_configured"`
+	LimitsLong          Limits      `json:"limits_long"`
+	LimitsTrade         Limits      `json:"limits_trade"`
+	Runtime             View        `json:"runtime"`
+	Pause               PauseWindow `json:"pause"`
 }
 
 type SettingsPatch struct {
-	Budget            *float64 `json:"budget"`
-	Currency          *string  `json:"currency"`
-	DeepseekKey       *string  `json:"deepseek_key"`
-	TradingBudget     *float64 `json:"trading_budget"`
-	MfBudget          *float64 `json:"mf_budget"`
-	NtfyURL           *string  `json:"ntfy_url"`
-	NtfyTopic         *string  `json:"ntfy_topic"`
-	NtfyToken         *string  `json:"ntfy_token"`
-	LlmProvider       *string  `json:"llm_provider"`
-	LlmModel          *string  `json:"llm_model"`
-	LlmBaseURL        *string  `json:"llm_base_url"`
-	LlmKey            *string  `json:"llm_key"`
-	LimitsLong        *Limits  `json:"limits_long"`
-	LimitsTrade       *Limits  `json:"limits_trade"`
-	PollSecs          *uint64  `json:"poll_secs"`
-	OffHoursSecs      *uint64  `json:"off_hours_secs"`
-	PromptWindowHours *uint32  `json:"prompt_window_hours"`
-	MinPriceMove      *float64 `json:"min_price_move"`
-	DailyCap          *uint32  `json:"daily_cap"`
-	ScanMinPrice      *float64 `json:"scan_min_price"`
-	ScanMinTurnover   *float64 `json:"scan_min_turnover"`
-	ScanLockedPct     *float64 `json:"scan_locked_pct"`
-	Proxy             *string  `json:"proxy"`
-	ProxyBypass       *string  `json:"proxy_bypass"`
-	ProxyUser         *string  `json:"proxy_user"`
-	ProxyPass         *string  `json:"proxy_pass"`
+	Budget            *float64    `json:"budget"`
+	Currency          *string     `json:"currency"`
+	DeepseekKey       *string     `json:"deepseek_key"`
+	TradingBudget     *float64    `json:"trading_budget"`
+	MfBudget          *float64    `json:"mf_budget"`
+	NtfyURL           *string     `json:"ntfy_url"`
+	NtfyTopic         *string     `json:"ntfy_topic"`
+	NtfyToken         *string     `json:"ntfy_token"`
+	LlmProvider       *string     `json:"llm_provider"`
+	LlmModel          *string     `json:"llm_model"`
+	LlmBaseURL        *string     `json:"llm_base_url"`
+	LlmKey            *string     `json:"llm_key"`
+	LimitsLong        *Limits     `json:"limits_long"`
+	LimitsTrade       *Limits     `json:"limits_trade"`
+	PollSecs          *uint64     `json:"poll_secs"`
+	OffHoursSecs      *uint64     `json:"off_hours_secs"`
+	PromptWindowHours *uint32     `json:"prompt_window_hours"`
+	MinPriceMove      *float64    `json:"min_price_move"`
+	DailyCap          *uint32     `json:"daily_cap"`
+	ScanMinPrice      *float64    `json:"scan_min_price"`
+	ScanMinTurnover   *float64    `json:"scan_min_turnover"`
+	ScanLockedPct     *float64    `json:"scan_locked_pct"`
+	Proxy             *string     `json:"proxy"`
+	ProxyBypass       *string     `json:"proxy_bypass"`
+	ProxyUser         *string     `json:"proxy_user"`
+	ProxyPass         *string     `json:"proxy_pass"`
+	Pause             *PausePatch `json:"pause"`
 }
 
 type SettingsErrorCode string
@@ -191,6 +193,10 @@ func GetSettings(pool *sql.DB) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
+	pause, err := PauseFor(pool, time.Now())
+	if err != nil {
+		return nil, err
+	}
 	return &Settings{
 		Budget:              budget,
 		Committed:           committed,
@@ -212,6 +218,7 @@ func GetSettings(pool *sql.DB) (*Settings, error) {
 		LimitsLong:          limitsLong,
 		LimitsTrade:         limitsTrade,
 		Runtime:             rt.View(),
+		Pause:               pause,
 	}, nil
 }
 
@@ -423,6 +430,12 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 			if err := putSetting(pool, "deepseek_key", key); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
+		}
+	}
+
+	if patch.Pause != nil {
+		if err := SetPause(pool, *patch.Pause); err != nil {
+			return err
 		}
 	}
 

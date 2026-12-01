@@ -5,6 +5,8 @@ export interface SignalRow {
   /** The readable name — a plan card says "Infosys", not "INFY.NS". */
   name: string;
   class: "stock" | "mutual_fund" | "ipo";
+  /** The purse this decision spends from. */
+  mode: Mode;
   action: string;
   qty: number | null;
   confidence: string | null;
@@ -62,8 +64,34 @@ export interface Dashboard {
   realised: number;
   currency_locked: boolean;
   positions: PositionRow[];
-  signals: SignalRow[];
   recent_trades: Trade[];
+}
+
+export type DecisionStatus = "pending" | "approved" | "rejected";
+
+export interface DecisionPage {
+  rows: SignalRow[];
+  /** Server-side counts behind the tabs, for the purse the page is on. */
+  counts: Record<DecisionStatus, number>;
+  /** Free cash per purse; a fund plan spends the fund purse whatever the horizon. */
+  available: { stock: number; trade: number; fund: number };
+  /** What every pending decision in this purse would take out of it. */
+  needed: number;
+  next_cursor: string | null;
+  pause: PauseWindow;
+}
+
+export interface PauseSpan {
+  from: string;
+  to: string;
+  active: boolean;
+}
+
+export interface PauseWindow {
+  reason: string;
+  /** True when any purse is inside its window. */
+  active: boolean;
+  purses: Record<"stock" | "mf" | "trade", PauseSpan>;
 }
 
 export interface Trade {
@@ -111,6 +139,8 @@ export interface Settings {
   limits_long: Limits;
   limits_trade: Limits;
   runtime: Runtime;
+  /** Each purse has its own dated window; a purse with no dates keeps buying. */
+  pause: PauseWindow;
 }
 
 /** Cadence, gate thresholds and the proxy. The proxy itself is never returned. */
@@ -479,6 +509,31 @@ export const api = {
     req<Dashboard>(
       `/api/dashboard?mode=${mode}${decisions === "pending" ? "" : `&decisions=${decisions}`}`,
     ),
+  /**
+   * The review queue on its own endpoint: a status filter, a purse filter and a cursor. The server
+   * answers 304 while nothing changed, so a quiet poll costs headers only.
+   */
+  decisions: async (opts: {
+    status: DecisionStatus;
+    mode: "all" | Mode;
+    limit?: number;
+    cursor?: string | null;
+    etag?: string | null;
+  }): Promise<{ notModified: boolean; data?: DecisionPage; etag?: string }> => {
+    const q = new URLSearchParams({ status: opts.status, mode: opts.mode });
+    if (opts.limit) q.set("limit", String(opts.limit));
+    if (opts.cursor) q.set("cursor", opts.cursor);
+    const headers: Record<string, string> = {};
+    if (opts.etag && !opts.cursor) headers["if-none-match"] = opts.etag;
+    const r = await sendRaw(`/api/decisions?${q}`, { headers });
+    if (r.status === 304) return { notModified: true };
+    if (!r.ok) throw new Error(`decisions: ${r.status}`);
+    return {
+      notModified: false,
+      data: (await r.json()) as DecisionPage,
+      etag: r.headers.get("etag") ?? undefined,
+    };
+  },
   settings: () => req<Settings>("/api/settings"),
   testProxy: () =>
     req<{ ok: boolean; status: number | null; millis: number; error: string | null }>(
@@ -486,7 +541,10 @@ export const api = {
       { method: "POST" },
     ),
   /** Runs: what the scheduler started, opened before the work and closed after it. */
-  runs: (limit = 25) => req<{ runs: RunRow[]; running: number }>(`/api/runs?limit=${limit}`),
+  runs: (limit = 25, prompt?: string) =>
+    req<{ runs: RunRow[]; running: number; runs_today: number }>(
+      `/api/runs?limit=${limit}${prompt ? `&prompt=${encodeURIComponent(prompt)}` : ""}`,
+    ),
   /** Whether the exchange is trading right now, and why. */
   market: () => req<Market>("/api/market"),
   /** The schedule: each prompt's last run and when it is next due, computed by the server. */
@@ -635,6 +693,10 @@ export const api = {
       proxy_user?: string;
       proxy_pass?: string;
       proxy_bypass?: string;
+      pause?: {
+        reason?: string;
+        purses?: Partial<Record<"stock" | "mf" | "trade", { from?: string; to?: string }>>;
+      };
     },
   ) => {
     const r = await sendRaw("/api/settings", {

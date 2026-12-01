@@ -35,7 +35,7 @@ func TestARunExistsWhileTheWorkIsGoing(t *testing.T) {
 	if n, _ := Running(p); n != 0 {
 		t.Fatal("finished runs are not running")
 	}
-	rows, err := Recent(p, 10)
+	rows, err := Recent(p, nil, 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("%v %v", rows, err)
 	}
@@ -50,7 +50,7 @@ func TestAFailedRunKeepsItsError(t *testing.T) {
 	if err := Fail(p, id, "the reply did not parse"); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := Recent(p, 10)
+	rows, _ := Recent(p, nil, 10)
 	if len(rows) != 1 || rows[0].Error == nil || *rows[0].Error != "the reply did not parse" {
 		t.Fatalf("%+v", rows)
 	}
@@ -65,7 +65,7 @@ func TestOrphansAreClosedAtBoot(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
-	rows, _ := Recent(p, 10)
+	rows, _ := Recent(p, nil, 10)
 	if rows[0].Status != "failed" || rows[0].Error == nil {
 		t.Fatalf("%+v", rows[0])
 	}

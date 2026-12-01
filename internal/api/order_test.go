@@ -55,18 +55,18 @@ func TestTheDecisionsAreOrderedByTheTimeTheyShow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, body := do(t, r, http.MethodGet, "/api/dashboard?mode=long", nil, nil)
+	code, body := do(t, r, http.MethodGet, "/api/decisions?mode=long&status=pending", nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("%d %s", code, body)
 	}
-	var dash Dashboard
-	if err := json.Unmarshal(body, &dash); err != nil {
+	var page DecisionPage
+	if err := json.Unmarshal(body, &page); err != nil {
 		t.Fatal(err)
 	}
-	if len(dash.Signals) != 2 {
-		t.Fatalf("%+v", dash.Signals)
+	if len(page.Rows) != 2 {
+		t.Fatalf("%+v", page.Rows)
 	}
-	if dash.Signals[0].ID != rows[1][0] {
-		t.Fatalf("the newest decision must come first: %+v", dash.Signals)
+	if page.Rows[0].ID != rows[1][0] {
+		t.Fatalf("the newest decision must come first: %+v", page.Rows)
 	}
 }

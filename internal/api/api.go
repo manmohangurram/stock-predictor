@@ -166,6 +166,7 @@ func Router(st *AppState) *gin.Engine {
 	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 
 	r.GET("/api/dashboard", func(c *gin.Context) { dashboardHandler(c, st) })
+	r.GET("/api/decisions", func(c *gin.Context) { decisionsHandler(c, st) })
 	r.GET("/api/settings", func(c *gin.Context) { getSettings(c, st) })
 	r.PUT("/api/settings", func(c *gin.Context) { putSettings(c, st) })
 	r.POST("/api/settings/proxy/test", func(c *gin.Context) { testProxy(c, st) })
@@ -265,6 +266,39 @@ func dashboardETag(pool *sql.DB, mode models.Mode) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%s-%s-%s-%d-%s-%s",
 		signals, pending, trades, ledger, positions, instruments, settings, mode)))
+	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
+}
+
+// The decisions fingerprint covers what the queue's numbers are made of: the rows, their
+// statuses, and the money the purses hold. A quiet poll answers 304 with no body.
+func decisionsETag(pool *sql.DB, mode models.Mode, status string) (string, error) {
+	var n, pending, approved, rejected int64
+	var maxCreated string
+	err := pool.QueryRow(
+		`SELECT COUNT(*), COALESCE(MAX(created_at), ''),
+                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0)
+         FROM signals`,
+	).Scan(&n, &maxCreated, &pending, &approved, &rejected)
+	if err != nil {
+		return "", err
+	}
+	var cashMax string
+	var cashSum, ipoSum sql.NullFloat64
+	if err := pool.QueryRow(
+		`SELECT COALESCE(MAX(ts), ''), COALESCE(SUM(amount), 0) FROM cash_ledger`,
+	).Scan(&cashMax, &cashSum); err != nil {
+		return "", err
+	}
+	if err := pool.QueryRow(
+		`SELECT COALESCE(SUM(amount), 0) FROM ipo_applications WHERE status = 'pending'`,
+	).Scan(&ipoSum); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s",
+		maxCreated, n, pending, approved, rejected, cashMax, cashSum.Float64, ipoSum.Float64,
+		mode, status)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 

@@ -41,7 +41,7 @@ func TestTheLatestRunIsTheNewestByTimeNotByKey(t *testing.T) {
 		t.Fatalf("%+v", latest[0])
 	}
 
-	recent, err := Recent(pool, 10)
+	recent, err := Recent(pool, nil, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

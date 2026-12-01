@@ -7,9 +7,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ChevronRight, RefreshCw, Wallet } from "lucide-vue-next";
-import { api, type Dashboard, type PositionRow, type SignalRow, type Trade } from "../api";
+import { api, type Dashboard, type Mode, type PositionRow, type Trade } from "../api";
 import { clock, histDate, money, units } from "../format";
-import { debitOf } from "../lib/decision";
 import AddInstrument from "../components/AddInstrument.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 
@@ -53,18 +52,18 @@ const signed = (n: number, decimals = 2): string =>
     `${n > 0 ? "+" : n < 0 ? "−" : ""}${money(Math.abs(n), decimals)}`;
 const pnlTone = computed(() => (pnl.value > 0 ? "up" : pnl.value < 0 ? "down" : ""));
 
-/** A plan is one decision whatever its legs; the money it needs is the net of those legs. */
-const pending = computed(() => {
-    const rows = data.value?.signals ?? [];
-    const groups = new Map<string, SignalRow[]>();
-    for (const s of rows) {
-        const key = s.plan_id ?? s.id;
-        groups.set(key, [...(groups.get(key) ?? []), s]);
+/** The queue's own endpoint carries the count and the money; the page reads it beside the book. */
+const pending = ref<{ count: number; needed: number }>({ count: 0, needed: 0 });
+
+async function loadPending(mode: Mode): Promise<void> {
+    try {
+        const res = await api.decisions({ status: "pending", mode, limit: 1 });
+        const data = res.data!;
+        pending.value = { count: data.counts.pending, needed: data.needed };
+    } catch {
+        /* the strip is a hint; a failed read leaves the last numbers */
     }
-    let needed = 0;
-    for (const legs of groups.values()) needed += debitOf(legs);
-    return { count: groups.size, needed };
-});
+}
 
 const fills = computed(() => (data.value?.recent_trades ?? []).slice(0, 5));
 const net = computed(() =>
@@ -163,6 +162,7 @@ async function load(): Promise<void> {
         data.value = await api.dashboard(mode.value);
         error.value = "";
         void loadSparks(data.value.positions);
+        void loadPending(mode.value);
     } catch (e) {
         error.value = String(e);
     } finally {
