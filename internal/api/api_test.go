@@ -140,11 +140,34 @@ func TestTheDashboardCarriesTheBookAndAnswers304(t *testing.T) {
 	if len(dash.Positions) != 1 || dash.Positions[0].Qty != 10 {
 		t.Fatalf("%+v", dash.Positions)
 	}
-	if len(dash.Signals) != 1 || dash.Signals[0].ID != pending {
-		t.Fatalf("the pending decision did not come back by its uuid: %+v", dash.Signals)
-	}
 	if dash.Budget != 100_000 || dash.Available != 99_000 {
 		t.Fatalf("budget %v available %v", dash.Budget, dash.Available)
+	}
+	// The queue moved to its own endpoint; the dashboard carries the book and the last fills.
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, carried := raw["signals"]; carried {
+		t.Fatal("the dashboard still carries the decision queue")
+	}
+
+	code, body = do(t, r, http.MethodGet, "/api/decisions?status=pending&mode=all", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	var page DecisionPage
+	if err := json.Unmarshal(body, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 1 || page.Rows[0].ID != pending {
+		t.Fatalf("the pending decision did not come back by its uuid: %+v", page.Rows)
+	}
+	if page.Counts["pending"] != 1 {
+		t.Fatalf("counts: %+v", page.Counts)
+	}
+	if page.Available["stock"] != 99_000 {
+		t.Fatalf("the stock purse did not come back: %+v", page.Available)
 	}
 
 	req := withAuth(httptest.NewRequest(http.MethodGet, "/api/dashboard?mode=long", nil))

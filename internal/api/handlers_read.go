@@ -46,6 +46,8 @@ type SignalRow struct {
 	PlanRationale *string  `json:"plan_rationale"`
 	PlanScope     *string  `json:"plan_scope"`
 	Amount        *float64 `json:"amount"`
+	// The purse this decision spends from; the queue mixes both when it shows "all".
+	Mode string `json:"mode"`
 	// Set when a model call wrote this decision; the rules-only ones carry none.
 	ConversationID *string `json:"conversation_id"`
 }
@@ -59,7 +61,6 @@ type Dashboard struct {
 	Mode           string               `json:"mode"`
 	CurrencyLocked bool                 `json:"currency_locked"`
 	Positions      []ledger.PositionRow `json:"positions"`
-	Signals        []SignalRow          `json:"signals"`
 	RecentTrades   []trades.Trade       `json:"recent_trades"`
 }
 
@@ -89,12 +90,6 @@ func dashboardHandler(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err5))
 		return
 	}
-	status := c.DefaultQuery("decisions", "pending")
-	signals, err6 := loadSignals(st.Pool, mode, status)
-	if err6 != nil {
-		respondErr(c, err6)
-		return
-	}
 	etag, err7 := dashboardETag(st.Pool, mode)
 	if err7 != nil {
 		respondErr(c, internalErr(err7))
@@ -105,7 +100,7 @@ func dashboardHandler(c *gin.Context, st *AppState) {
 		c.Status(http.StatusNotModified)
 		return
 	}
-	recent, err8 := trades.History(st.Pool, nil, &mode, 20)
+	recent, err8 := trades.History(st.Pool, nil, &mode, 5)
 	if err8 != nil {
 		respondErr(c, internalErr(err8))
 		return
@@ -116,7 +111,7 @@ func dashboardHandler(c *gin.Context, st *AppState) {
 		Currency: settings.Currency, Budget: budget, Committed: committed,
 		Available: budget - committed, Realised: realised, Mode: string(mode),
 		CurrencyLocked: settings.CurrencyLocked, Positions: positions,
-		Signals: signals, RecentTrades: recent,
+		RecentTrades: recent,
 	})
 }
 
@@ -508,26 +503,50 @@ func loadHeadlines(pool *sql.DB, instrumentID string, limit int) ([]HeadlineRow,
 }
 
 func loadSignals(pool *sql.DB, mode models.Mode, status string) ([]SignalRow, error) {
-	var predicate string
+	return loadSignalPage(pool, mode, status, "", "", 50)
+}
+
+// The status filter the dashboard, the audit and the queue share.
+func signalPredicate(status string) string {
 	switch status {
 	case "everything":
-		predicate = "1 = 1"
+		return "1 = 1"
 	case "all":
-		predicate = "s.action <> 'BLOCKED'"
+		return "s.action <> 'BLOCKED'"
 	case "approved":
-		predicate = "s.action <> 'BLOCKED' AND s.status = 'approved'"
+		return "s.action <> 'BLOCKED' AND s.status = 'approved'"
 	case "rejected":
-		predicate = "s.action <> 'BLOCKED' AND s.status = 'rejected'"
-	default:
-		predicate = "s.action <> 'BLOCKED' AND s.status = 'pending'"
+		return "s.action <> 'BLOCKED' AND s.status = 'rejected'"
 	}
-	rows, err := pool.Query(
-		`SELECT s.id, i.symbol, i.name, i.class, s.action, s.qty, s.confidence, s.entry, s.stop,
+	return "s.action <> 'BLOCKED' AND s.status = 'pending'"
+}
+
+// A page of the queue, in creation order, starting below the cursor. The id is the tiebreak inside
+// one instant, so a plan whose legs share a timestamp still pages deterministically.
+func loadSignalPage(pool *sql.DB, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
+	predicate := signalPredicate(status)
+	args := []any{}
+	modeClause := "s.mode IN ('long', 'trade')"
+	if mode != "all" {
+		modeClause = "s.mode = ?"
+		args = append(args, string(mode))
+	}
+	if cursorAt != "" && cursorID != "" {
+		predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
+		args = append(args, cursorAt, cursorAt, cursorID)
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	args = append(args, limit)
+	query := `SELECT s.id, i.symbol, i.name, i.class, s.action, s.qty, s.confidence, s.entry, s.stop,
                 s.target, s.valid_until, s.reason_json, s.created_at, s.status, s.status_reason,
                 s.filled_qty, s.filled_price, (SELECT p.id FROM signals p WHERE p.id = s.plan_id),
-                s.conversation_id
+                s.conversation_id, s.mode
          FROM signals s JOIN instruments i ON i.id = s.instrument_id
-         WHERE `+predicate+` AND s.mode = ? ORDER BY s.created_at DESC, s.id DESC LIMIT 50`, string(mode))
+         WHERE ` + predicate + ` AND ` + modeClause + `
+         ORDER BY s.created_at DESC, s.id DESC LIMIT ?`
+	rows, err := pool.Query(query, args...)
 	if err != nil {
 		return nil, internalErr(err)
 	}
@@ -542,7 +561,7 @@ func loadSignals(pool *sql.DB, mode models.Mode, status string) ([]SignalRow, er
 		var conversationID sql.NullString
 		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &classRaw, &action, &qty, &confidence,
 			&entry, &stop, &target, &validUntil, &reasonJSON, &createdAt, &statusValue,
-			&statusReason, &filledQty, &filledPrice, &planID, &conversationID); err != nil {
+			&statusReason, &filledQty, &filledPrice, &planID, &conversationID, &r.Mode); err != nil {
 			return nil, internalErr(err)
 		}
 		class, _ := models.ParseAssetClass(classRaw)
@@ -626,6 +645,173 @@ func loadSignals(pool *sql.DB, mode models.Mode, status string) ([]SignalRow, er
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// A page of the queue plus everything the page needs to draw it in one answer: the status counts
+// behind the tabs, each purse's free cash, and what the pending queue would cost.
+type DecisionPage struct {
+	Rows       []SignalRow        `json:"rows"`
+	Counts     map[string]int64   `json:"counts"`
+	Available  map[string]float64 `json:"available"`
+	Needed     float64            `json:"needed"`
+	NextCursor *string            `json:"next_cursor"`
+	Pause      rules.PauseWindow  `json:"pause"`
+}
+
+// The queue: the same rows the dashboard used to carry, on its own endpoint so a status filter
+// and a cursor are questions it can answer. The empty mode means both purses.
+func decisionsHandler(c *gin.Context, st *AppState) {
+	raw := strings.ToLower(strings.TrimSpace(c.Query("mode")))
+	if raw != "" && raw != "all" && raw != "long" && raw != "trade" {
+		respondErr(c, badRequest(fmt.Sprintf("mode must be all, long or trade, got %q", raw)))
+		return
+	}
+	mode := models.Mode("all")
+	if raw == "long" || raw == "trade" {
+		mode = models.Mode(raw)
+	}
+	status := strings.ToLower(strings.TrimSpace(c.DefaultQuery("status", "pending")))
+	switch status {
+	case "pending", "approved", "rejected", "all", "everything":
+	default:
+		respondErr(c, badRequest(fmt.Sprintf("status must be pending, approved, rejected or all, got %q", status)))
+		return
+	}
+	limit := 25
+	if v, err := strconvParse(c.Query("limit")); c.Query("limit") != "" && err == nil {
+		if v < 1 {
+			v = 1
+		}
+		if v > 100 {
+			v = 100
+		}
+		limit = int(v)
+	}
+	cursorAt, cursorID := "", ""
+	if raw := c.Query("cursor"); raw != "" {
+		parts := strings.SplitN(raw, "|", 2)
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			respondErr(c, badRequest("cursor must be created_at|id"))
+			return
+		}
+		cursorAt, cursorID = parts[0], parts[1]
+	}
+
+	etag, err := decisionsETag(st.Pool, mode, status)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	if c.GetHeader("If-None-Match") == etag {
+		c.Header("ETag", etag)
+		c.Status(http.StatusNotModified)
+		return
+	}
+
+	rows, err := loadSignalPage(st.Pool, mode, status, cursorAt, cursorID, limit+1)
+	if err != nil {
+		respondErr(c, err)
+		return
+	}
+	var next *string
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[limit-1]
+		cur := last.CreatedAt + "|" + last.ID
+		next = &cur
+	}
+	counts, err := decisionCounts(st.Pool, mode)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	needed, err := pendingNeeded(st.Pool, mode)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	available, err := purses(st.Pool)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	pause, err := rules.PauseFor(st.Pool, time.Now())
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	c.Header("ETag", etag)
+	c.JSON(http.StatusOK, DecisionPage{
+		Rows: rows, Counts: counts, Available: available, Needed: needed,
+		NextCursor: next, Pause: pause,
+	})
+}
+
+// The status counts behind the tabs, for the purse filter the page is on.
+func decisionCounts(pool *sql.DB, mode models.Mode) (map[string]int64, error) {
+	modeClause := "1 = 1"
+	args := []any{}
+	if mode != "all" {
+		modeClause = "mode = ?"
+		args = append(args, string(mode))
+	}
+	var pending, approved, rejected int64
+	err := pool.QueryRow(`SELECT
+            COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0)
+         FROM signals WHERE action <> 'BLOCKED' AND `+modeClause, args...).
+		Scan(&pending, &approved, &rejected)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]int64{"pending": pending, "approved": approved, "rejected": rejected}, nil
+}
+
+// What the pending queue would take out of its purse: each decision is one group, and its own
+// sells pay for its own buys before the purse is touched.
+func pendingNeeded(pool *sql.DB, mode models.Mode) (float64, error) {
+	modeClause := "1 = 1"
+	args := []any{}
+	if mode != "all" {
+		modeClause = "mode = ?"
+		args = append(args, string(mode))
+	}
+	var sum sql.NullFloat64
+	err := pool.QueryRow(`SELECT COALESCE(SUM(CASE WHEN net > 0 THEN net ELSE 0 END), 0) FROM (
+            SELECT COALESCE(plan_id, id) AS grp,
+                   SUM(CASE WHEN action = 'SELL' THEN -value ELSE value END) AS net
+            FROM (
+                SELECT id, plan_id, action,
+                       COALESCE(
+                           CASE WHEN reason_json IS NOT NULL AND json_valid(reason_json)
+                                THEN json_extract(reason_json, '$.amount') END,
+                           COALESCE(qty, 0) * COALESCE(entry, 0)) AS value
+                FROM signals
+                WHERE status = 'pending' AND action <> 'BLOCKED' AND `+modeClause+`
+            )
+            GROUP BY grp
+         )`, args...).Scan(&sum)
+	if err != nil {
+		return 0, err
+	}
+	return sum.Float64, nil
+}
+
+func purses(pool *sql.DB) (map[string]float64, error) {
+	stock, err := rules.AvailableIn(pool, models.ModeLong)
+	if err != nil {
+		return nil, err
+	}
+	trade, err := rules.AvailableIn(pool, models.ModeTrade)
+	if err != nil {
+		return nil, err
+	}
+	fund, err := rules.AvailableMF(pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]float64{"stock": stock, "trade": trade, "fund": fund}, nil
 }
 
 type ArchivedRow struct {
@@ -717,14 +903,23 @@ func listRuns(c *gin.Context, st *AppState) {
 	if c.Query("latest") == "true" {
 		rows, err = runs.LatestByPrompt(st.Pool)
 	} else {
-		rows, err = runs.Recent(st.Pool, limit)
+		var prompt *string
+		if raw := strings.TrimSpace(c.Query("prompt")); raw != "" {
+			if _, ok := runs.ParsePrompt(raw); !ok {
+				respondErr(c, badRequest("unknown prompt "+raw))
+				return
+			}
+			prompt = &raw
+		}
+		rows, err = runs.Recent(st.Pool, prompt, limit)
 	}
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
 	running, _ := runs.Running(st.Pool)
-	c.JSON(http.StatusOK, gin.H{"runs": rows, "running": running})
+	today, _ := runs.TodayCount(st.Pool)
+	c.JSON(http.StatusOK, gin.H{"runs": rows, "running": running, "runs_today": today})
 }
 
 func strconvParse(raw string) (int64, error) {

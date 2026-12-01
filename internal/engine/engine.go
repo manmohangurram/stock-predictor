@@ -272,6 +272,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	if scope.IsTrade() {
 		mode = models.ModeTrade
 	}
+	refreshBook(deps, mode)
 	allHoldings, err := loadHoldings(deps.Pool, mode)
 	if err != nil {
 		return false, "", err
@@ -302,6 +303,25 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 	if err != nil {
 		return false, "", err
+	}
+	pause, err := rules.PauseFor(deps.Pool, now)
+	if err != nil {
+		return false, "", err
+	}
+	purse := rules.PurseStock
+	switch {
+	case scope.IsFund():
+		purse = rules.PurseFund
+	case scope.IsTrade():
+		purse = rules.PurseTrade
+	}
+	paused := pause.Pauses(purse)
+	if paused {
+		if len(book) == 0 {
+			slog.Info("plan skipped: paused and nothing held to fund a buy", "scope", scope)
+			return skip("skipped: self-funded only and the book is empty")
+		}
+		available = 0
 	}
 	calls, err := llm.DailyChatCalls(deps.Pool)
 	if err != nil {
@@ -347,9 +367,13 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	var limits string
 	switch {
 	case scope.IsFund():
-		limits = fmt.Sprintf(
-			"the whole plan may spend at most %.2f %s, which is everything the fund purse holds; there is no per-trade ceiling for funds",
-			available, settings.Currency)
+		if paused {
+			limits = "the whole plan may spend at most what its own sells free; there is no new money this month, and no per-trade ceiling for funds"
+		} else {
+			limits = fmt.Sprintf(
+				"the whole plan may spend at most %.2f %s, which is everything the fund purse holds; there is no per-trade ceiling for funds",
+				available, settings.Currency)
+		}
 	case scope.IsTrade():
 		limits = fmt.Sprintf(
 			"spend at most %.2f %s across the plan; no single buy above %.2f; a take-profit between %.0f%% and %.0f%% — and every move carries an expiry",
@@ -364,7 +388,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			settings.LimitsLong.MinProfitPct, settings.LimitsLong.MaxProfitPct)
 	}
 	rendered, err := llm.RenderPlan(scope, llm.BookBlock(book, settings.Currency),
-		llm.CapLine(available, settings.Currency), limits, candidates, fundamentals, available,
+		capLine(available, paused, settings.Currency), limits, candidates, fundamentals, available,
 		settings.Currency)
 	if err != nil {
 		return false, "", err
@@ -1950,6 +1974,47 @@ func planFundamentals(deps *EngineDeps, symbols []string, book []llm.HoldingLine
 		return "no financials were available for today's names — say so rather than assume them"
 	}
 	return strings.Join(lines, "\n")
+}
+
+// The prices the plan is about to weigh are fetched now, not whenever the poll last ran: a book
+// question asked at 10:05 must not read a 09:45 price. Best-effort — a refused quote leaves the
+// stored one in place.
+func refreshBook(deps *EngineDeps, mode models.Mode) {
+	if deps.Market == nil {
+		return
+	}
+	rows, err := deps.Pool.Query(
+		`SELECT i.id, i.symbol FROM positions p JOIN instruments i ON i.id = p.instrument_id
+         WHERE p.state = 'open' AND p.mode = ? AND i.active = 1 AND i.class = 'stock'`, string(mode))
+	if err != nil {
+		slog.Warn("book refresh skipped", "error", err)
+		return
+	}
+	type held struct{ id, symbol string }
+	list := []held{}
+	for rows.Next() {
+		var h held
+		if err := rows.Scan(&h.id, &h.symbol); err != nil {
+			rows.Close()
+			slog.Warn("book refresh skipped", "error", err)
+			return
+		}
+		list = append(list, h)
+	}
+	rows.Close()
+	for _, h := range list {
+		if _, _, err := store.Refresh(deps.Pool, h.id, h.symbol, deps.Market); err != nil {
+			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
+		}
+	}
+}
+
+// In a self-funded month the cap line states the rule, not a zero the model may read as "spend nothing".
+func capLine(available float64, paused bool, currency string) string {
+	if paused {
+		return "This month is self-funded: no new money. A buy must be paid for by a sell in this same plan, and the plan may never spend more than its own sales free."
+	}
+	return llm.CapLine(available, currency)
 }
 
 func loadHoldings(pool *sql.DB, mode models.Mode) ([]llm.HoldingLine, error) {

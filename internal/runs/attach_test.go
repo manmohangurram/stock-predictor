@@ -16,7 +16,7 @@ func TestAttachSurvivesAFinishThatPassesNoConversation(t *testing.T) {
 	if err := Finish(p, id, "nothing worth doing — the model passed", nil); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := Recent(p, 10)
+	rows, err := Recent(p, nil, 10)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("%d rows, %v", len(rows), err)
 	}

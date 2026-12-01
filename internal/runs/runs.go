@@ -125,16 +125,33 @@ func CloseOrphans(pool *sql.DB, now time.Time) (int64, error) {
 	return res.RowsAffected()
 }
 
-func Recent(pool *sql.DB, limit int64) ([]Run, error) {
-	rows, err := pool.Query(
-		`SELECT id, prompt, trigger, status, started_at, finished_at, summary,
+// Recent runs, newest first, optionally only one prompt's. A nil prompt is every kind.
+func Recent(pool *sql.DB, prompt *string, limit int64) ([]Run, error) {
+	query := `SELECT id, prompt, trigger, status, started_at, finished_at, summary,
                 conversation_id, error
-         FROM runs ORDER BY started_at DESC, id DESC LIMIT ?`, limit,
-	)
+         FROM runs`
+	args := []any{}
+	if prompt != nil && *prompt != "" {
+		query += ` WHERE prompt = ?`
+		args = append(args, *prompt)
+	}
+	query += ` ORDER BY started_at DESC, id DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := pool.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	return scanRuns(rows)
+}
+
+// How many runs started today (IST): the page asks for one run, not fifty, to show this.
+func TodayCount(pool *sql.DB) (int64, error) {
+	ist := time.Now().UTC().Add(330 * time.Minute)
+	midnight := time.Date(ist.Year(), ist.Month(), ist.Day(), 0, 0, 0, 0, time.UTC).Add(-330 * time.Minute)
+	var n int64
+	err := pool.QueryRow("SELECT COUNT(*) FROM runs WHERE started_at >= ?", tstamp.From(midnight)).
+		Scan(&n)
+	return n, err
 }
 
 // The most recent run of each prompt — one row per scheduled kind, however long ago it ran.
