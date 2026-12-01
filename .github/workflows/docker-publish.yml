@@ -4,13 +4,13 @@ name: Docker
 # per-arch digest export, no manifest merge — with a single platform there is nothing to merge, and
 # the merge job only existed to assemble a multi-arch index.
 #
-# arm64 only, on a native runner: no QEMU, no cross-compile in the build. The deployment is arm64;
-# a second architecture would double every image version (manifest, attestations, layers).
+# arm64 only, built when a release tag is pushed and at no other time. No QEMU, no cross-compile
+# in the build. The deployment is arm64; a second architecture would double every image version
+# (manifest, attestations, layers).
 on:
   push:
     tags:
-      - 'v*'
-  workflow_dispatch:
+      - "v*"
 
 env:
   REGISTRY: ghcr.io
