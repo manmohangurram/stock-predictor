@@ -1,3 +1,14 @@
+## v1.3.2
+
+The paused-purse warning reaches every view of the queue, not just the one that was fetched last.
+
+### Fixed
+
+- **The queue's tag follows the pause.** The decisions fingerprint covered the rows and the purses
+  but not the pause settings, so saving a window still answered 304. The cached body — notably the
+  All view, cached before the pause existed — kept saying the purse was free, while Long, fetched
+  after the save, showed the warning. The pause keys are part of the tag now.
+
 ## v1.3.1
 
 A self-funded window can be saved again.
