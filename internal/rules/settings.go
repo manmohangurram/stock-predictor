@@ -319,18 +319,27 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 	}
 
 	if patch.Currency != nil {
-		locked, err := ledgerHasEntries(pool)
+		want := strings.TrimSpace(*patch.Currency)
+		current, err := getCurrency(pool)
 		if err != nil {
 			return SettingsError{Code: ErrInvalidAmount}
 		}
-		if locked {
-			return SettingsError{Code: ErrCurrencyLocked}
-		}
-		if _, err := pool.Exec(
-			"INSERT INTO settings (key, value, updated_at) VALUES ('currency', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-			*patch.Currency, tstamp.Now(),
-		); err != nil {
-			return SettingsError{Code: ErrInvalidAmount}
+		// The Money tab always sends the currency it loaded. Re-saving it unchanged must not
+		// trip the lock, or every later field in the patch would be lost with it.
+		if want != "" && !strings.EqualFold(want, current) {
+			locked, err := ledgerHasEntries(pool)
+			if err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
+			if locked {
+				return SettingsError{Code: ErrCurrencyLocked}
+			}
+			if _, err := pool.Exec(
+				"INSERT INTO settings (key, value, updated_at) VALUES ('currency', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+				want, tstamp.Now(),
+			); err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
 		}
 	}
 
