@@ -296,9 +296,17 @@ func decisionsETag(pool *sql.DB, mode models.Mode, status string) (string, error
 	).Scan(&ipoSum); err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s",
+	// The pause is part of the body, so it is part of the tag: saving a window must not answer
+	// 304 with a cached body that still says the purse is free.
+	var pause string
+	if err := pool.QueryRow(
+		`SELECT COALESCE(group_concat(key || '=' || value), '') FROM settings WHERE key LIKE 'pause%'`,
+	).Scan(&pause); err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s",
 		maxCreated, n, pending, approved, rejected, cashMax, cashSum.Float64, ipoSum.Float64,
-		mode, status)))
+		pause, mode, status)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
