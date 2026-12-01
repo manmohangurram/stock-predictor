@@ -1,3 +1,15 @@
+## v1.3.1
+
+A self-funded window can be saved again.
+
+### Fixed
+
+- **Re-saving the Money tab keeps the pause.** The tab sends the currency it loaded; once the
+  ledger had entries, that unchanged value tripped the currency lock and the handler returned
+  before writing the rest of the patch, so the pause was never saved. The lock now compares the
+  submitted value with the stored one — an unchanged currency is a no-op, a real change is still
+  refused.
+
 ## v1.3.0
 
 The decision queue has its own endpoint and a cursor, each purse can be self-funded for its own
