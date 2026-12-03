@@ -13,6 +13,7 @@ import {
     ListChecks,
     LogOut,
     Moon,
+    Newspaper,
     ScrollText,
     Settings,
     Sun,
@@ -20,6 +21,7 @@ import {
 } from "lucide-vue-next";
 import { api, auth, type Market } from "../api";
 import { useAdmin } from "../admin";
+import TopSearch from "./TopSearch.vue";
 
 const route = useRoute();
 const { username: adminName } = useAdmin();
@@ -31,14 +33,15 @@ const links = [
         href: "/decisions",
         icon: ListChecks,
     },
+    { id: "news", label: "News", href: "/news", icon: Newspaper },
     { id: "archived", label: "Archived", href: "/archived", icon: Archive },
     { id: "audit", label: "Audit", href: "/calls", icon: ScrollText },
-    { id: "settings", label: "Settings", href: "/settings", icon: Settings },
 ] as const;
 
 const active = computed(() => {
     const p = route.path;
     if (p.startsWith("/calls")) return "audit";
+    if (p.startsWith("/news")) return "news";
     if (p.startsWith("/settings")) return "settings";
     if (p.startsWith("/archived")) return "archived";
     if (p.startsWith("/decisions")) return "decisions";
@@ -59,8 +62,8 @@ async function loadMarket(): Promise<void> {
 const marketLabel = computed(() => {
     const m = market.value;
     if (!m) return "";
-    if (m.state === "open") return "Market open";
-    return m.state === "holiday" ? "Market shut" : "Market closed";
+    if (m.state === "open") return "Open";
+    return m.state === "holiday" ? "Shut" : "Closed";
 });
 
 const marketWhen = computed(() => {
@@ -76,6 +79,18 @@ const marketWhen = computed(() => {
         hour12: false,
     });
     return `${m.state === "open" ? "Closes" : "Opens"} ${when}`;
+});
+
+const marketTitle = computed(() => {
+    const m = market.value;
+    if (!m) return "";
+    const long =
+        m.state === "open"
+            ? "Market open"
+            : m.state === "holiday"
+              ? "Market shut"
+              : "Market closed";
+    return [long, marketWhen.value, m.reason, m.session].filter(Boolean).join(" · ");
 });
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
@@ -152,26 +167,18 @@ onBeforeUnmount(() => {
                 </a>
             </nav>
             <div class="topbar-right">
-                <div
+                <TopSearch />
+                <span
                     v-if="market"
-                    class="market-line"
+                    class="mkt"
                     role="status"
                     aria-live="polite"
                     :data-state="market.state"
-                    :title="`${marketLabel} · ${market.reason} · ${market.session}`"
+                    :title="marketTitle"
+                    :aria-label="marketTitle"
                 >
-                    <span class="dot" aria-hidden="true"></span>
-                    <span>{{ marketLabel }} · {{ marketWhen }}</span>
-                </div>
-                <button
-                    class="icon-btn"
-                    type="button"
-                    :aria-label="dark ? 'Switch to the light theme' : 'Switch to the dark theme'"
-                    @click="toggleTheme"
-                >
-                    <Sun v-if="dark" :size="16" :stroke-width="1.75" aria-hidden="true" />
-                    <Moon v-else :size="16" :stroke-width="1.75" aria-hidden="true" />
-                </button>
+                    <span class="dot" aria-hidden="true"></span>{{ marketLabel }}
+                </span>
                 <div class="acct">
                     <button
                         class="acct-btn"
@@ -189,6 +196,16 @@ onBeforeUnmount(() => {
                         <div class="who">
                             <b>{{ adminName }}</b><span>Signed in · local session</span>
                         </div>
+                        <button type="button" role="menuitem" @click="toggleTheme">
+                            <Sun v-if="dark" :size="14" :stroke-width="1.75" aria-hidden="true" />
+                            <Moon v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
+                            Theme · {{ dark ? "dark" : "light" }}
+                        </button>
+                        <a class="item" href="/settings" role="menuitem">
+                            <Settings :size="14" :stroke-width="1.75" aria-hidden="true" />
+                            Settings
+                        </a>
+                        <div class="sep"></div>
                         <button type="button" role="menuitem" @click="signOut">
                             <LogOut :size="14" :stroke-width="1.75" aria-hidden="true" />
                             Sign out

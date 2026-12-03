@@ -5,6 +5,7 @@ import { auth } from "./api";
 import LedgerView from "./views/LedgerView.vue";
 import InstrumentView from "./views/InstrumentView.vue";
 import CallsView from "./views/CallsView.vue";
+import NewsView from "./views/NewsView.vue";
 import ArchivedView from "./views/ArchivedView.vue";
 import DecisionsView from "./views/DecisionsView.vue";
 import AccessView from "./views/AccessView.vue";
@@ -22,6 +23,7 @@ const router = createRouter({
     { path: "/", component: LedgerView },
     { path: "/i/:symbol", component: InstrumentView },
     { path: "/decisions", component: DecisionsView },
+    { path: "/news", component: NewsView },
     { path: "/calls", component: CallsView },
     { path: "/archived", component: ArchivedView },
     { path: "/login", component: LoginView },

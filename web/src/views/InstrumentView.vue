@@ -5,7 +5,15 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ClipboardList, Newspaper, Plus, ReceiptText, RefreshCw } from "lucide-vue-next";
+import {
+    BookmarkCheck,
+    BookmarkPlus,
+    ClipboardList,
+    Newspaper,
+    Plus,
+    ReceiptText,
+    RefreshCw,
+} from "lucide-vue-next";
 import {
     api,
     type Analysis,
@@ -13,6 +21,7 @@ import {
     type InstrumentDetail,
     type SignalRow,
     type Trade,
+    type WatchRow,
 } from "../api";
 import { clock, day, dayTime, money, today, units } from "../format";
 import DeleteInstrument from "../components/DeleteInstrument.vue";
@@ -58,6 +67,7 @@ async function load(): Promise<void> {
         error.value = "";
         if (!ranges.value.some((o) => o.value === range.value)) range.value = "3m";
         await loadChart();
+        void loadWatch();
     } catch (e) {
         error.value = String(e);
     }
@@ -80,7 +90,38 @@ const showSymbol = computed(() => !!inst.value?.name && inst.value.name !== inst
 const position = computed(() => a.value?.position ?? null);
 const klass = computed(() => inst.value?.class ?? "stock");
 const isFund = computed(() => klass.value === "mutual_fund");
-const archived = computed(() => !inst.value?.active);
+const archived = computed(() => !!inst.value?.archived);
+const inBook = computed(() => !!inst.value?.active);
+const watchRow = ref<WatchRow | null>(null);
+const watchBusy = ref(false);
+const watchError = ref("");
+
+async function loadWatch(): Promise<void> {
+    try {
+        const rows = await api.watchlist();
+        watchRow.value = rows.find((r) => r.symbol === symbol.value) ?? null;
+    } catch {
+        watchRow.value = null;
+    }
+}
+
+async function toggleWatch(): Promise<void> {
+    if (watchBusy.value) return;
+    watchBusy.value = true;
+    watchError.value = "";
+    try {
+        if (watchRow.value) {
+            await api.removeWatch(watchRow.value.id);
+            watchRow.value = null;
+        } else {
+            watchRow.value = await api.addWatch(symbol.value);
+        }
+    } catch (e) {
+        watchError.value = String(e);
+    } finally {
+        watchBusy.value = false;
+    }
+}
 
 const rangeOptions = [
     { value: "1d", label: "1D" },
@@ -383,7 +424,16 @@ const gone = (): void => void router.push("/archived");
         <header class="pg-top">
             <div class="pg-main">
                 <div class="pg-eyebrow">
-                    {{ isFund ? "Fund · AMFI" : "Stock · NSE" }}{{ archived ? " · archived" : "" }}
+                    {{ isFund ? "Fund · AMFI" : "Stock · NSE"
+                    }}{{
+                        archived
+                            ? " · archived"
+                            : watchRow
+                              ? " · watching"
+                              : inBook
+                                ? ""
+                                : " · outside the book"
+                    }}
                 </div>
                 <h1 class="pg-title">{{ inst.name || inst.symbol }}</h1>
                 <div class="pg-sub">
@@ -413,9 +463,37 @@ const gone = (): void => void router.push("/archived");
                 </div>
                 <div class="pg-acts">
                     <button
+                        v-if="watchRow || !inBook"
                         class="d-btn d-btn-xs"
                         type="button"
-                        :disabled="archived"
+                        :disabled="watchBusy"
+                        :aria-pressed="!!watchRow"
+                        :aria-label="watchRow ? 'Remove from watching' : 'Add to watching'"
+                        @click="toggleWatch"
+                    >
+                        <BookmarkCheck
+                            v-if="watchRow"
+                            :size="14"
+                            :stroke-width="1.75"
+                            aria-hidden="true"
+                        />
+                        <BookmarkPlus v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
+                        <span class="acts-label">{{ watchRow ? "Watching" : "Watch" }}</span>
+                    </button>
+                    <button
+                        v-else
+                        class="d-btn d-btn-xs"
+                        type="button"
+                        disabled
+                        title="An active instrument is already in the book; watching is for names you do not hold."
+                    >
+                        <BookmarkPlus :size="14" :stroke-width="1.75" aria-hidden="true" />
+                        <span class="acts-label">In the book</span>
+                    </button>
+                    <button
+                        class="d-btn d-btn-xs"
+                        type="button"
+                        :disabled="!inBook"
                         aria-label="Refresh this instrument"
                         @click="refreshNow"
                     >
@@ -425,7 +503,7 @@ const gone = (): void => void router.push("/archived");
                     <button
                         class="d-btn d-btn-xs d-btn-primary record"
                         type="button"
-                        :disabled="archived"
+                        :disabled="!inBook"
                         :aria-expanded="recording"
                         @click="recording = !recording"
                     >
@@ -436,6 +514,7 @@ const gone = (): void => void router.push("/archived");
                 <p v-if="refreshStatus" class="hint" role="status">
                     {{ refreshStatus }}
                 </p>
+                <p v-if="watchError" class="hint" role="status">{{ watchError }}</p>
             </div>
         </header>
 
@@ -993,13 +1072,25 @@ const gone = (): void => void router.push("/archived");
         </dialog>
 
         <div class="actbar">
-            <button class="d-btn d-btn-xs" type="button" :disabled="archived" @click="refreshNow">
+            <button
+                v-if="!inBook"
+                class="d-btn d-btn-xs"
+                type="button"
+                :disabled="watchBusy"
+                :aria-pressed="!!watchRow"
+                @click="toggleWatch"
+            >
+                <BookmarkCheck v-if="watchRow" :size="14" :stroke-width="1.75" aria-hidden="true" />
+                <BookmarkPlus v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
+                {{ watchRow ? "Watching" : "Watch" }}
+            </button>
+            <button v-else class="d-btn d-btn-xs" type="button" @click="refreshNow">
                 <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />Refresh
             </button>
             <button
                 class="d-btn d-btn-xs d-btn-primary grow"
                 type="button"
-                :disabled="archived"
+                :disabled="!inBook"
                 :aria-expanded="recording"
                 @click="recording = !recording"
             >

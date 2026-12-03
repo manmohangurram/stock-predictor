@@ -6,7 +6,7 @@
  * Only Indian listings appear: the book is one currency and one exchange's rules, so a NYSE ADR
  * would be priced in dollars and read here as rupees.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { Plus } from "lucide-vue-next";
 import { useRouter } from "vue-router";
 import { api, type Hit } from "../api";
@@ -109,16 +109,6 @@ function key(ev: KeyboardEvent): void {
         void add(flat.value[active.value]);
     }
 }
-
-function onKeydown(ev: KeyboardEvent): void {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
-        ev.preventDefault();
-        show();
-    }
-}
-
-onMounted(() => window.addEventListener("keydown", onKeydown));
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>

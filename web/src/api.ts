@@ -172,6 +172,8 @@ export interface Runtime {
   prompt_window_hours: number;
   min_price_move: number;
   daily_cap: number;
+  /** How often the India-market news feed is checked, in minutes. */
+  news_poll_mins: number;
   /** The short-term scan's three filters: price floor, turnover floor, locked-band cut-off. */
   scan_min_price: number;
   scan_min_turnover: number;
@@ -310,8 +312,10 @@ export interface Analysis {
     currency: string;
     timing_note: string;
     target_profit_pct: number | null;
-    /** False when archived: the page offers a way back instead of another archive. */
+    /** True while the instrument is in the book; a watched name has this false. */
     active: boolean;
+    /** True only when the instrument was archived; a watched name is inactive but not archived. */
+    archived: boolean;
   };
   /** The trailing year on the stored series; null when history does not reach back that far. */
   trailing_1y: number | null;
@@ -349,8 +353,10 @@ export interface InstrumentDetail {
     currency: string;
     timing_note: string;
     target_profit_pct: number | null;
-    /** False when archived: the page offers a way back instead of another archive. */
+    /** True while the instrument is in the book; a watched name has this false. */
     active: boolean;
+    /** True only when the instrument was archived; a watched name is inactive but not archived. */
+    archived: boolean;
   };
   headlines: {
     id: string;
@@ -363,6 +369,39 @@ export interface InstrumentDetail {
 }
 
 /** The access token lives in memory only: a reload asks the refresh cookie for a new one. */
+export interface NewsLink {
+  symbol: string;
+  name: string;
+  in_book: boolean;
+}
+
+export interface NewsRow {
+  id: string;
+  published_at: string;
+  title: string;
+  publisher: string;
+  url: string;
+  body: string;
+  links: NewsLink[];
+}
+
+export interface WatchRow {
+  id: string;
+  symbol: string;
+  name: string;
+  class: string;
+  added_by: "model" | "user";
+  added_at: string;
+  lease_until: string;
+  state: "watching" | "turning" | "falling";
+  fell_pct: number | null;
+  sessions: number | null;
+  tape: number[];
+  /** A short label for the lease, e.g. "5m". */
+  lease: string;
+  in_book: boolean;
+}
+
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
 
@@ -608,6 +647,24 @@ export const api = {
     return { rows, total, offset, limit };
   },
   archived: () => req<ArchivedInstrument[]>("/api/archived"),
+  /** The wire, newest first; the filtered total comes back in a header. */
+  news: async (filter = "all", offset = 0, limit = 40) => {
+    const q = new URLSearchParams({ filter, offset: String(offset), limit: String(limit) });
+    const r = await sendRaw(`/api/news?${q}`, {});
+    if (!r.ok) throw new Error(`/api/news: ${r.status} ${(await r.text()).slice(0, 200)}`);
+    const rows = (await r.json()) as NewsRow[];
+    const total = Number(r.headers.get("x-total-count") ?? rows.length);
+    return { rows, total };
+  },
+  watchlist: () => req<WatchRow[]>("/api/watchlist"),
+  addWatch: (symbol: string, name?: string, cls?: string) =>
+    req<WatchRow>("/api/watchlist", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ symbol, name, class: cls }),
+    }),
+  removeWatch: (id: string) =>
+    req<{ removed: boolean }>(`/api/watchlist/${encodeURIComponent(id)}`, { method: "DELETE" }),
   restoreInstrument: (symbol: string) =>
     req<{ symbol: string; restored: boolean }>(
       `/api/instruments/${encodeURIComponent(symbol)}/restore`,

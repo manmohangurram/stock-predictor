@@ -2147,6 +2147,62 @@ dialog,
         align-items: center;
         gap: 10px;
     }
+    .topsearch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 260px;
+        height: 32px;
+        padding: 0 10px;
+        border: 1px solid var(--rule);
+        border-radius: var(--radius);
+        background: var(--paper-inset);
+        color: var(--ink-tertiary);
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        text-align: left;
+    }
+    .topsearch:hover {
+        border-color: var(--rule-strong);
+    }
+    .topsearch kbd {
+        margin-left: auto;
+        font-family: var(--font-ledger);
+        font-size: 10px;
+        color: var(--ink-muted);
+        border: 1px solid var(--rule);
+        border-radius: 4px;
+        padding: 0 4px;
+    }
+    .topbar .topsearch-btn {
+        display: none;
+    }
+    .mkt {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 26px;
+        padding: 0 9px;
+        border-radius: var(--radius-pill);
+        border: 1px solid var(--rule);
+        background: var(--paper-raised);
+        font-size: 11px;
+        color: var(--ink-secondary);
+        white-space: nowrap;
+    }
+    .mkt .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ink-muted);
+    }
+    .mkt[data-state="open"] .dot {
+        background: var(--green);
+    }
+    .mkt[data-state="holiday"] .dot {
+        background: var(--stamp-oxide);
+    }
     .market-line {
         display: flex;
         align-items: center;
@@ -2238,7 +2294,8 @@ dialog,
         font-size: 11px;
         color: var(--ink-tertiary);
     }
-    .acct-menu button {
+    .acct-menu button,
+    .acct-menu a.item {
         display: flex;
         align-items: center;
         gap: 8px;
@@ -2247,14 +2304,28 @@ dialog,
         border: 0;
         border-radius: var(--radius-pill);
         background: none;
-        color: var(--stamp-oxide);
+        color: var(--ink-secondary);
         font: inherit;
         font-size: 12.5px;
         cursor: pointer;
         text-align: left;
+        text-decoration: none;
     }
-    .acct-menu button:hover {
+    .acct-menu button:hover,
+    .acct-menu a.item:hover {
         background: var(--paper-inset);
+        color: var(--ink);
+    }
+    .acct-menu .sep {
+        height: 1px;
+        margin: 5px 8px;
+        background: var(--rule);
+    }
+    .acct-menu button:last-child {
+        color: var(--stamp-oxide);
+    }
+    .acct-menu button:last-child:hover {
+        color: var(--stamp-oxide);
     }
     .main {
         flex: 1;
@@ -2275,13 +2346,22 @@ dialog,
             gap: 10px;
         }
         .topnav,
-        .topbar .icon-btn {
+        .topbar .icon-btn:not(.topsearch-btn) {
             display: none;
+        }
+        .topsearch {
+            display: none;
+        }
+        .topbar .topsearch-btn {
+            display: grid;
         }
         .topbar .brand {
             font-size: 13px;
         }
         /* On a phone the market state is the dot alone; the sentence stays for a screen reader. */
+        .topbar .mkt {
+            padding: 0 8px;
+        }
         .topbar .market-line > span:last-child {
             position: absolute;
             width: 1px;
@@ -2648,6 +2728,11 @@ dialog,
 }
 .formcard .field select {
     max-width: 240px;
+}
+/* The currency is a full-width choice, like the allowance beside it. */
+.formcard .field #currency {
+    max-width: none;
+    width: 100%;
 }
 .formcard .field {
     gap: 5px;
