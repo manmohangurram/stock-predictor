@@ -149,7 +149,7 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                         <th scope="col">Holding</th>
                         <th scope="col">Class</th>
                         <th scope="col" class="r">Fills</th>
-                        <th scope="col" class="r">Decisions</th>
+                        <th scope="col" class="r">Suggestions</th>
                         <th scope="col" class="r">Last fill</th>
                         <th scope="col" class="r">Realised</th>
                         <th scope="col"><span class="sr-only">Open</span></th>

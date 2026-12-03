@@ -69,7 +69,7 @@ async function remove(): Promise<void> {
                 </header>
 
                 <p class="delete-lede">
-                    Its prices, fills, decisions and headlines go, and the cash those fills moved
+                    Its prices, fills, suggestions and headlines go, and the cash those fills moved
                     comes back to the pot. Every other instrument is left alone.
                 </p>
 

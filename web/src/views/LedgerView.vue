@@ -297,7 +297,7 @@ watch(mode, load);
                 <span class="pill p-a">PENDING</span>
                 <b
                     >{{ pending.count }}
-                    {{ pending.count === 1 ? "decision" : "decisions" }}
+                    {{ pending.count === 1 ? "suggestion" : "suggestions" }}
                     waiting</b
                 >
                 <span class="num hint">{{ money(pending.needed) }}</span>

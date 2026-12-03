@@ -221,7 +221,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
         <header class="pg-top">
             <div>
                 <div class="pg-eyebrow">Review queue</div>
-                <h1 class="pg-title">Decisions</h1>
+                <h1 class="pg-title">Suggestions</h1>
                 <div class="pg-sub">{{ sub }}</div>
             </div>
             <div class="pg-side">
@@ -265,7 +265,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
                     {{ f.label }} {{ counts[f.id] }}
                 </button>
             </div>
-            <span class="filters-note">A plan is one decision; every leg posts together</span>
+            <span class="filters-note">A plan is one suggestion; every leg posts together</span>
         </div>
 
         <DecisionCard
@@ -284,7 +284,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
                 <select
                     class="pg-size"
                     :value="String(limit)"
-                    aria-label="Decisions per page"
+                    aria-label="Suggestions per page"
                     @change="pageSize(($event.target as HTMLSelectElement).value)"
                 >
                     <option v-for="n in [25, 50, 100]" :key="n" :value="n">{{ n }}</option>

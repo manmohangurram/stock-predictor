@@ -83,6 +83,12 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
             "Turnover floor: enter a whole number of lakh (1 lakh is 1,00,000; 100 lakh is 1 crore).",
         };
       }
+      let planTimes: unknown;
+      try {
+        planTimes = JSON.parse(values.plan_times ?? "");
+      } catch {
+        return { error: "Plan run times: the times could not be read." };
+      }
       return {
         patch: {
           poll_secs: num(values.poll_secs),
@@ -93,6 +99,7 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
           scan_min_price: num(values.scan_min_price),
           scan_min_turnover: Math.round(lakh * LAKH),
           scan_locked_pct: num(values.scan_locked_pct),
+          plan_times: planTimes as never,
         },
       };
     }
@@ -152,6 +159,7 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
         scan_min_price: String(s.runtime.scan_min_price),
         scan_min_turnover: String(s.runtime.scan_min_turnover / LAKH),
         scan_locked_pct: String(s.runtime.scan_locked_pct),
+        plan_times: JSON.stringify(s.plan_times),
       };
     case "network":
       return {

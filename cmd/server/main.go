@@ -456,13 +456,15 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 		if secs < 60 {
 			secs = 60
 		}
-		// Wake on the slot boundary rather than wherever a 15-minute interval lands: the trade
-		// plan is due at 09:05, 10:05 and 13:15 IST, not 09:22.
+		// Wake on an attempt boundary rather than wherever a fixed interval lands, so a plan runs at
+		// the time it was set for and not up to a whole poll later.
 		wait := time.Duration(secs) * time.Second
 		reason := "interval"
-		if d := schedule.UntilNextSlot(time.Now().UTC()); d > 0 && d < wait {
-			wait = d
-			reason = "next trade slot"
+		if sched, err := rules.PlanScheduleOf(pool); err == nil {
+			if d := schedule.NextBoundary(time.Now().UTC(), sched.AllAttempts()); d > 0 && d < wait {
+				wait = d
+				reason = "next plan attempt"
+			}
 		}
 		slog.Debug("sleeping", "in", wait.Round(time.Second), "reason", reason)
 		if !sleepOrManual(ctx, manual, &pending, wait) {

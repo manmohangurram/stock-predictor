@@ -84,7 +84,7 @@ async function submit(): Promise<void> {
                 <div class="facts">
                     <div><b>5</b>destinations</div>
                     <div><b>8</b>settings tabs</div>
-                    <div><b>1</b>decision log</div>
+                    <div><b>1</b>suggestion log</div>
                 </div>
             </div>
         </div>

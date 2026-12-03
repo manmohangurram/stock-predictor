@@ -141,6 +141,28 @@ export interface Settings {
   runtime: Runtime;
   /** Each purse has its own dated window; a purse with no dates keeps buying. */
   pause: PauseWindow;
+  /** When each plan may ask: once a day, or every 15 minutes inside two rush windows. */
+  plan_times: PlanSchedule;
+}
+
+export interface PlanRange {
+  from: string;
+  to: string;
+  /** Seconds between attempts inside the range; whole minutes. */
+  every_secs: number;
+}
+
+export interface PlanPurse {
+  /** Stocks and funds ask once every N days, at the open. */
+  days: number;
+  /** The trade book asks at every attempt inside these ranges. */
+  ranges: PlanRange[];
+}
+
+export interface PlanSchedule {
+  stock: PlanPurse;
+  fund: PlanPurse;
+  trade: PlanPurse;
 }
 
 /** Cadence, gate thresholds and the proxy. The proxy itself is never returned. */
@@ -702,6 +724,7 @@ export const api = {
         reason?: string;
         purses?: Partial<Record<"stock" | "mf" | "trade", { from?: string; to?: string }>>;
       };
+      plan_times?: PlanSchedule;
     },
   ) => {
     const r = await sendRaw("/api/settings", {

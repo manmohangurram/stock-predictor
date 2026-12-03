@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/rules"
 )
 
 func TestTheMarketReadsTheDataNotACalendar(t *testing.T) {
@@ -71,9 +73,37 @@ func TestTheScheduleComesFromTheScheduler(t *testing.T) {
 	}
 }
 
-func TestTheTradeNextIsAlwaysInsideASlot(t *testing.T) {
-	if next := tradeNext(time.Now().UTC()); next == nil {
-		t.Fatal("no next slot within four days")
+func TestTheScheduleNamesTheConfiguredTimes(t *testing.T) {
+	pool, r, _ := setup(t)
+	if err := rules.PutPlanSchedule(pool, rules.DefaultPlanSchedule()); err != nil {
+		t.Fatal(err)
+	}
+	code, body := do(t, r, http.MethodGet, "/api/schedule", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	var v struct {
+		Prompts []struct {
+			Prompt string  `json:"prompt"`
+			Rule   string  `json:"rule"`
+			Next   *string `json:"next_due_at"`
+		} `json:"prompts"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Prompts) != 3 {
+		t.Fatalf("%+v", v.Prompts)
+	}
+	if v.Prompts[0].Rule != "once a day, at the open" {
+		t.Fatalf("stock rule: %q", v.Prompts[0].Rule)
+	}
+	if !strings.Contains(v.Prompts[2].Rule, "09:05–10:00 every 15 min") ||
+		!strings.Contains(v.Prompts[2].Rule, "14:45–15:15 every 15 min") {
+		t.Fatalf("trade rule: %q", v.Prompts[2].Rule)
+	}
+	if v.Prompts[2].Next == nil {
+		t.Fatal("a trade attempt is always ahead inside five weekdays")
 	}
 }
 

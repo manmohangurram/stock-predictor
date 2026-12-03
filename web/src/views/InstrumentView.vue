@@ -345,7 +345,7 @@ async function refreshNow(): Promise<void> {
 async function archive(): Promise<void> {
     if (!archiving.value) {
         archiving.value = true;
-        manageStatus.value = "Archiving clears prices and headlines; fills and decisions stay.";
+        manageStatus.value = "Archiving clears prices and headlines; fills and suggestions stay.";
         window.setTimeout(() => (archiving.value = false), 5000);
         return;
     }
@@ -720,7 +720,7 @@ const gone = (): void => void router.push("/archived");
 
         <section class="panel">
             <div class="panel-head">
-                <h2>Decisions</h2>
+                <h2>Suggestions</h2>
                 <span class="r">{{ signals.length }} recorded · {{ pending }} pending</span>
             </div>
             <table v-if="signals.length" class="dec only-desk">
@@ -789,7 +789,7 @@ const gone = (): void => void router.push("/archived");
                 v-else
                 compact
                 :icon="ClipboardList"
-                text="No decisions recorded for this instrument yet."
+                text="No suggestions recorded for this instrument yet."
             />
             <div v-if="signals.length" class="rows only-mobile">
                 <div v-for="s in signals" :key="s.id" class="row">
@@ -821,8 +821,8 @@ const gone = (): void => void router.push("/archived");
                 </div>
             </div>
             <div class="panel-foot">
-                <span class="hint">A pending leg is signed off in Decisions.</span>
-                <RouterLink to="/decisions" class="link">Open decisions</RouterLink>
+                <span class="hint">A pending leg is signed off in Suggestions.</span>
+                <RouterLink to="/decisions" class="link">Open suggestions</RouterLink>
             </div>
         </section>
 
@@ -835,7 +835,7 @@ const gone = (): void => void router.push("/archived");
                 <p class="hint">
                     {{
                         archived
-                            ? "This record is archived: no prices are fetched and no decisions are made. Restoring puts it back in the book — the fills above were never touched."
+                            ? "This record is archived: no prices are fetched and no suggestions are made. Restoring puts it back in the book — the fills above were never touched."
                             : `Archiving keeps the fills and clears the prices. Deleting removes the record and returns its cash to the pot.${
                                   position
                                       ? " Both are refused while you hold shares — sell it flat first."

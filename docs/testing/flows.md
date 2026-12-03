@@ -69,14 +69,14 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Head figures | Invested, Now, Unrealised, Free to deploy — the last with *of 2,00,000* |
 | Add instrument… | Opens the dialog (`#add-dialog[open]`) |
 | Long-term / Short-term tabs | `href="/?mode=long"` / `/?mode=trade`; the active one has `aria-current="page"` |
-| Decision filter icons | `href` carries `?mode=long&decisions=pending|approved|rejected|all` |
+| Suggestion filter icons | `href` carries `?mode=long&decisions=pending|approved|rejected|all` |
 | Approve (✓) | Opens `.approve-form` **unhidden**, pre-filled with qty/price/date; no money moves yet |
 | Approve → Post fill | Records the fill, decision leaves the pending list, position size changes |
 | Cancel | The open form hides, nothing written |
 | Reject (✕) | Opens `.reject-form` with a reason field |
-| Reject → **Reject decision** | Decision leaves pending; no money moves |
+| Reject → **Reject suggestion** | Suggestion leaves pending; no money moves |
 | Stocks table | Holding, Qty, Bought, Invested, Now, Value, P&L, Signal, Exit plan — numbers right-aligned to their own header |
-| Empty decisions box | *Nothing under review.* |
+| Empty suggestions box | *Nothing under review.* |
 
 ## 3. Ledger — short-term (`/?mode=trade`)
 
@@ -85,7 +85,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Title | **Short-term book**, subtitle *separate capital, separate limits* |
 | Free to deploy | The **trade** purse, not the long one |
 | Section | **Short-term positions** only — long holdings absent |
-| Decisions | Trade-purse decisions only; an expiry SELL shows its reason |
+| Suggestions | Trade-purse suggestions only; an expiry SELL shows its reason |
 
 ## 4. Add instrument dialog
 
@@ -99,11 +99,11 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Escape (`press_key`) | Closes the dialog |
 | Server: `POST /api/instruments {"code":"WIT"}` | **400** *not an Indian listing — add an NSE (.NS) or BSE (.BO) symbol…* |
 
-## 5. Fund decisions (`kind=fundscan`, `plan_mf_v1`)
+## 5. Fund suggestions (`kind=fundscan`, `plan_mf_v1`)
 
 | Control | Must do |
 |---|---|
-| Ledger decisions box | A fund plan sits under **Funds**, never **Stocks** |
+| Ledger suggestions box | A fund plan sits under **Funds**, never **Stocks** |
 | Plan docket | `Amount 2,250.00` per move, never `Qty`/`Stop`/`Target` — a fund exits at a NAV |
 | Approve a fund scan row | Fields are **Amount ₹** and **NAV** (NAV prefilled), *Proposed* reads *size on approval · NAV …* |
 | Post the fill | Units are `amount ÷ NAV`, floored to 3 decimals, and the money leaves the **fund** purse |
@@ -125,7 +125,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Archive (held) | Disabled, with *cannot be archived — sell it first* |
 | Delete (not held) | Opens a dialog; typing the symbol enables *Delete instrument*, which removes that stock and its records and returns to the ledger |
 | Delete (held) | Disabled, with *cannot be deleted — sell it first* |
-| Decision tabs | `href` carries `?decisions=pending|approved|rejected|all` |
+| Suggestion tabs | `href` carries `?decisions=pending|approved|rejected|all` |
 | Headline links | Open the publisher in a new tab |
 
 ## 7. Archived (`/archived`)
@@ -133,8 +133,8 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Control | Must do |
 |---|---|
 | Row list | Only instruments **a person archived** — never one the scan noticed |
-| Columns | Holding, Fills, Decisions, Last fill, Realised — the date right-aligned with the figures |
-| Open an archived instrument | *It is archived: no prices are fetched and no decisions are made* + **Restore** |
+| Columns | Holding, Fills, Suggestions, Last fill, Realised — the date right-aligned with the figures |
+| Open an archived instrument | *It is archived: no prices are fetched and no suggestions are made* + **Restore** |
 | Restore | Buttons become **Archive** again; the instrument is back in the book |
 | Empty state | *Nothing archived yet. Archive an instrument from its page…* |
 

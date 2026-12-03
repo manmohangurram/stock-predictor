@@ -27,7 +27,7 @@ const links = [
     { id: "ledger", label: "Book", href: "/", icon: BookOpen },
     {
         id: "decisions",
-        label: "Decisions",
+        label: "Suggestions",
         href: "/decisions",
         icon: ListChecks,
     },

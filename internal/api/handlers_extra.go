@@ -721,16 +721,46 @@ func scheduleView(c *gin.Context, st *AppState) {
 		}
 		return nil
 	}
-	dailyNext := func(ranToday bool) *string {
-		if _, open := schedule.DailySlot(now); open && !ranToday {
-			s := tstamp.From(now)
-			return &s
+	dayNext := func(p rules.PlanPurse, lastDay string) *string {
+		days := p.Days
+		if days < 1 {
+			days = 1
 		}
-		s := tstamp.From(schedule.NextDailySlot(now).UTC())
+		due := now
+		if last, err := time.Parse("2006-01-02", lastDay); err == nil {
+			d := last.AddDate(0, 0, days)
+			due = time.Date(d.Year(), d.Month(), d.Day(), 9, 5, 0, 0,
+				time.FixedZone("IST", 330*60))
+		}
+		if due.Before(now) {
+			due = now
+		}
+		s := tstamp.From(due.UTC())
 		return &s
 	}
-	stockRan := marker("stock_plan_last") != nil && *marker("stock_plan_last") == today
-	fundRan := marker("mf_plan_last") != nil && *marker("mf_plan_last") == today
+	windowNext := func(p rules.PlanPurse) *string {
+		if d := schedule.NextBoundary(now, p.Attempts()); d > 0 {
+			s := tstamp.From(now.Add(d))
+			return &s
+		}
+		return nil
+	}
+	sched, err := rules.PlanScheduleOf(st.Pool)
+	if err != nil {
+		sched = rules.DefaultPlanSchedule()
+	}
+	markerText := func(key string) string {
+		if v := marker(key); v != nil {
+			return *v
+		}
+		return ""
+	}
+	one := func(p rules.PlanPurse, lastDay string) *string {
+		if p.Daily() {
+			return dayNext(p, lastDay)
+		}
+		return windowNext(p)
+	}
 
 	entry := func(prompt, label, rule string, next *string) gin.H {
 		last := latest(prompt)
@@ -749,25 +779,34 @@ func scheduleView(c *gin.Context, st *AppState) {
 	c.JSON(http.StatusOK, gin.H{
 		"now": tstamp.From(now),
 		"prompts": []gin.H{
-			entry("plan_stock", "Stock plan", "once a day, at 09:05 IST", dailyNext(stockRan)),
-			entry("plan_fund", "Fund plan", "once a day, at 09:05 IST", dailyNext(fundRan)),
-			entry("plan_trade", "Trade plan",
-				"in session — 09:05, 10:05, 13:15 IST", tradeNext(now)),
+			entry("plan_stock", "Stock plan", ruleText(sched.Stock), one(sched.Stock, markerText("stock_plan_last"))),
+			entry("plan_fund", "Fund plan", ruleText(sched.Fund), one(sched.Fund, markerText("mf_plan_last"))),
+			entry("plan_trade", "Trade plan", ruleText(sched.Trade), one(sched.Trade, today)),
 		},
 	})
 }
 
-// The next trade slot, from the same function the scheduler uses.
-func tradeNext(now time.Time) *string {
-	// Four days, so a Friday evening still reaches Monday's open.
-	for step := 1; step < 60*24*4; step++ {
-		at := now.Add(time.Duration(step) * time.Minute)
-		if _, ok := schedule.TradeSlot(at); ok {
-			s := tstamp.From(at)
-			return &s
+// What the purse's schedule says, in the words the schedule page uses.
+func ruleText(p rules.PlanPurse) string {
+	if p.Daily() {
+		if p.Days <= 1 {
+			return "once a day, at the open"
 		}
+		return fmt.Sprintf("every %d days, at the open", p.Days)
 	}
-	return nil
+	parts := make([]string, 0, len(p.Ranges))
+	for _, r := range p.Ranges {
+		parts = append(parts, fmt.Sprintf("%s–%s every %d min", hhmm(r.From), hhmm(r.To), r.Every/60))
+	}
+	return strings.Join(parts, " and ")
+}
+
+func hhmm(t string) string {
+	t = strings.TrimSpace(t)
+	if len(t) >= 5 {
+		return t[:5]
+	}
+	return t
 }
 
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }

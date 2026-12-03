@@ -226,26 +226,16 @@ func planBook(deps *EngineDeps, now time.Time, scope llm.Scope, run *string) (bo
 // looks like a model that looked and passed.
 func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string, extra string, force bool) (bool, string, error) {
 	manual := run != nil
-	var slot string
-	if scope.IsTrade() {
-		s, ok := schedule.TradeSlot(now)
-		if !ok {
-			if !manual {
-				return skip("skipped: outside the trade session") // nothing can be done anyway
-			}
-			slot = ""
-		} else {
-			slot = s
-		}
-	} else {
-		s, ok := schedule.DailySlot(now)
-		if !ok {
-			if !manual {
-				return skip("skipped: the daily slot has not opened yet")
-			}
-			s = schedule.ISTDay(now)
-		}
-		slot = s
+	sched, err := rules.PlanScheduleOf(deps.Pool)
+	if err != nil {
+		slog.Warn("plan times unreadable, using the defaults", "error", err)
+	}
+	when := sched.Stock
+	switch {
+	case scope.IsFund():
+		when = sched.Fund
+	case scope.IsTrade():
+		when = sched.Trade
 	}
 	marker := "stock_plan_last"
 	switch scope {
@@ -253,6 +243,38 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		marker = "mf_plan_last"
 	case llm.ScopeTrade:
 		marker = "trade_plan_last_slot"
+	}
+	var slot string
+	if when.Daily() {
+		// A day purse asks at the open, and only once every Days days — the marker remembers the
+		// day it last asked, so a restart does not ask twice.
+		if schedule.ISTSeconds(now) < 9*3600+5*60 && !manual {
+			return skip("skipped: the daily slot has not opened yet")
+		}
+		today := schedule.ISTDay(now)
+		slot = today
+		if !manual && !force {
+			last, err := getSetting(deps.Pool, marker)
+			if err != nil {
+				return false, "", err
+			}
+			lastDay := ""
+			if last != nil {
+				lastDay = *last
+			}
+			if !rules.PlanDueToday(lastDay, today, when.Days) {
+				return skip(fmt.Sprintf("skipped: the %d-day interval has not passed", when.Days))
+			}
+		}
+	} else {
+		s, ok := schedule.SlotAt(now, when.Attempts())
+		if !ok {
+			if !manual {
+				return skip("skipped: no attempt is due")
+			}
+			s = schedule.ISTDay(now)
+		}
+		slot = s
 	}
 	if !manual && !force {
 		last, err := getSetting(deps.Pool, marker)
@@ -321,6 +343,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			slog.Info("plan skipped: paused and nothing held to fund a buy", "scope", scope)
 			return skip("skipped: self-funded only and the book is empty")
 		}
+		// The plan may still propose a sell, and a buy only out of what its own sells free.
 		available = 0
 	}
 	calls, err := llm.DailyChatCalls(deps.Pool)
@@ -552,6 +575,11 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			planID = &id
 		}
 	}
+	if scope.IsTrade() && planID != nil {
+		if err := supersedePendingPlans(deps.Pool, *planID, now); err != nil {
+			return false, "", err
+		}
+	}
 	if scope.IsTrade() && deps.SweepGlances != nil {
 		if dropped, err := deps.SweepGlances(deps.Pool); err == nil && dropped > 0 {
 			slog.Info("trade plan swept its glances", "dropped", dropped)
@@ -568,6 +596,17 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		_ = runs.Finish(deps.Pool, *runID, fmt.Sprintf("%d %s stored", len(plan.Moves), noun), &conversation)
 	}
 	return true, "", nil
+}
+
+// One live plan per purse: the newest trade plan retires the one it replaces, or the queue counts
+// the same cash twice and an older plan can be approved after a newer one already moved the book.
+func supersedePendingPlans(pool *sql.DB, keep string, now time.Time) error {
+	_, err := pool.Exec(
+		`UPDATE signals SET status = 'rejected', status_at = ?, status_reason = ?
+          WHERE status = 'pending' AND kind = 'plan' AND mode = ?
+            AND (plan_id IS NULL OR plan_id <> ?)`,
+		tstamp.From(now), "superseded by a newer plan", string(models.ModeTrade), keep)
+	return err
 }
 
 // A refused plan is a decision too: it is recorded with the reason, so the ledger can say why
@@ -1129,6 +1168,18 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		AvailableCash: g.available, Cfg: deps.Rules,
 	}
 	rulesCandidate := rules.Candidate(input)
+	// A paused purse may still be told to sell — a stop does not care about the allowance — but it
+	// may not be told to buy. The check sits before the call, so a paused buy costs nothing.
+	pause, err := rules.PauseFor(deps.Pool, now)
+	if err != nil {
+		return err
+	}
+	if pause.Pauses(rules.PurseStock) &&
+		(rulesCandidate == nil || rulesCandidate.Action != models.ActionSell) {
+		report.Notes = append(report.Notes, fmt.Sprintf(
+			"%s: the stock purse is paused — no new buy", instrument.Symbol))
+		return nil
+	}
 	hadRulesCandidate := rulesCandidate != nil
 	var candidate models.Candidate
 	if rulesCandidate != nil {

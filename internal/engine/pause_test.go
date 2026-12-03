@@ -74,7 +74,7 @@ func TestAPausedMonthAsksForSelfFunding(t *testing.T) {
 		t.Fatal(err)
 	}
 	if model.calls != 1 {
-		t.Fatalf("paused with a book must still ask once, got %d", model.calls)
+		t.Fatalf("paused with a book must still ask, so a sell can be proposed: got %d", model.calls)
 	}
 	if !strings.Contains(model.bodies[0], "self-funded") {
 		t.Fatalf("the prompt does not state the rule: %s", model.bodies[0])
@@ -151,3 +151,5 @@ func TestAPausedMonthWithAnEmptyBookAsksNothing(t *testing.T) {
 		t.Fatalf("the note does not say why: %q", note)
 	}
 }
+
+// The purse the window does not name keeps its allowance and keeps asking.
