@@ -97,7 +97,7 @@ func planMove(action models.Action, sym string, qty, price float64) Move {
 
 func TestPlanBuyNeedsAStopAndTarget(t *testing.T) {
 	p := Plan{Moves: []Move{planMove(models.ActionBuy, "TCS.NS", 1, 100)}}
-	if err := ValidatePlan(p, nil, Cash{Stock: 10_000}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock); err == nil {
+	if err := ValidatePlan(p, nil, Cash{Stock: 10_000}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock, nil, 2.0); err == nil {
 		t.Fatal("a buy without exits passed")
 	}
 }
@@ -107,7 +107,7 @@ func TestPlanCannotSpendMoreThanCashPlusItsOwnSales(t *testing.T) {
 	buy.Stop, buy.Target = f64(95), f64(110)
 	p := Plan{Moves: []Move{buy}}
 	cash := Cash{Stock: 5_000}
-	if err := ValidatePlan(p, nil, cash, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock); err == nil {
+	if err := ValidatePlan(p, nil, cash, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock, nil, 2.0); err == nil {
 		t.Fatal("overspending plan passed")
 	}
 }
@@ -118,7 +118,7 @@ func TestPlanCannotNameASymbolTwice(t *testing.T) {
 	buy.Stop, buy.Target = f64(95), f64(110)
 	p := Plan{Moves: []Move{sell, buy}}
 	book := []HoldingLine{{Symbol: "INFY.NS", Qty: 10, AvgCost: 90, LTP: f64(100)}}
-	err := ValidatePlan(p, book, Cash{Stock: 1e6}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock)
+	err := ValidatePlan(p, book, Cash{Stock: 1e6}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock, nil, 2.0)
 	if err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Fatalf("%v", err)
 	}
@@ -128,7 +128,7 @@ func TestFundPlanMayOnlyMoveFunds(t *testing.T) {
 	m := planMove(models.ActionBuy, "INFY.NS", 0, 0)
 	m.Amount = f64(1_000)
 	p := Plan{Moves: []Move{m}}
-	err := ValidatePlan(p, nil, Cash{Fund: 10_000}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeFund)
+	err := ValidatePlan(p, nil, Cash{Fund: 10_000}, rules.DefaultLimits(), "INR", time.Now(), nil, ScopeFund, nil, 2.0)
 	if err == nil || !strings.Contains(err.Error(), "is a stock") {
 		t.Fatalf("%v", err)
 	}
@@ -138,17 +138,17 @@ func TestTradePlanBuyNeedsAnExpiryWithinThreeSessions(t *testing.T) {
 	now := time.Date(2026, 11, 9, 6, 0, 0, 0, time.UTC) // Monday
 	buy := planMove(models.ActionBuy, "TCS.NS", 1, 100)
 	buy.Stop, buy.Target = f64(95), f64(110)
-	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade); err == nil {
+	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0); err == nil {
 		t.Fatal("a trade buy without expiry passed")
 	}
 	far := SessionDeadline(now, 5).Format(time.RFC3339)
 	buy.ValidUntil = &far
-	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade); err == nil {
+	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0); err == nil {
 		t.Fatal("an expiry beyond three sessions passed")
 	}
 	soon := SessionDeadline(now, 2).Format(time.RFC3339)
 	buy.ValidUntil = &soon
-	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade); err != nil {
+	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -162,19 +162,19 @@ func TestATradePlanCannotAddToANameItAlreadyHolds(t *testing.T) {
 	book := []HoldingLine{{Symbol: "TCS.NS", Qty: 10, AvgCost: 90, LTP: f64(100)}}
 
 	err := ValidatePlan(Plan{Moves: []Move{buy}}, book, Cash{Trade: 10_000},
-		rules.DefaultLimits(), "INR", now, nil, ScopeTrade)
+		rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0)
 	if err == nil || !strings.Contains(err.Error(), "already held") {
 		t.Fatalf("%v", err)
 	}
 	// A SELL of the same name is still the point of the book.
 	sell := planMove(models.ActionSell, "TCS.NS", 10, 100)
 	if err := ValidatePlan(Plan{Moves: []Move{sell}}, book, Cash{Trade: 0},
-		rules.DefaultLimits(), "INR", now, nil, ScopeTrade); err != nil {
+		rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0); err != nil {
 		t.Fatalf("a sell must remain valid: %v", err)
 	}
 	// The long-term book may still average up deliberately.
 	if err := ValidatePlan(Plan{Moves: []Move{buy}}, book, Cash{Stock: 10_000},
-		rules.DefaultLimits(), "INR", now, nil, ScopeStock); err != nil {
+		rules.DefaultLimits(), "INR", now, nil, ScopeStock, nil, 2.0); err != nil {
 		t.Fatalf("the long book may add: %v", err)
 	}
 }
@@ -208,5 +208,89 @@ func TestPlanParseToleratesProse(t *testing.T) {
 	a, err := ParsePlan("Sure:\n" + `{"moves":[{"action":"SELL","symbol":"INFY.NS","qty":2,"price":10}],"rationale":"x"}`)
 	if err != nil || a.Plan == nil || len(a.Plan.Moves) != 1 || a.Plan.Moves[0].Symbol != "INFY.NS" {
 		t.Fatalf("%+v %v", a, err)
+	}
+}
+
+func quoteAt(symbol string, price, atr float64) map[string]Quote {
+	return map[string]Quote{symbol: {Price: price, ATR: atr, At: time.Now()}}
+}
+
+func TestAPlanForANameWithNoQuoteIsRefused(t *testing.T) {
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 100)
+	buy.Stop, buy.Target = f64(95), f64(110)
+	err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Stock: 10_000},
+		rules.DefaultLimits(), "INR", time.Now(), nil, ScopeStock, map[string]Quote{}, 2.0)
+	if err == nil || !strings.Contains(err.Error(), "no price was seen") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestALimitBeyondTheBandIsRefused(t *testing.T) {
+	now := time.Now()
+	until := now.Add(48 * time.Hour).Format(time.RFC3339)
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 110)
+	buy.Stop, buy.Target = f64(95), f64(130)
+	buy.EntryBasis = "limit"
+	buy.ValidUntil = &until
+	err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Stock: 10_000},
+		rules.DefaultLimits(), "INR", now, nil, ScopeStock, quoteAt("TCS.NS", 100, 1), 2.0)
+	if err == nil || !strings.Contains(err.Error(), "beyond") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestALimitInsideTheBandNeedsAnExpiry(t *testing.T) {
+	now := time.Now()
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 101)
+	buy.Stop, buy.Target = f64(95), f64(115)
+	buy.EntryBasis = "limit"
+	quotes := quoteAt("TCS.NS", 100, 2)
+	err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Stock: 10_000},
+		rules.DefaultLimits(), "INR", now, nil, ScopeStock, quotes, 2.0)
+	if err == nil || !strings.Contains(err.Error(), "valid_until") {
+		t.Fatalf("%v", err)
+	}
+	until := now.Add(48 * time.Hour).Format(time.RFC3339)
+	buy.ValidUntil = &until
+	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Stock: 10_000},
+		rules.DefaultLimits(), "INR", now, nil, ScopeStock, quotes, 2.0); err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestTheTradeBookCannotRestALimit(t *testing.T) {
+	now := time.Now()
+	until := now.Add(24 * time.Hour).Format(time.RFC3339)
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 100)
+	buy.Stop, buy.Target = f64(95), f64(110)
+	buy.EntryBasis = "limit"
+	buy.ValidUntil = &until
+	err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000},
+		rules.DefaultLimits(), "INR", now, nil, ScopeTrade, quoteAt("TCS.NS", 100, 2), 2.0)
+	if err == nil || !strings.Contains(err.Error(), "places now") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAReferenceMustBeTheQuoteItWasGiven(t *testing.T) {
+	now := time.Now()
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 100)
+	buy.Stop, buy.Target = f64(95), f64(110)
+	wrong := 130.0
+	buy.Reference = &wrong
+	err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Stock: 10_000},
+		rules.DefaultLimits(), "INR", now, nil, ScopeStock, quoteAt("TCS.NS", 100, 2), 2.0)
+	if err == nil || !strings.Contains(err.Error(), "reference") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestAPlanMayAskForTwoNamesOfHistory(t *testing.T) {
+	a, err := ParsePlan(`{"request_history":["INFY.NS","TCS.NS","HDFC.NS"]}`)
+	if err != nil || a.NeedMore == nil {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if len(a.NeedMore.Symbols) != MaxAskedSymbols {
+		t.Fatalf("%+v", a.NeedMore)
 	}
 }

@@ -58,6 +58,27 @@ func (p Pick) Line(currency string) string {
 	return line
 }
 
+// The same line at ask time, with the quote the order would actually deal at.
+func (p Pick) LineAt(price, atr float64, at time.Time, currency string) string {
+	ist := at.UTC().In(time.FixedZone("IST", 330*60))
+	line := fmt.Sprintf("%s %s — now %.2f %s at %s", p.Symbol, p.Name, price, currency, ist.Format("15:04"))
+	if atr > 0 && price > 0 {
+		line += fmt.Sprintf(", ATR %.2f (%.1f%%)", atr, atr/price*100)
+	} else {
+		line += ", no live quote"
+	}
+	line += fmt.Sprintf(", %+.2f%% over %d sessions", p.Ret5*100, Sessions)
+	if p.DMA50 != nil && *p.DMA50 > 0 && p.DMA200 != nil && *p.DMA200 > 0 {
+		return line + fmt.Sprintf(", %+.1f%% against its 50-day and %+.1f%% against its 200-day",
+			(price-*p.DMA50) / *p.DMA50 * 100, (price-*p.DMA200) / *p.DMA200 * 100)
+	}
+	if p.DMA200 != nil && *p.DMA200 > 0 {
+		return line + fmt.Sprintf(", %+.1f%% against its 200-day",
+			(price-*p.DMA200) / *p.DMA200 * 100)
+	}
+	return line
+}
+
 // Company Name,Industry,Symbol,Series,ISIN Code — the symbol is bare (ABB), Yahoo wants .NS.
 func ParseConstituents(csv string) []market.Constituent {
 	out := []market.Constituent{}

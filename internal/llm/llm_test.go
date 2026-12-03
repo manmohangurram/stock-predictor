@@ -197,3 +197,19 @@ func TestCheckFundBuyNeedsNoExit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThePlanPromptCarriesTheClock(t *testing.T) {
+	at := time.Date(2026, 12, 3, 4, 34, 0, 0, time.UTC) // 10:04 IST, a Thursday
+	for _, scope := range []Scope{ScopeStock, ScopeTrade} {
+		r, err := RenderPlan(scope, at, "book", "cap", "limits", "cands", "funds", 1_000, "INR")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(r.Text, "{{now}}") {
+			t.Fatalf("%s: the clock placeholder was not substituted", scope)
+		}
+		if !strings.Contains(r.Text, "10:04 IST") {
+			t.Fatalf("%s: no IST minute in the plan prompt", scope)
+		}
+	}
+}

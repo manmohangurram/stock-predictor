@@ -90,18 +90,18 @@ func (f Fundamentals) Summary() string {
 	if y == nil {
 		return ""
 	}
-	money := func(v *float64) string {
+	money := func(v *float64, currency string) string {
 		if v == nil {
 			return "—"
 		}
 		n := *v
 		if abs(n) >= 1e9 {
-			return fmt.Sprintf("%.1fB %s", n/1e9, y.Currency)
+			return fmt.Sprintf("%.1fB %s", n/1e9, currency)
 		}
 		if abs(n) >= 1e6 {
-			return fmt.Sprintf("%.0fM %s", n/1e6, y.Currency)
+			return fmt.Sprintf("%.0fM %s", n/1e6, currency)
 		}
-		return fmt.Sprintf("%.0f %s", n, y.Currency)
+		return fmt.Sprintf("%.0f %s", n, currency)
 	}
 	pct := func(v float64, ok bool) string {
 		if !ok {
@@ -109,11 +109,22 @@ func (f Fundamentals) Summary() string {
 		}
 		return fmt.Sprintf("%+.1f%%", v)
 	}
-	margin, marginOK := f.NetMarginPct()
+	start := len(f.Years) - 3
+	if start < 0 {
+		start = 0
+	}
+	out := ""
+	for _, yr := range f.Years[start:] {
+		margin := "—"
+		if yr.Revenue != nil && yr.NetIncome != nil && *yr.Revenue > 0 {
+			margin = pct(*yr.NetIncome/(*yr.Revenue)*100, true)
+		}
+		out += fmt.Sprintf("FY%s: revenue %s, net income %s, net margin %s, operating income %s\n",
+			yr.AsOf, money(yr.Revenue, yr.Currency), money(yr.NetIncome, yr.Currency),
+			margin, money(yr.OperatingIncome, yr.Currency))
+	}
 	revGrowth, revOK := f.RevenueGrowthPct()
 	profitGrowth, profitOK := f.ProfitGrowthPct()
-	out := fmt.Sprintf("FY%s: revenue %s, net income %s, net margin %s, operating income %s\n",
-		y.AsOf, money(y.Revenue), money(y.NetIncome), pct(margin, marginOK), money(y.OperatingIncome))
 	out += fmt.Sprintf("Growth: revenue %s YoY, profit %s YoY\n",
 		pct(revGrowth, revOK), pct(profitGrowth, profitOK))
 	if f.Valuation != nil {

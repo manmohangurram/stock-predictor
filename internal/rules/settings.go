@@ -66,6 +66,9 @@ type SettingsPatch struct {
 	ScanMinPrice      *float64      `json:"scan_min_price"`
 	ScanMinTurnover   *float64      `json:"scan_min_turnover"`
 	ScanLockedPct     *float64      `json:"scan_locked_pct"`
+	ScanMaxOffers     *uint32       `json:"scan_max_offers"`
+	EntrySlippagePct  *float64      `json:"entry_slippage_pct"`
+	LimitBandATR      *float64      `json:"limit_band_atr"`
 	Proxy             *string       `json:"proxy"`
 	ProxyBypass       *string       `json:"proxy_bypass"`
 	ProxyUser         *string       `json:"proxy_user"`
@@ -254,6 +257,9 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 		{"scan_min_price", patch.ScanMinPrice},
 		{"scan_min_turnover", patch.ScanMinTurnover},
 		{"scan_locked_pct", patch.ScanLockedPct},
+		{"scan_max_offers", f64FromU32x(patch.ScanMaxOffers)},
+		{"entry_slippage_pct", patch.EntrySlippagePct},
+		{"limit_band_atr", patch.LimitBandATR},
 	} {
 		if kv.v == nil {
 			continue

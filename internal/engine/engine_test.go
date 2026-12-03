@@ -228,3 +228,15 @@ func TestMergeTapeAppendsTodaysCandleOnce(t *testing.T) {
 		t.Fatal("no tape must leave the series alone")
 	}
 }
+
+func TestAMarketableLimitSitsOnTheSafeSide(t *testing.T) {
+	if got := marketable(100, models.ActionBuy, 0.1); got != 100.1 {
+		t.Fatalf("buy %v", got)
+	}
+	if got := marketable(100, models.ActionSell, 0.1); got != 99.9 {
+		t.Fatalf("sell %v", got)
+	}
+	if got := marketable(1146.3, models.ActionBuy, 0.1); got != 1147.45 {
+		t.Fatalf("tick rounding %v", got)
+	}
+}

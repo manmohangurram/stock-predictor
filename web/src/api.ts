@@ -176,6 +176,9 @@ export interface Runtime {
   scan_min_price: number;
   scan_min_turnover: number;
   scan_locked_pct: number;
+  scan_max_offers: number;
+  entry_slippage_pct: number;
+  limit_band_atr: number;
   proxy_configured: boolean;
   proxy_host: string;
   proxy_user: string | null;
@@ -715,6 +718,9 @@ export const api = {
       scan_min_price?: number;
       scan_min_turnover?: number;
       scan_locked_pct?: number;
+      scan_max_offers?: number;
+      entry_slippage_pct?: number;
+      limit_band_atr?: number;
       daily_cap?: number;
       proxy?: string;
       proxy_user?: string;

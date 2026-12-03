@@ -391,8 +391,12 @@ func rangeSpan(rangeStr string) time.Duration {
 		return 92 * 24 * time.Hour
 	case "6mo":
 		return 183 * 24 * time.Hour
+	case "1y":
+		return 365 * 24 * time.Hour
 	case "2y":
 		return 730 * 24 * time.Hour
+	case "3y":
+		return 1095 * 24 * time.Hour
 	}
 	return 366 * 24 * time.Hour
 }

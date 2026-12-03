@@ -349,82 +349,6 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                         }}
                                     </p>
                                 </div>
-                                <div class="field wide">
-                                    <span class="lbl">Self-funded windows</span>
-                                    <div class="pause-rows">
-                                        <div v-for="p in PAUSES" :key="p.id" class="pause-row">
-                                            <div class="pause-head">
-                                                <span class="pause-name">{{ p.label }}</span>
-                                                <label class="switch">
-                                                    <input
-                                                        type="checkbox"
-                                                        :checked="purseOn(p)"
-                                                        :aria-label="`${p.label}: self-funded`"
-                                                        @change="
-                                                            togglePurse(
-                                                                p,
-                                                                ($event.target as HTMLInputElement)
-                                                                    .checked,
-                                                            )
-                                                        "
-                                                    />
-                                                    <span class="switch-track">
-                                                        <span class="switch-thumb"></span>
-                                                    </span>
-                                                </label>
-                                            </div>
-                                            <div v-if="purseOn(p)" class="pause-choice">
-                                                <div
-                                                    class="dseg"
-                                                    role="group"
-                                                    :aria-label="`${p.label} window`"
-                                                >
-                                                    <button
-                                                        v-for="c in PRESETS"
-                                                        :key="c.id"
-                                                        type="button"
-                                                        :class="{
-                                                            on: chipOn(p, c.id),
-                                                        }"
-                                                        :aria-pressed="chipOn(p, c.id)"
-                                                        @click="choosePreset(p, c.id)"
-                                                    >
-                                                        {{ c.label }}
-                                                    </button>
-                                                </div>
-                                                <div v-if="showDates(p)" class="pause-dates">
-                                                    <label>
-                                                        From
-                                                        <input
-                                                            type="date"
-                                                            v-model="values[p.from]"
-                                                            :aria-label="`${p.label}: self-funded from`"
-                                                        />
-                                                    </label>
-                                                    <label>
-                                                        Until
-                                                        <input
-                                                            type="date"
-                                                            v-model="values[p.to]"
-                                                            :aria-label="`${p.label}: self-funded until`"
-                                                        />
-                                                    </label>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <p class="help">
-                                        A purse inside its window buys only with money its own sales
-                                        free. Switch it off and it keeps buying with its allowance.
-                                    </p>
-                                </div>
-                                <SettingField
-                                    id="pause_reason"
-                                    label="Pause note"
-                                    v-model="values.pause_reason"
-                                    placeholder="why these purses are self-funded"
-                                    help="Shown on the Suggestions page while a window is open."
-                                />
                             </template>
 
                             <template v-else-if="tab === 'risk'">
@@ -604,37 +528,6 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                     v-model="values.min_price_move"
                                     help="Since the last call. A new headline always earns a call regardless."
                                 />
-
-                                <h3 class="settings-group wide">
-                                    What the short-term scan may offer
-                                </h3>
-                                <SettingField
-                                    id="scan_min_price"
-                                    label="Price floor"
-                                    :unit="data.currency"
-                                    type="number"
-                                    step="1"
-                                    v-model="values.scan_min_price"
-                                    help="Below this, a single tick is a large part of the move. Micro-caps at ₹1–₹4 are not tradeable at this size."
-                                />
-                                <SettingField
-                                    id="scan_min_turnover"
-                                    label="Turnover floor, per day"
-                                    unit="lakh"
-                                    type="number"
-                                    step="1"
-                                    v-model="values.scan_min_turnover"
-                                    help="The day's traded value a candidate must reach, in whole lakh — 1 lakh is 1,00,000, so 100 lakh is 1 crore. Ten lakh is a thin small cap; a thousand crore is a handful of names a day."
-                                />
-                                <SettingField
-                                    id="scan_locked_pct"
-                                    label="Locked at the circuit at"
-                                    unit="% up"
-                                    type="number"
-                                    step="0.5"
-                                    v-model="values.scan_locked_pct"
-                                    help="A stock this far up is pinned at its 20% band: no fill is available at any price you name."
-                                />
                             </template>
 
                             <template v-else-if="tab === 'network'">
@@ -686,6 +579,165 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                     <span class="help" role="status">{{ proxyStatus }}</span>
                                 </div>
                             </template>
+                        </div>
+                    </div>
+                    <div v-if="tab === 'money'" class="formcard">
+                        <h3>Self-funded windows</h3>
+                        <p class="lead">
+                            A purse inside its window buys only with money its own sales free. It
+                            lapses on its own date, and the plan still asks — it may just sell.
+                        </p>
+                        <div class="formgrid">
+                            <div class="field wide">
+                                <span class="lbl">Purses</span>
+                                <div class="pause-rows">
+                                    <div v-for="p in PAUSES" :key="p.id" class="pause-row">
+                                        <div class="pause-head">
+                                            <span class="pause-name">{{ p.label }}</span>
+                                            <label class="switch">
+                                                <input
+                                                    type="checkbox"
+                                                    :checked="purseOn(p)"
+                                                    :aria-label="`${p.label}: self-funded`"
+                                                    @change="
+                                                        togglePurse(
+                                                            p,
+                                                            ($event.target as HTMLInputElement)
+                                                                .checked,
+                                                        )
+                                                    "
+                                                />
+                                                <span class="switch-track">
+                                                    <span class="switch-thumb"></span>
+                                                </span>
+                                            </label>
+                                        </div>
+                                        <div v-if="purseOn(p)" class="pause-choice">
+                                            <div
+                                                class="dseg"
+                                                role="group"
+                                                :aria-label="`${p.label} window`"
+                                            >
+                                                <button
+                                                    v-for="c in PRESETS"
+                                                    :key="c.id"
+                                                    type="button"
+                                                    :class="{
+                                                        on: chipOn(p, c.id),
+                                                    }"
+                                                    :aria-pressed="chipOn(p, c.id)"
+                                                    @click="choosePreset(p, c.id)"
+                                                >
+                                                    {{ c.label }}
+                                                </button>
+                                            </div>
+                                            <div v-if="showDates(p)" class="pause-dates">
+                                                <label>
+                                                    From
+                                                    <input
+                                                        type="date"
+                                                        v-model="values[p.from]"
+                                                        :aria-label="`${p.label}: self-funded from`"
+                                                    />
+                                                </label>
+                                                <label>
+                                                    Until
+                                                    <input
+                                                        type="date"
+                                                        v-model="values[p.to]"
+                                                        :aria-label="`${p.label}: self-funded until`"
+                                                    />
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <p class="help">
+                                    Switch it off and the purse keeps buying with its allowance.
+                                </p>
+                            </div>
+                            <SettingField
+                                id="pause_reason"
+                                label="Pause note"
+                                v-model="values.pause_reason"
+                                placeholder="why these purses are self-funded"
+                                help="Shown on the Suggestions page while a window is open."
+                            />
+                        </div>
+                    </div>
+                    <div v-if="tab === 'risk'" class="formcard">
+                        <h3>Entry pricing</h3>
+                        <p class="lead">
+                            A suggestion must be placeable when it arrives. A now order is the quote
+                            plus a small allowance, so it fills despite a few minutes of drift; a
+                            resting limit may sit further away, but only this far.
+                        </p>
+                        <div class="formgrid">
+                            <SettingField
+                                id="entry_slippage_pct"
+                                label="Allowance on a now order"
+                                unit="%"
+                                type="number"
+                                step="0.05"
+                                min="0"
+                                v-model="values.entry_slippage_pct"
+                                help="Added to a buy and subtracted from a sell, so the limit is marketable. The order fills at the best price, not at this ceiling."
+                            />
+                            <SettingField
+                                id="limit_band_atr"
+                                label="Resting limit, at most"
+                                unit="ATR"
+                                type="number"
+                                step="0.5"
+                                min="0.5"
+                                v-model="values.limit_band_atr"
+                                help="How far a long-term limit may sit from the quote. Beyond two ATRs it is a wish, not an order."
+                            />
+                        </div>
+                    </div>
+                    <div v-if="tab === 'cadence'" class="formcard">
+                        <h3>What the short-term scan may offer</h3>
+                        <p class="lead">
+                            The filters a name must clear before it reaches the trade list.
+                        </p>
+                        <div class="formgrid">
+                            <SettingField
+                                id="scan_min_price"
+                                label="Price floor"
+                                :unit="data.currency"
+                                type="number"
+                                step="1"
+                                v-model="values.scan_min_price"
+                                help="Below this, a single tick is a large part of the move. Micro-caps at ₹1–₹4 are not tradeable at this size."
+                            />
+                            <SettingField
+                                id="scan_min_turnover"
+                                label="Turnover floor, per day"
+                                unit="lakh"
+                                type="number"
+                                step="1"
+                                v-model="values.scan_min_turnover"
+                                help="The day's traded value a candidate must reach, in whole lakh — 1 lakh is 1,00,000, so 100 lakh is 1 crore. Ten lakh is a thin small cap; a thousand crore is a handful of names a day."
+                            />
+                            <SettingField
+                                id="scan_locked_pct"
+                                label="Locked at the circuit at"
+                                unit="% up"
+                                type="number"
+                                step="0.5"
+                                v-model="values.scan_locked_pct"
+                                help="A stock this far up is pinned at its 20% band: no fill is available at any price you name."
+                            />
+                            <SettingField
+                                id="scan_max_offers"
+                                label="Names offered, at most"
+                                unit="names"
+                                type="number"
+                                step="1"
+                                min="3"
+                                v-model="values.scan_max_offers"
+                                help="How many survivors reach the plan. Each is re-quoted at the minute the plan is asked, so a shorter list is a cheaper and fresher one."
+                            />
                         </div>
                     </div>
                     <div v-if="tab === 'cadence'" class="formcard">
