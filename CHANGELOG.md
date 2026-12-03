@@ -1,3 +1,34 @@
+## v1.4.0
+
+When each plan runs is a setting, a paused purse proposes nothing, and the queue is called
+Suggestions.
+
+### Added
+
+- **Plan run times are a setting.** Stocks and mutual funds ask every N days at the open; the
+  short-term book asks at every attempt inside up to three time ranges, each with its own cadence in
+  minutes. Settings → Cadence has one row per purse, the derived “asks at” line under it. The
+  scheduler wakes on the attempt boundaries themselves rather than a poll landing near them, and the
+  ranges are checked before they are stored: the end after the start, the cadence a whole minute
+  between 1 and 240, and no range may run into another.
+- **One live plan per purse.** A newer short-term plan retires the pending one it replaces, so the
+  queue never counts the same cash twice and an older plan cannot be approved after a newer one.
+
+### Changed
+
+- **The queue is called Suggestions.** The nav, the page title, the instrument’s section, the strip
+  on the book and the login page say suggestion where they said decision. The route and the API keep
+  their names.
+- **A paused purse proposes nothing.** It used to ask once with a self-funded cap line; now the plan
+  is skipped before the call, and per-stock proposals stop too. Prices still land and stops still
+  trail, so the book stays current while the purse is shut.
+
+### Fixed
+
+- **IST dates no longer depend on the machine’s clock.** `schedule.ISTDay` and `InStockWindow` added
+  five and a half hours to a local instant, so a machine set to IST read the next day’s date after
+  18:30 — which is why the queue’s pause test failed every evening. Both convert to UTC first.
+
 ## v1.3.3
 
 The chart draws candles and volume, and reads the bar under the pointer out in a card.

@@ -13,6 +13,7 @@ import { humanDuration } from "../lib/duration";
 import { money } from "../format";
 import { pill } from "../components/stamp";
 import SettingField from "../components/SettingField.vue";
+import PlanSchedule from "../components/PlanSchedule.vue";
 import SettingsRail from "../components/SettingsRail.vue";
 import { patchFor, seed, type Tab } from "../settings-patch";
 import { useAdmin } from "../admin";
@@ -129,7 +130,7 @@ const TABS: { id: Tab; title: string; card: string; lede: string }[] = [
         id: "risk",
         title: "Risk limits",
         card: "Limits",
-        lede: "What a decision may be, per purse. The validator refuses a proposal outside these numbers rather than shrinking it.",
+        lede: "What a suggestion may be, per purse. The validator refuses a proposal outside these numbers rather than shrinking it.",
     },
     {
         id: "model",
@@ -422,7 +423,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                     label="Pause note"
                                     v-model="values.pause_reason"
                                     placeholder="why these purses are self-funded"
-                                    help="Shown on the Decisions page while a window is open."
+                                    help="Shown on the Suggestions page while a window is open."
                                 />
                             </template>
 
@@ -686,6 +687,15 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 </div>
                             </template>
                         </div>
+                    </div>
+                    <div v-if="tab === 'cadence'" class="formcard">
+                        <h3>Plan run times</h3>
+                        <p class="lead">
+                            When each purse may ask, in IST. Stocks and funds price once a day, so
+                            they ask in days; the short-term book asks inside the ranges you give
+                            it, every so many minutes. A newer plan replaces the one still pending.
+                        </p>
+                        <PlanSchedule v-model="values.plan_times" />
                     </div>
                     <div class="savebar">
                         <span v-html="pill(dirty ? 'todo' : 'ok', dirty ? 'unsaved' : 'saved')" />
