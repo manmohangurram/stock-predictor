@@ -262,7 +262,12 @@ export interface CallDetail {
 
 export interface BarPoint {
   ts: string;
+  /** OHLC and volume are present on chart and analysis bars; older fixtures may omit them. */
+  open?: number;
+  high?: number;
+  low?: number;
   close: number;
+  volume?: number;
 }
 
 export interface CheckRow {
