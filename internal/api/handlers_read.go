@@ -190,6 +190,7 @@ type InstrumentRow struct {
 	TimingNote      string   `json:"timing_note"`
 	TargetProfitPct *float64 `json:"target_profit_pct"`
 	Active          bool     `json:"active"`
+	Archived        bool     `json:"archived"`
 }
 
 type HeadlineRow struct {
@@ -335,12 +336,13 @@ func instrumentDetail(c *gin.Context, st *AppState) {
 func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Analysis, error) {
 	var inst InstrumentRow
 	var targetProfit sql.NullFloat64
+	var active int64
 	var archived sql.NullString
 	err := st.Pool.QueryRow(
 		`SELECT id, symbol, class, name, currency, target_profit_pct, active, archived_at
          FROM instruments WHERE symbol = ?`, symbol,
 	).Scan(&inst.ID, &inst.Symbol, &inst.Class, &inst.Name, &inst.Currency,
-		&targetProfit, new(int), &archived)
+		&targetProfit, &active, &archived)
 	if err == sql.ErrNoRows {
 		return nil, notFound("no instrument " + symbol)
 	}
@@ -349,7 +351,10 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 	}
 	class, _ := models.ParseAssetClass(inst.Class)
 	inst.TimingNote = class.TimingNote()
-	inst.Active = !archived.Valid
+	// active is the book's flag; archived_at is the record of an archive. A watched name has an
+	// inactive instrument with no archive date, and is neither in the book nor archived.
+	inst.Active = active != 0
+	inst.Archived = archived.Valid
 	if targetProfit.Valid {
 		inst.TargetProfitPct = &targetProfit.Float64
 	}

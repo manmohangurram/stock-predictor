@@ -31,18 +31,24 @@ const fills = computed(() => rows.value.reduce((n, r) => n + r.fills, 0));
 const stocks = computed(() => rows.value.filter((r) => r.class === "stock"));
 const funds = computed(() => rows.value.filter((r) => r.class !== "stock"));
 
-type Filter = "all" | "stock" | "fund";
-const filter = ref<Filter>("all");
-const visible = computed(() =>
-    filter.value === "all" ? rows.value : filter.value === "stock" ? stocks.value : funds.value,
-);
-const empty = computed(() =>
-    filter.value === "all"
-        ? "Nothing archived yet. Archive an instrument from its page — its record lands here."
-        : filter.value === "stock"
-          ? "No stocks archived."
-          : "No funds archived.",
-);
+/** Most realised first, the deepest loss last, like the holdings. */
+const byRealised = (a: ArchivedInstrument, b: ArchivedInstrument): number =>
+    b.realised - a.realised;
+
+const panels = computed(() => [
+    {
+        key: "stock",
+        label: "Stocks",
+        rows: [...stocks.value].sort(byRealised),
+        empty: "No stocks archived.",
+    },
+    {
+        key: "fund",
+        label: "Funds",
+        rows: [...funds.value].sort(byRealised),
+        empty: "No funds archived.",
+    },
+]);
 
 const signed = (n: number): string =>
     `${n > 0.0005 ? "+" : n < -0.0005 ? "−" : ""}${money(Math.abs(n))}`;
@@ -100,54 +106,27 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
             </div>
         </header>
 
-        <section class="panel">
+        <section v-for="p in panels" :key="p.key" class="panel">
             <div class="panel-head">
-                <h2>
-                    <span class="desk-only">Closed positions</span>
-                    <span class="only-mobile">Closed</span>
-                </h2>
-                <div class="mseg" role="group" aria-label="Filter archived positions">
-                    <button
-                        type="button"
-                        :class="{ on: filter === 'all' }"
-                        :aria-pressed="filter === 'all'"
-                        @click="filter = 'all'"
-                    >
-                        All<span class="count desk-only">{{ rows.length }}</span>
-                    </button>
-                    <button
-                        type="button"
-                        :class="{ on: filter === 'stock' }"
-                        :aria-pressed="filter === 'stock'"
-                        @click="filter = 'stock'"
-                    >
-                        Stocks<span class="count desk-only">{{ stocks.length }}</span>
-                    </button>
-                    <button
-                        type="button"
-                        :class="{ on: filter === 'fund' }"
-                        :aria-pressed="filter === 'fund'"
-                        @click="filter = 'fund'"
-                    >
-                        Funds<span class="count desk-only">{{ funds.length }}</span>
-                    </button>
-                </div>
+                <h2>{{ p.label }}</h2>
+                <span class="r"
+                    >{{ p.rows.length }}
+                    {{ p.rows.length === 1 ? "instrument" : "instruments" }}</span
+                >
             </div>
 
             <table class="arch-table only-desk">
                 <colgroup>
-                    <col style="width: 29%" />
-                    <col style="width: 96px" />
-                    <col style="width: 76px" />
-                    <col style="width: 100px" />
+                    <col style="width: 34%" />
+                    <col style="width: 88px" />
+                    <col style="width: 120px" />
                     <col style="width: 116px" />
-                    <col style="width: 140px" />
+                    <col style="width: 150px" />
                     <col style="width: 34px" />
                 </colgroup>
                 <thead>
                     <tr>
                         <th scope="col">Holding</th>
-                        <th scope="col">Class</th>
                         <th scope="col" class="r">Fills</th>
                         <th scope="col" class="r">Suggestions</th>
                         <th scope="col" class="r">Last fill</th>
@@ -157,7 +136,7 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                 </thead>
                 <tbody>
                     <tr
-                        v-for="r in visible"
+                        v-for="r in p.rows"
                         :key="r.id"
                         tabindex="0"
                         role="link"
@@ -171,11 +150,6 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                                 class="sym"
                                 >{{ r.symbol }}</span
                             >
-                        </td>
-                        <td>
-                            <span class="tag" :class="{ fund: r.class !== 'stock' }">{{
-                                r.class === "stock" ? "STOCK" : "FUND"
-                            }}</span>
                         </td>
                         <td class="r num">{{ r.fills }}</td>
                         <td class="r num">{{ r.decisions }}</td>
@@ -194,9 +168,9 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                             />
                         </td>
                     </tr>
-                    <tr v-if="!visible.length">
-                        <td colspan="7">
-                            <AppEmpty compact :icon="Archive" :text="empty" />
+                    <tr v-if="!p.rows.length">
+                        <td colspan="6">
+                            <AppEmpty compact :icon="Archive" :text="p.empty" />
                         </td>
                     </tr>
                 </tbody>
@@ -204,7 +178,7 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
 
             <div class="arch-rows only-mobile">
                 <div
-                    v-for="r in visible"
+                    v-for="r in p.rows"
                     :key="r.id"
                     class="arch-row"
                     tabindex="0"
@@ -227,7 +201,7 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                         <div class="hint">realised</div>
                     </div>
                 </div>
-                <AppEmpty v-if="!visible.length" compact :icon="Archive" :text="empty" />
+                <AppEmpty v-if="!p.rows.length" compact :icon="Archive" :text="p.empty" />
             </div>
         </section>
     </template>
@@ -239,9 +213,6 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
 }
 .only-mobile {
     display: none;
-}
-.count {
-    margin-left: 4px;
 }
 
 .arch-table {

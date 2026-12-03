@@ -23,23 +23,22 @@ import (
 	"stock-predictor/internal/db"
 	"stock-predictor/internal/engine"
 	"stock-predictor/internal/fundscan"
+	"stock-predictor/internal/housekeeping"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/logging"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
+	"stock-predictor/internal/news"
 	"stock-predictor/internal/notify"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
+	"stock-predictor/internal/scan"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/secrets"
 	"stock-predictor/internal/seed"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/trend"
 )
-
-// The audit of outbound model calls is kept this long; older rows are the bulk of the file.
-const auditKeepDays = 90
 
 func main() {
 	debug := false
@@ -398,19 +397,25 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 				slog.Info("poll complete", "asked", report.Asked, "polled", report.Polled,
 					"signals", report.Signals, "plans", report.Plans)
 			}
-			if n, err := llm.PruneCalls(pool, auditKeepDays); err == nil && n > 0 {
-				slog.Info("audit rows pruned", "deleted", n)
-			}
-			if n, err := store.PruneNews(pool, auditKeepDays); err == nil && n > 0 {
-				slog.Info("headlines pruned", "deleted", n)
-			}
 			if n, err := engine.RefreshNews(deps, time.Now().UTC()); err == nil && n > 0 {
 				slog.Info("morning news search stored", "headlines", n)
 			}
+			if n, err := news.Poll(pool, &deps.Runtime, time.Now().UTC()); err == nil && n > 0 {
+				slog.Info("news wire stored", "headlines", n)
+			}
+			if rep, err := scan.Run(pool, deps.Market, time.Now().UTC(), &scan.Gate{Transport: deps.Transport, Runtime: deps.Runtime}); err == nil && rep.Examined > 0 {
+				slog.Info("watch scan", "examined", rep.Examined, "admitted", rep.Admitted)
+			}
+			if rep, err := housekeeping.Run(pool, time.Now().UTC()); err != nil {
+				slog.Warn("housekeeping failed", "error", err)
+			} else if rep.News+rep.Calls+rep.Rejected > 0 {
+				slog.Info("housekeeping done", "news", rep.News, "calls", rep.Calls,
+					"rejected", rep.Rejected)
+			}
 			rt := deps.Runtime
 			if client, err := httpx.ClientWith(&rt, 20, "Mozilla/5.0 stock-predictor"); err == nil {
-				if scan, err := fundscan.Run(pool, &rt, client, time.Now().UTC()); err == nil && scan.Examined > 0 {
-					slog.Info("fund scan", "examined", scan.Examined, "proposed", scan.Proposed)
+				if fs, err := fundscan.Run(pool, &rt, client, time.Now().UTC()); err == nil && fs.Examined > 0 {
+					slog.Info("fund scan", "examined", fs.Examined, "proposed", fs.Proposed)
 				}
 			}
 			if _, _, err := engine.PlanFunds(deps, time.Now().UTC(), nil); err != nil {

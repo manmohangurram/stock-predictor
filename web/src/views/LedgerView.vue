@@ -6,8 +6,15 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
-import { ChevronRight, RefreshCw, Wallet } from "lucide-vue-next";
-import { api, type Dashboard, type Mode, type PositionRow, type Trade } from "../api";
+import { ChevronRight, RefreshCw, Trash2, Wallet } from "lucide-vue-next";
+import {
+    api,
+    type Dashboard,
+    type Mode,
+    type PositionRow,
+    type Trade,
+    type WatchRow,
+} from "../api";
 import { clock, histDate, money, units } from "../format";
 import AddInstrument from "../components/AddInstrument.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
@@ -19,19 +26,37 @@ const error = ref("");
 const busy = ref(false);
 const filter = ref<"all" | "stock" | "fund">("all");
 
-const mode = computed(() => (route.query.mode === "trade" ? "trade" : "long"));
+type BookMode = "long" | "trade" | "watching";
+const mode = computed<BookMode>(() => {
+    const m = route.query.mode;
+    return m === "trade" ? "trade" : m === "watching" ? "watching" : "long";
+});
 const isTrade = computed(() => mode.value === "trade");
+const isWatching = computed(() => mode.value === "watching");
+const dashMode = computed<Mode>(() => (mode.value === "trade" ? "trade" : "long"));
 
 const positions = computed(() => data.value?.positions ?? []);
 const stocks = computed(() => positions.value.filter((p) => p.class === "stock"));
 const funds = computed(() => positions.value.filter((p) => p.class !== "stock"));
-const shown = computed(() =>
-    filter.value === "all"
-        ? positions.value
-        : filter.value === "stock"
-          ? stocks.value
-          : funds.value,
-);
+
+const holdingPnl = (p: PositionRow): number => (p.value ?? p.qty * p.avg_cost) - p.qty * p.avg_cost;
+const holdingPct = (p: PositionRow): number =>
+    p.qty * p.avg_cost > 0 ? (holdingPnl(p) / (p.qty * p.avg_cost)) * 100 : 0;
+
+/** Most profit first, the deepest loss last; a row with no live price has nothing to rank. */
+const shown = computed(() => {
+    const rows =
+        filter.value === "all"
+            ? positions.value
+            : filter.value === "stock"
+              ? stocks.value
+              : funds.value;
+    return [...rows].sort((a, b) => {
+        const av = a.value === null ? Number.NEGATIVE_INFINITY : holdingPnl(a);
+        const bv = b.value === null ? Number.NEGATIVE_INFINITY : holdingPnl(b);
+        return bv - av;
+    });
+});
 
 const worth = (rows: PositionRow[]): number =>
     rows.reduce((n, p) => n + (p.value ?? p.qty * p.avg_cost), 0);
@@ -100,10 +125,6 @@ const holdingMeta = (p: PositionRow): string => {
         : `${units(p.qty)} units · NAV ${money(p.avg_cost)}`;
 };
 
-const holdingPnl = (p: PositionRow): number => (p.value ?? p.qty * p.avg_cost) - p.qty * p.avg_cost;
-const holdingPct = (p: PositionRow): number =>
-    p.qty * p.avg_cost > 0 ? (holdingPnl(p) / (p.qty * p.avg_cost)) * 100 : 0;
-
 /* The dashboard carries no price history, so each row's tape is one analysis read, cached for
    five minutes and capped at eight rows. */
 const sparks = ref<Record<string, number[]>>({});
@@ -156,13 +177,31 @@ async function loadSparks(rows: PositionRow[]): Promise<void> {
     );
 }
 
-async function load(): Promise<void> {
+/* Watching: the names that ran and fell, kept until they turn or their lease ends. */
+const watchRows = ref<WatchRow[]>([]);
+const watchFilter = ref<"all" | "model" | "user">("all");
+const WATCH_FILTERS = [
+    { id: "all", label: "All" },
+    { id: "model", label: "Model" },
+    { id: "user", label: "You" },
+] as const;
+
+const watchShown = computed(() =>
+    watchRows.value.filter((r) => watchFilter.value === "all" || r.added_by === watchFilter.value),
+);
+const watchStocks = computed(() => watchShown.value.filter((r) => r.class === "stock"));
+const watchFunds = computed(() => watchShown.value.filter((r) => r.class !== "stock"));
+
+async function loadWatch(): Promise<void> {
+    watchRows.value = await api.watchlist();
+}
+
+async function removeWatch(row: WatchRow): Promise<void> {
+    if (busy.value) return;
     busy.value = true;
     try {
-        data.value = await api.dashboard(mode.value);
-        error.value = "";
-        void loadSparks(data.value.positions);
-        void loadPending(mode.value);
+        await api.removeWatch(row.id);
+        await loadWatch();
     } catch (e) {
         error.value = String(e);
     } finally {
@@ -170,8 +209,44 @@ async function load(): Promise<void> {
     }
 }
 
-function setMode(next: "long" | "trade"): void {
-    void router.push({ path: "/", query: { mode: next } });
+const shortSymbol = (symbol: string): string => symbol.replace(/\.(NS|BO)$/, "");
+const fellText = (r: WatchRow): string =>
+    r.fell_pct === null ? "—" : `${r.fell_pct < 0 ? "−" : ""}${Math.abs(r.fell_pct).toFixed(1)}%`;
+const stateLabel = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+const stateClass = (s: string): string => (s === "turning" ? "ok" : s === "falling" ? "todo" : "");
+
+function dirOfTape(points: number[] | undefined): "up" | "down" | "flat" {
+    if (!points || points.length < 2) return "flat";
+    const last = points[points.length - 1];
+    if (last > points[0]) return "up";
+    if (last < points[0]) return "down";
+    return "flat";
+}
+
+function openWatch(row: WatchRow): void {
+    void router.push(`/i/${encodeURIComponent(row.symbol)}`);
+}
+
+async function load(): Promise<void> {
+    busy.value = true;
+    try {
+        data.value = await api.dashboard(dashMode.value);
+        error.value = "";
+        if (isWatching.value) {
+            await loadWatch();
+        } else {
+            void loadSparks(data.value.positions);
+            void loadPending(dashMode.value);
+        }
+    } catch (e) {
+        error.value = String(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
+function setMode(next: BookMode): void {
+    void router.push({ path: "/", query: next === "long" ? {} : { mode: next } });
 }
 
 let timer: number | undefined;
@@ -184,7 +259,7 @@ watch(mode, load);
 </script>
 
 <template>
-    <div class="pg">
+    <div class="pg" :class="{ watching: isWatching }">
         <div v-if="error" class="error-band">
             Something failed: {{ error }}
             <button class="d-btn d-btn-xs" type="button" @click="load()">Retry</button>
@@ -194,22 +269,30 @@ watch(mode, load);
             <header class="pg-top">
                 <div class="pg-main">
                     <div class="pg-eyebrow">
-                        {{ isTrade ? "Short-term book · separate purse" : "Personal book · NSE" }}
+                        {{
+                            isWatching
+                                ? "Watchlist · waiting for the turn"
+                                : isTrade
+                                  ? "Short-term book · separate purse"
+                                  : "Personal book · NSE"
+                        }}
                     </div>
                     <h1 class="pg-title">Book</h1>
                     <div class="pg-sub">
                         {{
-                            isTrade
-                                ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
-                                : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
+                            isWatching
+                                ? `${watchStocks.length} ${watchStocks.length === 1 ? "stock" : "stocks"} and ${watchFunds.length} ${watchFunds.length === 1 ? "fund" : "funds"} watched`
+                                : isTrade
+                                  ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
+                                  : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
                         }}
                     </div>
                     <div class="bk-seg">
                         <div class="dseg" role="group" aria-label="Which book">
                             <button
                                 type="button"
-                                :class="{ on: !isTrade }"
-                                :aria-pressed="!isTrade"
+                                :class="{ on: !isTrade && !isWatching }"
+                                :aria-pressed="!isTrade && !isWatching"
                                 @click="setMode('long')"
                             >
                                 Long-term
@@ -222,11 +305,42 @@ watch(mode, load);
                             >
                                 Short-term
                             </button>
+                            <button
+                                type="button"
+                                :class="{ on: isWatching }"
+                                :aria-pressed="isWatching"
+                                @click="setMode('watching')"
+                            >
+                                Watching
+                            </button>
                         </div>
+                        <button
+                            v-if="isWatching"
+                            class="d-btn d-btn-xs bk-refresh"
+                            type="button"
+                            :disabled="busy"
+                            aria-label="Refresh"
+                            @click="load()"
+                        >
+                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
+                            <span class="acts-label">{{ busy ? "Refreshing…" : "Refresh" }}</span>
+                        </button>
                     </div>
                 </div>
                 <div class="pg-side">
-                    <div class="pg-acts">
+                    <div v-if="isWatching" class="dseg" role="group" aria-label="Who added it">
+                        <button
+                            v-for="f in WATCH_FILTERS"
+                            :key="f.id"
+                            type="button"
+                            :class="{ on: watchFilter === f.id }"
+                            :aria-pressed="watchFilter === f.id"
+                            @click="watchFilter = f.id"
+                        >
+                            {{ f.label }}
+                        </button>
+                    </div>
+                    <div v-if="!isWatching" class="pg-acts">
                         <button
                             class="d-btn d-btn-xs"
                             type="button"
@@ -242,228 +356,449 @@ watch(mode, load);
                 </div>
             </header>
 
-            <section class="statement">
-                <div class="slead">
-                    <div class="pg-eyebrow">Portfolio value</div>
-                    <div class="giant num">
-                        {{ whole }}<small>.{{ cents }}</small>
-                    </div>
-                    <div class="delta" :class="pnlTone">
-                        {{ signed(pnl) }}
-                        <span class="hint"
-                            >{{ signed(pnlPct, 1) }}% on {{ money(invested) }} invested</span
-                        >
-                    </div>
-                    <div
-                        class="alloc"
-                        role="img"
-                        :aria-label="`${stockPct.toFixed(0)}% stocks, ${(100 - stockPct).toFixed(0)}% funds`"
-                    >
-                        <i class="stocks" :style="{ width: `${stockPct}%` }"></i>
-                        <i class="funds" :style="{ width: `${100 - stockPct}%` }"></i>
-                    </div>
-                    <div class="legend">
-                        <span
-                            ><i class="sw stocks"></i>Stocks
-                            <b class="num">{{ money(worth(stocks)) }}</b></span
-                        >
-                        <span
-                            ><i class="sw funds"></i>Funds
-                            <b class="num">{{ money(worth(funds)) }}</b></span
-                        >
-                        <span class="free-mobile"
-                            >Free <b class="num">{{ money(data.available) }}</b></span
-                        >
-                    </div>
-                </div>
-                <div class="smeta">
-                    <div>
-                        <span>Cost basis</span><b class="num">{{ money(invested) }}</b>
-                    </div>
-                    <div>
-                        <span>Free to deploy</span><b class="num">{{ money(data.available) }}</b>
-                    </div>
-                    <div>
-                        <span>Positions</span><b class="num">{{ positions.length }}</b>
-                    </div>
-                    <div>
-                        <span>Book P&amp;L</span
-                        ><b class="num" :class="pnlTone">{{ signed(pnl) }}</b>
-                    </div>
-                </div>
-            </section>
-
-            <RouterLink to="/decisions" class="pending-strip">
-                <span class="pill p-a">PENDING</span>
-                <b
-                    >{{ pending.count }}
-                    {{ pending.count === 1 ? "suggestion" : "suggestions" }}
-                    waiting</b
-                >
-                <span class="num hint">{{ money(pending.needed) }}</span>
-                <ChevronRight :size="14" :stroke-width="1.75" aria-hidden="true" />
-            </RouterLink>
-
-            <section v-if="fills.length" class="panel">
-                <div class="panel-head">
-                    <h2>Recent<span class="desk-only"> fills</span></h2>
-                    <span class="r"
-                        >{{ fills.length }} {{ fills.length === 1 ? "fill" : "fills"
-                        }}<span class="desk-only">
-                            · net
-                            <span class="num">{{ signed(net) }}</span></span
-                        ></span
-                    >
-                </div>
-                <div class="fill-list">
-                    <template v-for="g in fillGroups" :key="g.day">
-                        <div class="fill-day">
-                            <b>{{ g.day }}</b><i></i>
+            <template v-if="!isWatching">
+                <section class="statement">
+                    <div class="slead">
+                        <div class="pg-eyebrow">Portfolio value</div>
+                        <div class="giant num">
+                            {{ whole }}<small>.{{ cents }}</small>
                         </div>
-                        <div v-for="t in g.rows" :key="t.id" class="fill-row">
-                            <span class="num when">{{ clock(t.traded_at) }}</span>
-                            <span class="who">
-                                <span class="pill" :class="t.side === 'buy' ? 'p-b' : 'p-s'">{{
-                                    t.side.toUpperCase()
-                                }}</span>
-                                <span class="fill-name">{{ t.name || t.symbol }}</span>
-                                <span v-if="t.name && t.name !== t.symbol" class="sym">{{
-                                    t.symbol
-                                }}</span>
-                            </span>
-                            <span class="num price">{{ money(t.price) }}</span>
-                            <span class="num qty">{{ units(t.qty) }}</span>
-                            <b class="num">{{ money(t.qty * t.price) }}</b>
-                        </div>
-                    </template>
-                </div>
-            </section>
-
-            <section class="panel">
-                <div class="panel-head">
-                    <h2>Holdings</h2>
-                    <div class="mseg" role="group" aria-label="Filter holdings">
-                        <button
-                            type="button"
-                            :class="{ on: filter === 'all' }"
-                            :aria-pressed="filter === 'all'"
-                            @click="filter = 'all'"
-                        >
-                            All {{ positions.length }}
-                        </button>
-                        <button
-                            type="button"
-                            :class="{ on: filter === 'stock' }"
-                            :aria-pressed="filter === 'stock'"
-                            @click="filter = 'stock'"
-                        >
-                            Stocks {{ stocks.length }}
-                        </button>
-                        <button
-                            type="button"
-                            :class="{ on: filter === 'fund' }"
-                            :aria-pressed="filter === 'fund'"
-                            @click="filter = 'fund'"
-                        >
-                            Funds {{ funds.length }}
-                        </button>
-                    </div>
-                </div>
-
-                <RouterLink
-                    v-for="p in shown"
-                    :key="p.id"
-                    class="bk-row"
-                    :to="`/i/${encodeURIComponent(p.symbol)}`"
-                >
-                    <div class="bk-who">
-                        <div class="bk-name">
-                            <span class="bk-title">{{ p.name || p.symbol }}</span>
-                            <span class="tag" :class="{ fund: p.class !== 'stock' }">{{
-                                p.class === "stock" ? "STOCK" : "FUND"
-                            }}</span>
-                        </div>
-                        <div class="bk-meta">{{ holdingMeta(p) }}</div>
-                    </div>
-                    <span class="bk-tape">
-                        <svg
-                            v-if="pointsOf(p)"
-                            class="bk-spark"
-                            :class="dirOf(p)"
-                            viewBox="0 0 110 30"
-                            preserveAspectRatio="none"
-                            aria-hidden="true"
-                        >
-                            <polyline
-                                :points="tapePoints(pointsOf(p))"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.7"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                vector-effect="non-scaling-stroke"
-                            />
-                        </svg>
-                        <span v-else class="bk-notape" aria-hidden="true"> <i></i>no tape </span>
-                    </span>
-                    <svg
-                        class="bk-trend"
-                        :class="dirOf(p)"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                    >
-                        <template v-if="dirOf(p) === 'up'">
-                            <path d="M7 17 17 7" />
-                            <path d="M7 7h10v10" />
-                        </template>
-                        <template v-else-if="dirOf(p) === 'down'">
-                            <path d="M7 7l10 10" />
-                            <path d="M17 7v10H7" />
-                        </template>
-                        <path v-else d="M5 12h14" />
-                    </svg>
-                    <div class="bk-val">
-                        <b class="num">{{ money(p.value ?? p.qty * p.avg_cost) }}</b>
-                        <span v-if="p.value === null" class="muted">—</span>
-                        <template v-else>
-                            <span class="num" :class="holdingPnl(p) >= 0 ? 'up' : 'down'">{{
-                                signed(holdingPnl(p))
-                            }}</span>
-                            <span class="num gap" :class="holdingPnl(p) >= 0 ? 'up' : 'down'"
-                                >{{ signed(holdingPct(p), 1) }}%</span
+                        <div class="delta" :class="pnlTone">
+                            {{ signed(pnl) }}
+                            <span class="hint"
+                                >{{ signed(pnlPct, 1) }}% on {{ money(invested) }} invested</span
                             >
-                        </template>
+                        </div>
+                        <div
+                            class="alloc"
+                            role="img"
+                            :aria-label="`${stockPct.toFixed(0)}% stocks, ${(100 - stockPct).toFixed(0)}% funds`"
+                        >
+                            <i class="stocks" :style="{ width: `${stockPct}%` }"></i>
+                            <i class="funds" :style="{ width: `${100 - stockPct}%` }"></i>
+                        </div>
+                        <div class="legend">
+                            <span
+                                ><i class="sw stocks"></i>Stocks
+                                <b class="num">{{ money(worth(stocks)) }}</b></span
+                            >
+                            <span
+                                ><i class="sw funds"></i>Funds
+                                <b class="num">{{ money(worth(funds)) }}</b></span
+                            >
+                            <span class="free-mobile"
+                                >Free <b class="num">{{ money(data.available) }}</b></span
+                            >
+                        </div>
                     </div>
-                    <ChevronRight
-                        class="bk-chev"
-                        :size="16"
-                        :stroke-width="1.75"
-                        aria-hidden="true"
-                    />
+                    <div class="smeta">
+                        <div>
+                            <span>Cost basis</span><b class="num">{{ money(invested) }}</b>
+                        </div>
+                        <div>
+                            <span>Free to deploy</span
+                            ><b class="num">{{ money(data.available) }}</b>
+                        </div>
+                        <div>
+                            <span>Positions</span><b class="num">{{ positions.length }}</b>
+                        </div>
+                        <div>
+                            <span>Book P&amp;L</span
+                            ><b class="num" :class="pnlTone">{{ signed(pnl) }}</b>
+                        </div>
+                    </div>
+                </section>
+
+                <RouterLink to="/decisions" class="pending-strip">
+                    <span class="pill p-a">PENDING</span>
+                    <b
+                        >{{ pending.count }}
+                        {{ pending.count === 1 ? "suggestion" : "suggestions" }}
+                        waiting</b
+                    >
+                    <span class="num hint">{{ money(pending.needed) }}</span>
+                    <ChevronRight :size="14" :stroke-width="1.75" aria-hidden="true" />
                 </RouterLink>
 
-                <AppEmpty
-                    v-if="!shown.length"
-                    compact
-                    :icon="Wallet"
-                    :text="
-                        positions.length
-                            ? 'Nothing in this filter.'
-                            : 'Nothing here yet — add an instrument above.'
-                    "
-                />
-            </section>
+                <section v-if="fills.length" class="panel">
+                    <div class="panel-head">
+                        <h2>Recent<span class="desk-only"> fills</span></h2>
+                        <span class="r"
+                            >{{ fills.length }} {{ fills.length === 1 ? "fill" : "fills"
+                            }}<span class="desk-only">
+                                · net
+                                <span class="num">{{ signed(net) }}</span></span
+                            ></span
+                        >
+                    </div>
+                    <div class="fill-list">
+                        <template v-for="g in fillGroups" :key="g.day">
+                            <div class="fill-day">
+                                <b>{{ g.day }}</b><i></i>
+                            </div>
+                            <div v-for="t in g.rows" :key="t.id" class="fill-row">
+                                <span class="num when">{{ clock(t.traded_at) }}</span>
+                                <span class="who">
+                                    <span class="pill" :class="t.side === 'buy' ? 'p-b' : 'p-s'">{{
+                                        t.side.toUpperCase()
+                                    }}</span>
+                                    <span class="fill-name">{{ t.name || t.symbol }}</span>
+                                    <span v-if="t.name && t.name !== t.symbol" class="sym">{{
+                                        t.symbol
+                                    }}</span>
+                                </span>
+                                <span class="num price">{{ money(t.price) }}</span>
+                                <span class="num qty">{{ units(t.qty) }}</span>
+                                <b class="num">{{ money(t.qty * t.price) }}</b>
+                            </div>
+                        </template>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-head">
+                        <h2>Holdings</h2>
+                        <div class="mseg" role="group" aria-label="Filter holdings">
+                            <button
+                                type="button"
+                                :class="{ on: filter === 'all' }"
+                                :aria-pressed="filter === 'all'"
+                                @click="filter = 'all'"
+                            >
+                                All {{ positions.length }}
+                            </button>
+                            <button
+                                type="button"
+                                :class="{ on: filter === 'stock' }"
+                                :aria-pressed="filter === 'stock'"
+                                @click="filter = 'stock'"
+                            >
+                                Stocks {{ stocks.length }}
+                            </button>
+                            <button
+                                type="button"
+                                :class="{ on: filter === 'fund' }"
+                                :aria-pressed="filter === 'fund'"
+                                @click="filter = 'fund'"
+                            >
+                                Funds {{ funds.length }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <RouterLink
+                        v-for="p in shown"
+                        :key="p.id"
+                        class="bk-row"
+                        :to="`/i/${encodeURIComponent(p.symbol)}`"
+                    >
+                        <div class="bk-who">
+                            <div class="bk-name">
+                                <span class="bk-title">{{ p.name || p.symbol }}</span>
+                                <span class="tag" :class="{ fund: p.class !== 'stock' }">{{
+                                    p.class === "stock" ? "STOCK" : "FUND"
+                                }}</span>
+                            </div>
+                            <div class="bk-meta">{{ holdingMeta(p) }}</div>
+                        </div>
+                        <span class="bk-tape">
+                            <svg
+                                v-if="pointsOf(p)"
+                                class="bk-spark"
+                                :class="dirOf(p)"
+                                viewBox="0 0 110 30"
+                                preserveAspectRatio="none"
+                                aria-hidden="true"
+                            >
+                                <polyline
+                                    :points="tapePoints(pointsOf(p))"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="1.7"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    vector-effect="non-scaling-stroke"
+                                />
+                            </svg>
+                            <span v-else class="bk-notape" aria-hidden="true">
+                                <i></i>no tape
+                            </span>
+                        </span>
+                        <svg
+                            class="bk-trend"
+                            :class="dirOf(p)"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            aria-hidden="true"
+                        >
+                            <template v-if="dirOf(p) === 'up'">
+                                <path d="M7 17 17 7" />
+                                <path d="M7 7h10v10" />
+                            </template>
+                            <template v-else-if="dirOf(p) === 'down'">
+                                <path d="M7 7l10 10" />
+                                <path d="M17 7v10H7" />
+                            </template>
+                            <path v-else d="M5 12h14" />
+                        </svg>
+                        <div class="bk-val">
+                            <b class="num">{{ money(p.value ?? p.qty * p.avg_cost) }}</b>
+                            <span v-if="p.value === null" class="muted">—</span>
+                            <template v-else>
+                                <span class="num" :class="holdingPnl(p) >= 0 ? 'up' : 'down'">{{
+                                    signed(holdingPnl(p))
+                                }}</span>
+                                <span class="num gap" :class="holdingPnl(p) >= 0 ? 'up' : 'down'"
+                                    >{{ signed(holdingPct(p), 1) }}%</span
+                                >
+                            </template>
+                        </div>
+                        <ChevronRight
+                            class="bk-chev"
+                            :size="16"
+                            :stroke-width="1.75"
+                            aria-hidden="true"
+                        />
+                    </RouterLink>
+
+                    <AppEmpty
+                        v-if="!shown.length"
+                        compact
+                        :icon="Wallet"
+                        :text="
+                            positions.length
+                                ? 'Nothing in this filter.'
+                                : 'Nothing here yet — add an instrument above.'
+                        "
+                    />
+                </section>
+            </template>
+
+            <template v-else>
+                <section class="panel watch-panel">
+                    <div class="panel-head">
+                        <h2>Stocks</h2>
+                        <span class="r"
+                            >{{ watchStocks.length }}
+                            {{ watchStocks.length === 1 ? "name" : "names" }}</span
+                        >
+                    </div>
+                    <div class="wtab-wrap">
+                        <table class="wtab">
+                            <colgroup>
+                                <col />
+                                <col style="width: 92px" />
+                                <col style="width: 118px" />
+                                <col style="width: 108px" />
+                                <col style="width: 68px" />
+                                <col style="width: 56px" />
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Stock</th>
+                                    <th scope="col" class="num">Fell</th>
+                                    <th scope="col">State</th>
+                                    <th scope="col">Added by</th>
+                                    <th scope="col" class="num">Lease</th>
+                                    <th scope="col"><span class="sr">Remove</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="r in watchStocks"
+                                    :key="r.id"
+                                    class="wrow"
+                                    tabindex="0"
+                                    role="link"
+                                    :aria-label="`${r.name}, open the stock page`"
+                                    @click="openWatch(r)"
+                                    @keydown.enter="openWatch(r)"
+                                    @keydown.space.prevent="openWatch(r)"
+                                >
+                                    <td class="nm">
+                                        <div class="nm-line">
+                                            <div class="nm-id">
+                                                <span class="nm-name">{{ r.name }}</span>
+                                                <span class="tk"
+                                                    >{{ shortSymbol(r.symbol)
+                                                    }}<template v-if="r.sessions !== null">
+                                                        · {{ r.sessions }} sessions</template
+                                                    ></span
+                                                >
+                                            </div>
+                                            <svg
+                                                v-if="r.tape.length > 1"
+                                                class="spark"
+                                                :class="dirOfTape(r.tape)"
+                                                viewBox="0 0 110 30"
+                                                preserveAspectRatio="none"
+                                                aria-hidden="true"
+                                            >
+                                                <polyline
+                                                    :points="tapePoints(r.tape)"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.7"
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                    vector-effect="non-scaling-stroke"
+                                                />
+                                            </svg>
+                                        </div>
+                                    </td>
+                                    <td class="num fell">{{ fellText(r) }}</td>
+                                    <td>
+                                        <span class="pill" :class="stateClass(r.state)">{{
+                                            stateLabel(r.state)
+                                        }}</span>
+                                    </td>
+                                    <td>
+                                        <span class="who" :class="r.added_by">{{
+                                            r.added_by === "model" ? "Model" : "You"
+                                        }}</span>
+                                    </td>
+                                    <td class="num">{{ r.lease }}</td>
+                                    <td class="rowact">
+                                        <button
+                                            class="del"
+                                            type="button"
+                                            :aria-label="`Remove ${r.name} from watching`"
+                                            @click.stop="removeWatch(r)"
+                                        >
+                                            <Trash2
+                                                :size="14"
+                                                :stroke-width="1.75"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p v-if="!watchStocks.length" class="empty-note">
+                            {{
+                                watchRows.length
+                                    ? "No watched stock in this filter."
+                                    : "No stock is being watched yet."
+                            }}
+                        </p>
+                    </div>
+                </section>
+
+                <section class="panel watch-panel">
+                    <div class="panel-head">
+                        <h2>Funds</h2>
+                        <span class="r"
+                            >{{ watchFunds.length }}
+                            {{ watchFunds.length === 1 ? "fund" : "funds" }}</span
+                        >
+                    </div>
+                    <div class="wtab-wrap">
+                        <table class="wtab">
+                            <colgroup>
+                                <col />
+                                <col style="width: 92px" />
+                                <col style="width: 118px" />
+                                <col style="width: 108px" />
+                                <col style="width: 68px" />
+                                <col style="width: 56px" />
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Fund</th>
+                                    <th scope="col" class="num">Fell</th>
+                                    <th scope="col">State</th>
+                                    <th scope="col">Added by</th>
+                                    <th scope="col" class="num">Lease</th>
+                                    <th scope="col"><span class="sr">Remove</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="r in watchFunds"
+                                    :key="r.id"
+                                    class="wrow"
+                                    tabindex="0"
+                                    role="link"
+                                    :aria-label="`${r.name}, open the fund page`"
+                                    @click="openWatch(r)"
+                                    @keydown.enter="openWatch(r)"
+                                    @keydown.space.prevent="openWatch(r)"
+                                >
+                                    <td class="nm">
+                                        <div class="nm-line">
+                                            <div class="nm-id">
+                                                <span class="nm-name">{{ r.name }}</span>
+                                                <span class="tk">{{ shortSymbol(r.symbol) }}</span>
+                                            </div>
+                                            <svg
+                                                v-if="r.tape.length > 1"
+                                                class="spark"
+                                                :class="dirOfTape(r.tape)"
+                                                viewBox="0 0 110 30"
+                                                preserveAspectRatio="none"
+                                                aria-hidden="true"
+                                            >
+                                                <polyline
+                                                    :points="tapePoints(r.tape)"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.7"
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                    vector-effect="non-scaling-stroke"
+                                                />
+                                            </svg>
+                                        </div>
+                                    </td>
+                                    <td class="num fell">{{ fellText(r) }}</td>
+                                    <td>
+                                        <span class="pill" :class="stateClass(r.state)">{{
+                                            stateLabel(r.state)
+                                        }}</span>
+                                    </td>
+                                    <td>
+                                        <span class="who" :class="r.added_by">{{
+                                            r.added_by === "model" ? "Model" : "You"
+                                        }}</span>
+                                    </td>
+                                    <td class="num">{{ r.lease }}</td>
+                                    <td class="rowact">
+                                        <button
+                                            class="del"
+                                            type="button"
+                                            :aria-label="`Remove ${r.name} from watching`"
+                                            @click.stop="removeWatch(r)"
+                                        >
+                                            <Trash2
+                                                :size="14"
+                                                :stroke-width="1.75"
+                                                aria-hidden="true"
+                                            />
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <p v-if="!watchFunds.length" class="empty-note">
+                            No fund is being watched.
+                        </p>
+                    </div>
+                </section>
+            </template>
         </template>
     </div>
 </template>
 
 <style scoped>
 .bk-seg {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     margin-top: 10px;
 }
 /* statement */
@@ -730,6 +1065,182 @@ watch(mode, load);
 }
 .bk-chev {
     color: var(--ink-tertiary);
+}
+
+/* watching */
+.watch-panel .wtab-wrap {
+    overflow-x: auto;
+}
+.wtab {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    table-layout: fixed;
+}
+.wtab th {
+    text-align: left;
+    font-size: 9.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-tertiary);
+    font-weight: 700;
+    padding: 8px 16px;
+    background: var(--paper-soft);
+    white-space: nowrap;
+}
+.wtab td {
+    padding: 10px 16px;
+    border-top: 1px solid var(--rule-subtle);
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+}
+.wtab th.num,
+.wtab td.num {
+    text-align: right;
+    font-family: var(--font-ledger);
+    font-variant-numeric: tabular-nums;
+}
+.wtab td.num {
+    white-space: nowrap;
+}
+.nm-line {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+.nm-id {
+    min-width: 0;
+    flex: 1;
+}
+.nm-name {
+    color: var(--ink);
+    font-weight: 600;
+}
+.nm-line .tk {
+    display: block;
+    font-family: var(--font-ledger);
+    font-size: 10px;
+    color: var(--ink-tertiary);
+    margin-top: 2px;
+}
+.spark {
+    display: block;
+    width: 110px;
+    height: 30px;
+    flex: none;
+    margin-left: auto;
+}
+.spark.up {
+    color: var(--green);
+}
+.spark.down {
+    color: var(--stamp-oxide);
+}
+.fell {
+    color: var(--stamp-oxide);
+}
+.who {
+    font-size: 9.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: var(--radius-stamp);
+    white-space: nowrap;
+}
+.who.model {
+    background: var(--stamp-graphite-bg);
+    color: var(--stamp-graphite);
+}
+.who.user {
+    background: var(--paper-inset);
+    color: var(--ink-secondary);
+}
+.wrow {
+    cursor: pointer;
+}
+.wrow:hover,
+.wrow:focus-visible {
+    background: var(--paper-soft);
+}
+.rowact {
+    width: 1%;
+    white-space: nowrap;
+}
+.del {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--ink-muted);
+    cursor: pointer;
+    opacity: 0;
+}
+.wrow:hover .del,
+.del:focus-visible {
+    opacity: 1;
+    color: var(--stamp-oxide);
+}
+.del:hover {
+    background: var(--stamp-oxide-bg);
+}
+.sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+    .wtab th:nth-child(4),
+    .wtab td:nth-child(4),
+    .wtab th:nth-child(5),
+    .wtab td:nth-child(5) {
+        display: none;
+    }
+    .bk-refresh .acts-label {
+        display: none;
+    }
+    .bk-refresh {
+        min-width: 38px;
+        justify-content: center;
+    }
+    .pg.watching .pg-title {
+        padding-right: 0;
+    }
+    .pg.watching .pg-side {
+        position: static;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 4px;
+    }
+    .pg.watching .pg-acts {
+        order: 0;
+        margin-bottom: 0;
+    }
+    .wtab {
+        table-layout: auto;
+    }
+    .wtab colgroup {
+        display: none;
+    }
+    .wtab th,
+    .wtab td {
+        padding: 10px 12px;
+    }
+    .spark {
+        display: none;
+    }
+    .del {
+        opacity: 1;
+    }
 }
 .empty-note {
     padding: 18px 14px;

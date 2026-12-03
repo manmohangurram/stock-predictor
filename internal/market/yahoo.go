@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -614,23 +615,60 @@ func (y *YahooSource) News(symbol string) ([]models.Headline, error) {
 	return FetchYahooNews(y.client, symbol)
 }
 
+const (
+	nifty100URL       = "https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv"
+	niftyMidcap150URL = "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap150list.csv"
+)
+
 func (y *YahooSource) Constituents() ([]Constituent, error) {
-	req, err := http.NewRequest(http.MethodGet,
-		"https://nsearchives.nseindia.com/content/indices/ind_nifty100list.csv", nil)
+	return y.fetchConstituents(nifty100URL)
+}
+
+// ScanUniverse is the two lists the scan walks. A midcap failure costs the 150, not the scan.
+func (y *YahooSource) ScanUniverse() ([]Constituent, error) {
+	large, err := y.fetchConstituents(nifty100URL)
+	if err != nil {
+		return nil, err
+	}
+	mid, err := y.fetchConstituents(niftyMidcap150URL)
+	if err != nil {
+		return large, nil
+	}
+	return mergeConstituents(large, mid), nil
+}
+
+func (y *YahooSource) fetchConstituents(url string) ([]Constituent, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 stock-predictor")
 	resp, err := y.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("nifty 100 list: %w", err)
+		return nil, fmt.Errorf("index list %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("nifty 100 list body: %w", err)
+		return nil, fmt.Errorf("index list body %s: %w", url, err)
 	}
 	return ParseConstituentsCSV(string(body)), nil
+}
+
+func mergeConstituents(lists ...[]Constituent) []Constituent {
+	seen := map[string]bool{}
+	out := make([]Constituent, 0)
+	for _, list := range lists {
+		for _, c := range list {
+			if c.Symbol == "" || seen[c.Symbol] {
+				continue
+			}
+			seen[c.Symbol] = true
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
+	return out
 }
 
 // ParseConstituentsCSV lives here to avoid a market→benchmark import; benchmark parses with the

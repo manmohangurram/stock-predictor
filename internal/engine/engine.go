@@ -17,6 +17,7 @@ import (
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
+	"stock-predictor/internal/news"
 	"stock-predictor/internal/notify"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
@@ -24,6 +25,7 @@ import (
 	"stock-predictor/internal/store"
 	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/validate"
+	"stock-predictor/internal/watchlist"
 )
 
 type EngineDeps struct {
@@ -136,13 +138,6 @@ func storedHeadlines(pool *sql.DB, instrumentID string, now time.Time) ([]models
 	return out, rows.Err()
 }
 
-// The headline must name the company, by name or by its first word.
-func namesCompany(h models.Headline, name string) bool {
-	title := lower(h.Title)
-	first := lower(firstWord(name))
-	return first != "" && contains(title, first)
-}
-
 // The morning news pass: one web search per active instrument, once an IST day, stored as
 // headlines.
 func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
@@ -173,7 +168,7 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 		}
 		kept := []models.Headline{}
 		for _, h := range rows {
-			if !hasIdeographic(h.Title) && namesCompany(h, instrument.Name) {
+			if !hasIdeographic(h.Title) && news.Matches(h.Title, instrument.Name, instrument.Symbol) {
 				kept = append(kept, h)
 			}
 		}
@@ -376,6 +371,11 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				slog.Warn("nifty 100 list unavailable", "error", derr)
 				candidates = fmt.Sprintf("the benchmark list could not be built today (%v)\n", derr)
 			} else {
+				if watched, werr := watchPicks(deps.Pool); werr != nil {
+					slog.Debug("watchlist unavailable", "error", werr)
+				} else {
+					picks = append(picks, watched...)
+				}
 				candidates, quotes = offerBlock(deps, picks, now, settings.Currency)
 				fundamentals = planFundamentals(deps, quotedSymbols(picks, quotes), book, now)
 			}
@@ -2127,7 +2127,7 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 // the price band is measured in.
 func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currency string) (string, map[string]llm.Quote) {
 	quotes := map[string]llm.Quote{}
-	movers, steady := []string{}, []string{}
+	movers, steady, watching := []string{}, []string{}, []string{}
 	for _, p := range picks {
 		q, ok := liveQuote(deps, p.Symbol, now)
 		if !ok {
@@ -2135,9 +2135,12 @@ func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currenc
 		}
 		quotes[p.Symbol] = q
 		line := p.LineAt(q.Price, q.ATR, now, currency)
-		if p.Slice == "steady" {
+		switch p.Slice {
+		case "steady":
 			steady = append(steady, line)
-		} else {
+		case "watching":
+			watching = append(watching, line)
+		default:
 			movers = append(movers, line)
 		}
 	}
@@ -2149,10 +2152,35 @@ func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currenc
 		out += "\nNot moving — above the 50-day and within 3% of the 200-day:\n" +
 			strings.Join(steady, "\n") + "\n"
 	}
+	if len(watching) > 0 {
+		out += "\nWatching — fell and turning:\n" + strings.Join(watching, "\n") + "\n"
+	}
 	if out == "" {
 		out = "no candidate could be quoted at this minute — nothing to offer\n"
 	}
 	return out, quotes
+}
+
+func watchPicks(pool *sql.DB) ([]benchmark.Pick, error) {
+	rows, err := watchlist.List(pool)
+	if err != nil {
+		return nil, err
+	}
+	out := []benchmark.Pick{}
+	for _, r := range rows {
+		if r.State != "turning" || len(r.Tape) < 2 {
+			continue
+		}
+		ret5 := 0.0
+		if len(r.Tape) >= 6 {
+			ret5 = r.Tape[len(r.Tape)-1]/r.Tape[len(r.Tape)-6] - 1
+		}
+		out = append(out, benchmark.Pick{
+			Symbol: r.Symbol, Name: r.Name, Close: r.Tape[len(r.Tape)-1], Ret5: ret5,
+			Slice: "watching",
+		})
+	}
+	return out, nil
 }
 
 func liveQuote(deps *EngineDeps, symbol string, now time.Time) (llm.Quote, bool) {

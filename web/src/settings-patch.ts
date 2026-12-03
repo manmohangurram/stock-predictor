@@ -98,6 +98,7 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
         patch: {
           poll_secs: num(values.poll_secs),
           off_hours_secs: num(values.off_hours_secs),
+          news_poll_mins: num(values.news_poll_mins),
           prompt_window_hours: num(values.prompt_window_hours),
           daily_cap: num(values.daily_cap),
           min_price_move: num(values.min_price_move),
@@ -161,6 +162,7 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
       return {
         poll_secs: String(s.runtime.poll_secs),
         off_hours_secs: String(s.runtime.off_hours_secs),
+        news_poll_mins: String(s.runtime.news_poll_mins),
         prompt_window_hours: String(s.runtime.prompt_window_hours),
         daily_cap: String(s.runtime.daily_cap),
         min_price_move: String(s.runtime.min_price_move),

@@ -1,3 +1,46 @@
+## v1.6.0
+
+The app now has a wire, a waiting room for names that fell, and one daily prune. Settings moved into
+the account menu, and saving no longer needs a scroll.
+
+### Added
+
+- **News.** A third destination reads India market news from Google News' India-market search —
+  the business topic was too broad — plus one query per watched name, kept for seven days. The
+  wire's cadence is a setting (`news_poll_mins`, default 10 minutes, Settings → Cadence); each
+  watched name is queried once a day. Headlines open the publisher in a new tab; the stocks a story
+  names are chips that link to their pages. `All · In book · Watching` filters the wire, and a story
+  can name several stocks.
+- **Watching, in the Book.** A third segment beside Long-term and Short-term holds the names that
+  ran well and then fell, in separate Stocks and Funds tables with an `All · Model · You` filter.
+  Each row carries the fall from its high, the state (`watching` / `turning` / `falling`), who added
+  it, the lease and a price tape, with a trash button on hover. Twenty names are screened every
+  fifteen minutes across the Nifty 100 and Midcap 150; the steady screen flags the turns, and one
+  numbers-only model call answers `suggest / monitor / pass` for the batch. A missing key, the daily
+  call cap or a failed call falls back to the screen's `suggest`. A `turning` name also joins the
+  stock plan's candidates, so a turn can become a real suggestion.
+- **Watch from the instrument page.** An archived or inactive name gets a `Watch` toggle on its
+  overview; an active instrument says `In the book` instead. The table rows stay records — watching
+  lives on the page you open.
+- **A lease, and one daily prune.** A watched name leaves after six months if nobody acts on it, and
+  one housekeeping job now applies every retention window: news 7 days, rejected signals 7 days,
+  `api_calls` 90 days, runs 90, searches 7, memos 30, trend candidates 7, plan candidates 30,
+  notifications 30. An approved decision is never deleted. A weekly review row — the week's counts
+  and the top rejection reason — is written before any rejected decision is removed.
+- **Search in the top bar.** The stock search takes the market state's old slot (⌘K, or `/`).
+  Choosing a result opens that stock's page; a name that is not in the book is added to Watching on
+  the way.
+
+### Changed
+
+- **Settings moved into the account menu**, with the theme toggle above it; the rail no longer has
+  a Settings item. The market state is a `● Open` pill with the full sentence in its title.
+- **Settings saves from the header.** Save and Discard sit beside the unsaved stamp, the rail and
+  header stay still while the cards scroll, and the buttons are visible on a phone.
+- **Holdings and archived rows read best first.** The Book's holdings and each Archived table sort
+  by profit, the most made at the top and the deepest loss at the bottom; the archived page is two
+  tables, Stocks and Funds, with the old filter gone.
+
 ## v1.5.0
 
 A suggestion now carries a price the owner can place, the plan prompts know the time, and each
