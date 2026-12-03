@@ -127,7 +127,7 @@ const geo = computed(() => {
         .map((c, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(c).toFixed(1)}`)
         .join(" ");
     const marks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (closes.length - 1)));
-    const bodyW = Math.max(1, ((w - padLeft - right) / Math.max(1, closes.length - 1)) * 0.62);
+    const bodyW = Math.max(1, ((w - padLeft - right) / Math.max(1, closes.length - 1)) * 0.496);
     const volumes = series.value.map((b) => b.volume ?? 0);
     const volMax = Math.max(...volumes, 0);
     const volY = (v: number): number => (volMax > 0 ? volBottom - (v / volMax) * volH : volBottom);
