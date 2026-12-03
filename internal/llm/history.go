@@ -17,6 +17,9 @@ type Series struct {
 }
 
 func (s Series) Text() string {
+	if len(s.Bars) == 0 {
+		return "(no series today)"
+	}
 	return FormatSeries(s.Bars, s.DateOnly)
 }
 

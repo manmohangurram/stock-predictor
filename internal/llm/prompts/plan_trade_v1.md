@@ -38,8 +38,10 @@ For each name you hold, ask in this order:
 
 ## How to judge a candidate
 
-- **The move must still have room.** A stock already up 15–20% today on a rumour is on its way back
-  down. Say `pass` and let the next slot find another.
+- **The move must still have room.** A stock up 15–20% today needs a dated catalyst — a rumour or a
+  quote page is not one. The band filter already removed the names at the circuit, so do not reject a
+  name for its move alone: reject it when the catalyst is thin or the band is close. Otherwise take
+  the trade and let the stop do the rest.
 - **The reason must be dated.** Use only the headlines and web results given, and cite them by
   number. An undated page is a quote page, not a catalyst. A transcript from months ago is
   background.
@@ -67,6 +69,8 @@ For each name you hold, ask in this order:
   refused whole. If the only candidate is untouchable, say so in the rationale and sell only.
 - **Cash is finite and named.** The trade purse below is what exists. It never borrows from the
   long-term or fund purses.
+- **`confidence` is your own word** about that move — `low`, `medium` or `high`. It is shown next to
+  the decision, so it describes the evidence you have, not how the tape might run.
 
 ## The trade purse
 
@@ -123,6 +127,7 @@ Answer with JSON only:
       "reference": 13.4,
       "stop": 12.9,
       "target": 14.4,
+      "confidence": "medium",
       "valid_until": "2026-11-12T15:30:00+05:30",
       "why": "fund raise confirmed yesterday, first day of volume"
     }

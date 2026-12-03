@@ -2,6 +2,7 @@ package benchmark
 
 import (
 	"testing"
+	"time"
 
 	"stock-predictor/internal/market"
 )
@@ -63,19 +64,21 @@ func TestTheCapIsTen(t *testing.T) {
 }
 
 func TestTheLineTheModelReadsNamesTheWindow(t *testing.T) {
-	line := Pick{Symbol: "ABB.NS", Name: "ABB India", Close: 7400.5, Ret5: 0.0612}.Line("INR")
+	at := time.Date(2026, 12, 3, 4, 34, 0, 0, time.UTC)
+	line := Pick{Symbol: "ABB.NS", Name: "ABB India", Close: 7400.5, Ret5: 0.0612}.LineAt(7400.5, 0, at, "INR")
 	if !contains(line, "7400.50 INR") || !contains(line, "+6.12% over 5 sessions") {
 		t.Fatalf("%q", line)
 	}
 }
 
 func TestTheLineCarriesBothAveragesThePromptAsksFor(t *testing.T) {
+	at := time.Date(2026, 12, 3, 4, 34, 0, 0, time.UTC)
 	d50, d200 := 100.0, 80.0
-	line := Pick{Symbol: "ABB.NS", Name: "ABB India", Close: 110, Ret5: 0.02, DMA50: &d50, DMA200: &d200}.Line("INR")
+	line := Pick{Symbol: "ABB.NS", Name: "ABB India", Close: 110, Ret5: 0.02, DMA50: &d50, DMA200: &d200}.LineAt(110, 0, at, "INR")
 	if !contains(line, "+10.0% against its 50-day") || !contains(line, "+37.5% against its 200-day") {
 		t.Fatalf("%q", line)
 	}
-	if got := (Pick{Symbol: "S.NS", Name: "S", Close: 110, Ret5: 0.02}).Line("INR"); contains(got, "day") {
+	if got := (Pick{Symbol: "S.NS", Name: "S", Close: 110, Ret5: 0.02}).LineAt(110, 0, at, "INR"); contains(got, "day") {
 		t.Fatalf("a short series must not invent an average: %q", got)
 	}
 }

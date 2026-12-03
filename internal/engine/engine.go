@@ -377,7 +377,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				candidates = fmt.Sprintf("the benchmark list could not be built today (%v)\n", derr)
 			} else {
 				candidates, quotes = offerBlock(deps, picks, now, settings.Currency)
-				fundamentals = planFundamentals(deps, pickSymbols(picks), book, now)
+				fundamentals = planFundamentals(deps, quotedSymbols(picks, quotes), book, now)
 			}
 		} else {
 			candidates = "no candidate cleared a positive five-session return today\n"
@@ -488,32 +488,38 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		return skip("the reply did not parse")
 	}
 	if answer.NeedMore != nil {
-		asked := planHistory(deps, *answer.NeedMore, scope, now)
-		rendered, rerr := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
-			capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
-			available, settings.Currency)
-		if rerr != nil {
-			return false, "", rerr
-		}
-		slog.Info("plan asked for history", "scope", scope, "names", answer.NeedMore.Symbols)
-		reply, err = llm.Chat(deps.Pool, &model, deps.Transport, llm.ChatRequest{
-			ConversationID: conversation,
-			Round:          2,
-			Prompt:         rendered.Text,
-			PromptTemplate: rendered.Template,
-			PromptHash:     rendered.Hash,
-			Trigger:        &trigger,
-			Purpose:        "plan " + scope.PurseName() + "s, second look",
-		})
-		if err != nil {
-			return false, "", err
-		}
-		answer, err = llm.ParsePlan(reply.Content)
-		if err != nil {
-			return skip("the second reply did not parse")
-		}
-		if answer.NeedMore != nil {
-			answer = llm.Answer{Pass: true, Why: "asked for more history twice"}
+		calls, cerr := llm.DailyChatCalls(deps.Pool)
+		if cerr == nil && calls >= int64(deps.Runtime.DailyCap) {
+			answer = llm.Answer{Pass: true, Why: "asked for more after the daily call cap"}
+		} else {
+			asked := planHistory(deps, *answer.NeedMore, scope, now, quotes)
+			rendered, rerr := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
+				capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
+				available, settings.Currency)
+			if rerr != nil {
+				return false, "", rerr
+			}
+			slog.Info("plan asked for history", "scope", scope, "names", answer.NeedMore.Symbols)
+			second := "the plan asked for a closer look"
+			reply, err = llm.Chat(deps.Pool, &model, deps.Transport, llm.ChatRequest{
+				ConversationID: conversation,
+				Round:          2,
+				Prompt:         rendered.Text,
+				PromptTemplate: rendered.Template,
+				PromptHash:     rendered.Hash,
+				Trigger:        &second,
+				Purpose:        "plan " + scope.PurseName() + "s, second look",
+			})
+			if err != nil {
+				return false, "", err
+			}
+			answer, err = llm.ParsePlan(reply.Content)
+			if err != nil {
+				return skip("the second reply did not parse")
+			}
+			if answer.NeedMore != nil {
+				answer = llm.Answer{Pass: true, Why: "asked for more history twice"}
+			}
 		}
 	}
 	if answer.Plan == nil {
@@ -2124,11 +2130,10 @@ func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currenc
 	movers, steady := []string{}, []string{}
 	for _, p := range picks {
 		q, ok := liveQuote(deps, p.Symbol, now)
-		if ok {
-			quotes[p.Symbol] = q
-		} else {
-			q = llm.Quote{Price: p.Close, At: now}
+		if !ok {
+			continue
 		}
+		quotes[p.Symbol] = q
 		line := p.LineAt(q.Price, q.ATR, now, currency)
 		if p.Slice == "steady" {
 			steady = append(steady, line)
@@ -2145,7 +2150,7 @@ func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currenc
 			strings.Join(steady, "\n") + "\n"
 	}
 	if out == "" {
-		out = "no candidate cleared the five-session filter today\n"
+		out = "no candidate could be quoted at this minute — nothing to offer\n"
 	}
 	return out, quotes
 }
@@ -2165,10 +2170,12 @@ func liveQuote(deps *EngineDeps, symbol string, now time.Time) (llm.Quote, bool)
 	return llm.Quote{Price: bars[len(bars)-1].Close, ATR: ind.ATR14, At: now}, true
 }
 
-func pickSymbols(picks []benchmark.Pick) []string {
-	out := make([]string, len(picks))
-	for i, p := range picks {
-		out[i] = p.Symbol
+func quotedSymbols(picks []benchmark.Pick, quotes map[string]llm.Quote) []string {
+	out := make([]string, 0, len(quotes))
+	for _, p := range picks {
+		if _, ok := quotes[p.Symbol]; ok {
+			out = append(out, p.Symbol)
+		}
 	}
 	return out
 }
@@ -2182,13 +2189,17 @@ func addHeldQuotes(pool *sql.DB, book []llm.HoldingLine, quotes map[string]llm.Q
 		}
 		bars, err := dailyBySymbol(pool, h.Symbol)
 		if err != nil || len(bars) == 0 {
+			if h.LTP != nil {
+				quotes[h.Symbol] = llm.Quote{Price: *h.LTP, At: now}
+			}
 			continue
 		}
-		ind, err := rules.ComputeIndicators(bars)
-		if err != nil || ind.ATR14 <= 0 {
-			continue
+		price := bars[len(bars)-1].Close
+		q := llm.Quote{Price: price, At: now}
+		if ind, ierr := rules.ComputeIndicators(bars); ierr == nil && ind.ATR14 > 0 {
+			q.ATR = ind.ATR14
 		}
-		quotes[h.Symbol] = llm.Quote{Price: bars[len(bars)-1].Close, ATR: ind.ATR14, At: now}
+		quotes[h.Symbol] = q
 	}
 }
 
@@ -2228,7 +2239,7 @@ func marketable(price float64, action models.Action, slippagePct float64) float6
 }
 
 // The plan's one look at more data: a longer series for the names it asked about.
-func planHistory(deps *EngineDeps, req llm.PlanRequest, scope llm.Scope, now time.Time) string {
+func planHistory(deps *EngineDeps, req llm.PlanRequest, scope llm.Scope, now time.Time, quotes map[string]llm.Quote) string {
 	mode := models.ModeLong
 	if scope.IsTrade() {
 		mode = models.ModeTrade
@@ -2238,6 +2249,13 @@ func planHistory(deps *EngineDeps, req llm.PlanRequest, scope llm.Scope, now tim
 		return out + "(no market source available)\n"
 	}
 	for _, symbol := range req.Symbols {
+		if !scope.IsFund() {
+			if _, ok := quotes[symbol]; !ok {
+				if q, ok := liveQuote(deps, symbol, now); ok {
+					quotes[symbol] = q
+				}
+			}
+		}
 		out += symbol + ":\n"
 		interval, span := llm.FirstSeries(mode)
 		bars, err := deps.Market.Intraday(symbol, interval, span)

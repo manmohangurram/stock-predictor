@@ -119,6 +119,9 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		HistoryCaption:  input.History.Caption,
 		Features:        input.Features,
 	}
+	if base.HistoryCaption == "" {
+		base.HistoryCaption = "Price history"
+	}
 
 	rendered, err := Render("decide_v1", base)
 	if err != nil {
@@ -211,8 +214,13 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		} else {
 			ctx2 := *base
 			ctx2.Extracts = extracts
-			ctx2.PriceHistory = history
-			ctx2.HistoryCaption = historyCaption
+			if more.PriceHistory {
+				if historyCaption == "" {
+					historyCaption = "Price history"
+				}
+				ctx2.PriceHistory = history
+				ctx2.HistoryCaption = historyCaption
+			}
 			rendered2, err := Render("escalate_v1", &ctx2)
 			if err != nil {
 				return Decision{}, err

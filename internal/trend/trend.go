@@ -238,31 +238,36 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 	}
 	slog.Info("trade candidates", "listed", len(list), "kept", len(kept), "notes", len(report.Notes))
 	out := ""
-	for i, g := range kept {
+	printed := 0
+	for _, g := range kept {
 		id, ok, err := ensureInstrument(pool, g.symbol, g.shortName())
 		if err != nil || !ok {
-			out += fmt.Sprintf("%d. %s · %s · %s\n", i+1, g.symbol, g.describe(), scanNote(g.why))
+			slog.Debug("trade candidate skipped: no instrument", "symbol", g.symbol)
 			continue
 		}
 		// Every ask re-reads the price: a plan written at 10:05 must not quote the 09:05 scan.
-		if _, _, err := store.Refresh(pool, id, g.symbol, m); err != nil {
-			out += fmt.Sprintf("%d. %s · %s · %s\n", i+1, g.symbol, g.describe(), scanNote(g.why))
+		bars, err := m.Bars(g.symbol)
+		if err != nil || len(bars) == 0 {
+			slog.Debug("trade candidate skipped: no quote", "symbol", g.symbol, "error", err)
 			continue
 		}
-		bars, err := loadBars(pool, id)
-		if err != nil || len(bars) == 0 {
-			out += fmt.Sprintf("%d. %s · %s · %s\n", i+1, g.symbol, g.describe(), scanNote(g.why))
+		if err := store.Bars(pool, id, bars); err != nil {
 			continue
 		}
 		last := bars[len(bars)-1].Close
-		ind, ierr := rules.ComputeIndicators(bars)
-		if ierr == nil && ind.ATR14 > 0 {
-			quotes[g.symbol] = llm.Quote{Price: last, ATR: ind.ATR14, At: now}
+		q := llm.Quote{Price: last, At: now}
+		if ind, ierr := rules.ComputeIndicators(bars); ierr == nil && ind.ATR14 > 0 {
+			q.ATR = ind.ATR14
 		}
-		out += fmt.Sprintf("%d. %s · %.2f live at %s, %+.2f%% today · %s\n", i+1, g.symbol, last,
+		quotes[g.symbol] = q
+		printed++
+		out += fmt.Sprintf("%d. %s · %.2f live at %s, %+.2f%% today · %s\n", printed, g.symbol, last,
 			now.UTC().In(time.FixedZone("IST", 330*60)).Format("15:04"), derefPct(g.changePct), scanNote(g.why))
-		if i >= evidence {
+		if printed > evidence {
 			continue
+		}
+		if news, err := m.News(g.symbol); err == nil && len(news) > 0 {
+			_ = store.Headlines(pool, id, news)
 		}
 		var knownName *string
 		var name string

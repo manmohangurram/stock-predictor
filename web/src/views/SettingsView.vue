@@ -507,6 +507,8 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                     unit="hours"
                                     type="number"
                                     step="1"
+                                    min="1"
+                                    max="24"
                                     v-model="values.prompt_window_hours"
                                     help="Hours of 15-minute bars the model sees — the biggest lever on token cost."
                                 />
@@ -680,6 +682,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 type="number"
                                 step="0.05"
                                 min="0"
+                                max="1"
                                 v-model="values.entry_slippage_pct"
                                 help="Added to a buy and subtracted from a sell, so the limit is marketable. The order fills at the best price, not at this ceiling."
                             />
@@ -690,6 +693,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 type="number"
                                 step="0.5"
                                 min="0.5"
+                                max="10"
                                 v-model="values.limit_band_atr"
                                 help="How far a long-term limit may sit from the quote. Beyond two ATRs it is a wish, not an order."
                             />
@@ -735,6 +739,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 type="number"
                                 step="1"
                                 min="3"
+                                max="30"
                                 v-model="values.scan_max_offers"
                                 help="How many survivors reach the plan. Each is re-quoted at the minute the plan is asked, so a shorter list is a cheaper and fresher one."
                             />
