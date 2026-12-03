@@ -42,18 +42,23 @@ type Pick struct {
 	Slice  string
 }
 
-// The one line the plan prompt reads. The averages are what the prompt's "confirmed trend"
-// test needs; a series too short to have them is offered without them rather than with a zero.
-func (p Pick) Line(currency string) string {
-	line := fmt.Sprintf("%s %s at %.2f %s, %+.2f%% over %d sessions",
-		p.Symbol, p.Name, p.Close, currency, p.Ret5*100.0, Sessions)
+// The same line at ask time, with the quote the order would actually deal at.
+func (p Pick) LineAt(price, atr float64, at time.Time, currency string) string {
+	ist := at.UTC().In(time.FixedZone("IST", 330*60))
+	line := fmt.Sprintf("%s %s — now %.2f %s at %s", p.Symbol, p.Name, price, currency, ist.Format("15:04"))
+	if atr > 0 && price > 0 {
+		line += fmt.Sprintf(", ATR %.2f (%.1f%%)", atr, atr/price*100)
+	} else {
+		line += ", no live quote"
+	}
+	line += fmt.Sprintf(", %+.2f%% over %d sessions", p.Ret5*100, Sessions)
 	if p.DMA50 != nil && *p.DMA50 > 0 && p.DMA200 != nil && *p.DMA200 > 0 {
 		return line + fmt.Sprintf(", %+.1f%% against its 50-day and %+.1f%% against its 200-day",
-			(p.Close-*p.DMA50) / *p.DMA50 * 100, (p.Close-*p.DMA200) / *p.DMA200 * 100)
+			(price-*p.DMA50) / *p.DMA50 * 100, (price-*p.DMA200) / *p.DMA200 * 100)
 	}
 	if p.DMA200 != nil && *p.DMA200 > 0 {
 		return line + fmt.Sprintf(", %+.1f%% against its 200-day",
-			(p.Close-*p.DMA200) / *p.DMA200 * 100)
+			(price-*p.DMA200) / *p.DMA200 * 100)
 	}
 	return line
 }

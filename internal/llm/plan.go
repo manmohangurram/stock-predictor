@@ -3,6 +3,7 @@ package llm
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -26,6 +27,13 @@ const MaxTradeMoves = 2
 // The furthest a trade idea may be said to last. Three sessions is a delivery trade; beyond
 // that it is the long-term book's business.
 const TradeMaxSessions = 3
+
+// A resting limit may sit this many ATRs from the ask-time quote. Further away is not an
+// order the owner could place, it is a wish.
+const DefaultLimitBandATR = 2.0
+
+// A plan may ask to look at this many names more closely, once.
+const MaxAskedSymbols = 2
 
 // The close of the last session a trade idea may name. Weekends are skipped.
 func SessionDeadline(now time.Time, sessions int) time.Time {
@@ -55,6 +63,29 @@ type Move struct {
 	Why        string        `json:"why"`
 	ValidUntil *string       `json:"valid_until"`
 	Confidence *string       `json:"confidence"`
+	EntryBasis string        `json:"entry_basis"`
+	Reference  *float64      `json:"reference"`
+}
+
+// How the move is reached. Silence means the price on screen now.
+func (m Move) Basis() string {
+	if strings.EqualFold(strings.TrimSpace(m.EntryBasis), "limit") {
+		return "limit"
+	}
+	return "now"
+}
+
+// One name's price at the minute the plan was asked. ATR is the daily ATR14 the band is
+// measured in; At is when the quote was fetched.
+type Quote struct {
+	Price float64
+	ATR   float64
+	At    time.Time
+}
+
+// A plan's one look at more data: the names it wants a longer series for.
+type PlanRequest struct {
+	Symbols []string
 }
 
 // The model's own word for how sure it is. Anything that is not one of the three is no answer, and
@@ -76,9 +107,10 @@ type Plan struct {
 }
 
 type Answer struct {
-	Plan *Plan
-	Pass bool
-	Why  string
+	Plan     *Plan
+	NeedMore *PlanRequest
+	Pass     bool
+	Why      string
 }
 
 // The model's reply, before it is trusted.
@@ -92,6 +124,21 @@ func ParsePlan(content string) (Answer, error) {
 		raw = arr
 	}
 	if len(raw) == 0 {
+		if asked, ok := body["request_history"].([]any); ok && len(asked) > 0 {
+			symbols := []string{}
+			for _, v := range asked {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					symbols = append(symbols, strings.ToUpper(strings.TrimSpace(s)))
+				}
+				if len(symbols) == MaxAskedSymbols {
+					break
+				}
+			}
+			if len(symbols) == 0 {
+				return Answer{}, fmt.Errorf("plan: request_history named no symbol")
+			}
+			return Answer{NeedMore: &PlanRequest{Symbols: symbols}}, nil
+		}
 		why, _ := body["pass_reason"].(string)
 		if why == "" {
 			why = "nothing worth doing today"
@@ -142,7 +189,7 @@ func (c Cash) get(scope Scope) float64 {
 // Leg by leg first — a symbol that is not held, a stop on the wrong side, a quantity that is
 // not a number — then the plan as a whole: buys may not cost more than cash plus what the
 // plan's own sells free, and no symbol may appear twice.
-func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits, currency string, now time.Time, funds []string, scope Scope) error {
+func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits, currency string, now time.Time, funds []string, scope Scope, quotes map[string]Quote, limitBandATR float64) error {
 	// A plan has one purse. The others are reported as zero, so a mixed plan cannot balance.
 	purse := cash.get(scope)
 	freed := 0.0
@@ -169,6 +216,12 @@ func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits,
 			return fmt.Errorf("plan moves %s twice", m.Symbol)
 		}
 		seen = append(seen, m.Symbol)
+
+		if scope != ScopeFund {
+			if err := checkQuote(m, quotes, scope, limitBandATR); err != nil {
+				return err
+			}
+		}
 
 		if scope == ScopeTrade && m.Action == models.ActionBuy {
 			// The short-term book enters once. A second entry on a name already held is how one
@@ -267,6 +320,47 @@ func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits,
 	}
 	if spent > limits.MaxTradeAmount+freed+1e-6 {
 		return fmt.Errorf("the plan spends %.2f, above the %.2f ceiling for one plan", spent, limits.MaxTradeAmount)
+	}
+	return nil
+}
+
+// A price the owner could actually deal at, checked against the quote the plan was shown.
+// A nil map means the caller has no market prices and the check is skipped.
+func checkQuote(m Move, quotes map[string]Quote, scope Scope, limitBandATR float64) error {
+	if quotes == nil {
+		return nil
+	}
+	q, ok := quotes[m.Symbol]
+	if !ok || q.Price <= 0 {
+		return fmt.Errorf("%s: no price was seen for it at this ask — the plan may only move names the list quoted", m.Symbol)
+	}
+	if m.Reference != nil && math.Abs(*m.Reference-q.Price) > 0.002*q.Price {
+		return fmt.Errorf("%s: reference %.2f is not the quote the plan was given (%.2f)",
+			m.Symbol, *m.Reference, q.Price)
+	}
+	if m.Basis() != "limit" {
+		return nil
+	}
+	if scope == ScopeTrade {
+		return fmt.Errorf("%s: the trade book places now, not a resting limit", m.Symbol)
+	}
+	if m.ValidUntil == nil || strings.TrimSpace(*m.ValidUntil) == "" {
+		return fmt.Errorf("%s: a resting limit needs valid_until", m.Symbol)
+	}
+	if m.Price == nil {
+		return fmt.Errorf("%s: a resting limit needs a price", m.Symbol)
+	}
+	band := limitBandATR
+	if band <= 0 {
+		band = DefaultLimitBandATR
+	}
+	atr := q.ATR
+	if atr <= 0 {
+		atr = 0.005 * q.Price
+	}
+	if away := math.Abs(*m.Price - q.Price); away > band*atr+1e-9 {
+		return fmt.Errorf("%s: a limit of %.2f is %.1f%% from the %.2f quote — beyond %.1f ATR (%.2f)",
+			m.Symbol, *m.Price, away/q.Price*100, q.Price, band, band*atr)
 	}
 	return nil
 }

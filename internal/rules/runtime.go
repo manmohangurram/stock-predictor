@@ -29,6 +29,9 @@ type View struct {
 	ScanMinPrice        float64 `json:"scan_min_price"`
 	ScanMinTurnover     float64 `json:"scan_min_turnover"`
 	ScanLockedPct       float64 `json:"scan_locked_pct"`
+	ScanMaxOffers       uint32  `json:"scan_max_offers"`
+	EntrySlippagePct    float64 `json:"entry_slippage_pct"`
+	LimitBandATR        float64 `json:"limit_band_atr"`
 	ProxyConfigured     bool    `json:"proxy_configured"`
 	ProxyHost           string  `json:"proxy_host"`
 	ProxyUser           *string `json:"proxy_user"`
@@ -45,6 +48,9 @@ type Runtime struct {
 	ScanMinPrice      float64
 	ScanMinTurnover   float64
 	ScanLockedPct     float64
+	ScanMaxOffers     uint32
+	EntrySlippagePct  float64
+	LimitBandATR      float64
 	Proxy             *string
 	ProxyUser         *string
 	ProxyPass         *string
@@ -61,6 +67,9 @@ func DefaultRuntime() Runtime {
 		ScanMinPrice:      10.0,
 		ScanMinTurnover:   10_000_000.0,
 		ScanLockedPct:     19.5,
+		ScanMaxOffers:     10,
+		EntrySlippagePct:  0.1,
+		LimitBandATR:      2.0,
 	}
 }
 
@@ -80,6 +89,11 @@ var Knobs = []struct {
 	{"scan_min_price", 10.0, 0.0, 1_000_000.0},
 	{"scan_min_turnover", 10_000_000.0, 0.0, 1e13},
 	{"scan_locked_pct", 19.5, 0.0, 100.0},
+	// How far a plan may price an order from the quote, and the allowance that makes a
+	// "now" limit fill despite a few minutes of drift.
+	{"scan_max_offers", 10.0, 3.0, 30.0},
+	{"entry_slippage_pct", 0.1, 0.0, 1.0},
+	{"limit_band_atr", 2.0, 0.5, 10.0},
 }
 
 func knob(key string) *struct {
@@ -132,6 +146,9 @@ func RuntimeFromMap(m map[string]string) Runtime {
 		ScanMinPrice:      num("scan_min_price", d.ScanMinPrice),
 		ScanMinTurnover:   num("scan_min_turnover", d.ScanMinTurnover),
 		ScanLockedPct:     num("scan_locked_pct", d.ScanLockedPct),
+		ScanMaxOffers:     uint32(num("scan_max_offers", float64(d.ScanMaxOffers))),
+		EntrySlippagePct:  num("entry_slippage_pct", d.EntrySlippagePct),
+		LimitBandATR:      num("limit_band_atr", d.LimitBandATR),
 	}
 	if proxy := text("proxy"); proxy != nil {
 		clean, user, _ := SplitLegacyProxy(*proxy)
@@ -161,6 +178,9 @@ func (r Runtime) View() View {
 		ScanMinPrice:        r.ScanMinPrice,
 		ScanMinTurnover:     r.ScanMinTurnover,
 		ScanLockedPct:       r.ScanLockedPct,
+		ScanMaxOffers:       r.ScanMaxOffers,
+		EntrySlippagePct:    r.EntrySlippagePct,
+		LimitBandATR:        r.LimitBandATR,
 		ProxyConfigured:     r.Proxy != nil,
 		ProxyHost:           ProxyHost,
 		ProxyUser:           r.ProxyUser,

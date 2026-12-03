@@ -16,14 +16,7 @@ const (
 	MaxHeadlinesPerEscalation = 3
 	MaxCharsPerArticle        = 4_000
 	MaxTotalFetchedChars      = 10_000
-	// Hard ceiling on any historical window the model can trigger. Requests above this are
-	// clamped, never honoured — 7 days is the most the prompt will ever carry.
-	MaxHistoryDays = 7
 )
-
-func HistoryRange() string {
-	return fmt.Sprintf("%dd", MaxHistoryDays)
-}
 
 type LlmDeps struct {
 	Pool      *sql.DB
@@ -54,6 +47,8 @@ type RunInput struct {
 	RecentTrades       string
 	LastDecision       string
 	Now                time.Time
+	History            Series
+	Features           string
 }
 
 type OutcomeKind int
@@ -120,6 +115,12 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		RecentTrades:    input.RecentTrades,
 		LastDecision:    input.LastDecision,
 		Now:             input.Now,
+		PriceHistory:    input.History.Text(),
+		HistoryCaption:  input.History.Caption,
+		Features:        input.Features,
+	}
+	if base.HistoryCaption == "" {
+		base.HistoryCaption = "Price history"
 	}
 
 	rendered, err := Render("decide_v1", base)
@@ -193,15 +194,18 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 			extracts = append(extracts, Extract{HeadlineID: id, Text: truncated})
 		}
 
-		// The second tier of the data pyramid: hourly bars, never more than 7 days.
+		// The second tier of the data pyramid: the same question over a longer horizon.
 		history := ""
+		historyCaption := ""
 		if more.PriceHistory {
-			bars, err := deps.Market.Intraday(input.Instrument.Symbol, "60m", HistoryRange())
+			interval, span := DeepSeries(input.Mode)
+			bars, err := deps.Market.Intraday(input.Instrument.Symbol, interval, span)
 			if err != nil {
 				slog.Warn("price history unavailable", "error", err)
 				history = "(unavailable)"
 			} else {
-				history = FormatHistory(bars)
+				history = FormatSeries(bars, DateOnly(interval))
+				historyCaption = SeriesCaption(interval)
 			}
 		}
 
@@ -210,7 +214,13 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		} else {
 			ctx2 := *base
 			ctx2.Extracts = extracts
-			ctx2.PriceHistory = history
+			if more.PriceHistory {
+				if historyCaption == "" {
+					historyCaption = "Price history"
+				}
+				ctx2.PriceHistory = history
+				ctx2.HistoryCaption = historyCaption
+			}
 			rendered2, err := Render("escalate_v1", &ctx2)
 			if err != nil {
 				return Decision{}, err
@@ -286,23 +296,7 @@ func rulesOnly(input RunInput, conversationID string) Decision {
 
 // Hourly bars rendered compactly: one line per bar, oldest first.
 func FormatHistory(bars []models.Bar) string {
-	ist := time.FixedZone("IST", 330*60)
-	lines := make([]string, len(bars))
-	for i, b := range bars {
-		ts := b.Ts
-		if parsed, err := time.Parse(time.RFC3339, b.Ts); err == nil {
-			ts = parsed.In(ist).Format("01-02 15:04")
-		}
-		lines[i] = fmt.Sprintf("%s %.2f %.2f %.2f %.2f %d", ts, b.Open, b.High, b.Low, b.Close, b.Volume)
-	}
-	out := ""
-	for i, line := range lines {
-		if i > 0 {
-			out += "\n"
-		}
-		out += line
-	}
-	return out
+	return FormatSeries(bars, false)
 }
 
 // The limits as one readable paragraph, with the room that is actually left.

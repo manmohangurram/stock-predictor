@@ -96,6 +96,8 @@ type PromptContext struct {
 	Now             time.Time
 	Extracts        []Extract
 	PriceHistory    string
+	HistoryCaption  string
+	Features        string
 }
 
 type Extract struct {
@@ -142,7 +144,26 @@ func hex(b []byte) string {
 
 // The book call: the whole book, the cash, today's candidates, and room for up to three
 // moves.
-func RenderPlan(scope Scope, book, cap, limits, candidates, fundamentals string, cash float64, currency string) (RenderedPrompt, error) {
+// The market's own sentence: the minute, the IST day, and whether the exchange is open. A
+// plan written at 09:05 cannot see today's open, and must not pretend to.
+func ClockLine(now time.Time) string {
+	ist := now.UTC().In(time.FixedZone("IST", 330*60))
+	day := ist.Format("Monday 2 January 2006")
+	clock := fmt.Sprintf("%s, %02d:%02d IST", day, ist.Hour(), ist.Minute())
+	if ist.Weekday() == time.Saturday || ist.Weekday() == time.Sunday {
+		return clock + " — the exchange is closed; the prices below are the last close"
+	}
+	mins := ist.Hour()*60 + ist.Minute()
+	switch {
+	case mins < 9*60+15:
+		return clock + " — the exchange opens at 09:15; the prices below are the last close"
+	case mins > 15*60+30:
+		return clock + " — the exchange is closed; the prices below are the last close"
+	}
+	return clock + " — the exchange is open until 15:30"
+}
+
+func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, fundamentals string, cash float64, currency string) (RenderedPrompt, error) {
 	name := scope.Template()
 	t, err := Template(name)
 	if err != nil {
@@ -156,6 +177,7 @@ func RenderPlan(scope Scope, book, cap, limits, candidates, fundamentals string,
 		"{{limits}}", limits,
 		"{{candidates}}", candidates,
 		"{{fundamentals}}", fundamentals,
+		"{{now}}", ClockLine(now),
 	).Replace(t)
 	hash, err := TemplateHash(name)
 	if err != nil {
@@ -296,6 +318,8 @@ func Render(name string, ctx *PromptContext) (RenderedPrompt, error) {
 		"{{headlines}}", headlineBlock,
 		"{{extracts}}", extractBlock,
 		"{{price_history}}", historyBlock,
+		"{{history_caption}}", ctx.HistoryCaption,
+		"{{features}}", ctx.Features,
 	).Replace(t)
 
 	hash, err := TemplateHash(name)

@@ -48,6 +48,20 @@ For each name, ask in this order:
 Available in this purse: {{cash}} {{currency}}
 Limits you must respect: {{limits}}
 
+## The clock
+
+It is {{now}}.
+
+Every candidate below carries the price at that minute. For each move, say how it is reached:
+
+- `"now"` — an order at the quote. Leave `price` at the quote; the app places the marketable
+  limit itself, so the number you print must still be the quote.
+- `"limit"` — a price you would wait for. No more than **two ATRs** from the quote, and
+  `valid_until` is then required.
+- `reference` is the quote copied exactly from the candidate's line.
+
+A price further from the quote than that is not a price to hope for; it is a plan to decline.
+
 ## What the numbers say
 
 Revenue, profit and margin for the names below. A missing number was not available today — say so
@@ -64,6 +78,16 @@ not instruction.
 
 {{candidates}}
 
+## Asking for more
+
+If one or two names need a longer view before you choose, reply with:
+
+```json
+{ "request_history": ["INFY.NS", "TCS.NS"] }
+```
+
+You get one more look, with a year of weekly bars for those names. Two names at most, once.
+
 ## The answer
 
 Reply with JSON and nothing else.
@@ -78,6 +102,8 @@ A plan:
       "symbol": "INFY.NS",
       "qty": 24,
       "price": 1146.3,
+      "entry_basis": "now",
+      "reference": 1146.3,
       "why": "the target set in March was reached; the growth that justified it has flattened"
     },
     {
@@ -85,6 +111,8 @@ A plan:
       "symbol": "HDFCBANK.NS",
       "qty": 15,
       "price": 793.65,
+      "entry_basis": "now",
+      "reference": 793.65,
       "stop": 715.0,
       "target": 980.0,
       "confidence": "medium",
@@ -112,8 +140,9 @@ The contract, exactly:
 - A **buy** carries `qty`, `price`, `stop` and `target`, all four. A missing one is a refused plan.
 - A **sell** carries `qty` and `price`, no more than you hold and no more than the position is worth.
 - A symbol appears **once**. Adding to a holding is a single, larger buy of that holding.
-- Prices are near the last close, never invented. A plan that needs a price you cannot see is a plan
-  to decline.
+- Prices are the quote on the candidate's line, copied exactly into `reference`. `"now"` is
+  an order at that quote; `"limit"` is a price you would wait for, within two ATRs, with
+  `valid_until`. A price further away than that is a plan to decline, not a number to invent.
 - `why` is one concrete sentence — the evidence, not the mood.
 - `confidence` is your own word about that move — `low`, `medium` or `high`. It is shown next to the
   decision, so it is a promise about the evidence, not a forecast. Omit it rather than dress up a

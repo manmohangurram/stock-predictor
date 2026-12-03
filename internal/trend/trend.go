@@ -189,15 +189,16 @@ func SweepGlances(pool *sql.DB) (int64, error) {
 // few names worth a look. One call, one book — the shape in which "sell A to buy B" is possible.
 //
 // Evidence for four names, not twenty: the model can only act on two moves.
-func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport, now time.Time) string {
+func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport, now time.Time) (string, map[string]llm.Quote) {
 	const evidence = 4
+	quotes := map[string]llm.Quote{}
 	rt, err := rules.LoadRuntime(pool)
 	if err != nil {
 		rt = rules.DefaultRuntime()
 	}
 	client, err := httpx.ClientWith(&rt, 20, "Mozilla/5.0 stock-predictor")
 	if err != nil {
-		return "no list today — the exchange could not be reached\n"
+		return "no list today — the exchange could not be reached\n", quotes
 	}
 	report := Report{}
 	filters := rt
@@ -226,23 +227,47 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			notes = " (" + strings.Join(report.Notes, "; ") + ")"
 		}
 		slog.Info("trade candidates: none", "listed", len(list), "notes", notes)
-		return "no candidates today" + notes + "\n"
+		return "no candidates today" + notes + "\n", quotes
+	}
+	offers := int(rt.ScanMaxOffers)
+	if offers <= 0 {
+		offers = 10
+	}
+	if len(kept) > offers {
+		kept = kept[:offers]
 	}
 	slog.Info("trade candidates", "listed", len(list), "kept", len(kept), "notes", len(report.Notes))
 	out := ""
-	for i, g := range kept {
-		out += fmt.Sprintf("%d. %s · %s · %s\n", i+1, g.symbol, g.describe(), scanNote(g.why))
-		if i >= evidence {
-			continue
-		}
-		// The evidence only for the ones the model might actually act on.
+	printed := 0
+	for _, g := range kept {
 		id, ok, err := ensureInstrument(pool, g.symbol, g.shortName())
 		if err != nil || !ok {
+			slog.Debug("trade candidate skipped: no instrument", "symbol", g.symbol)
 			continue
 		}
 		// Every ask re-reads the price: a plan written at 10:05 must not quote the 09:05 scan.
-		if _, _, err := store.Refresh(pool, id, g.symbol, m); err != nil {
+		bars, err := m.Bars(g.symbol)
+		if err != nil || len(bars) == 0 {
+			slog.Debug("trade candidate skipped: no quote", "symbol", g.symbol, "error", err)
 			continue
+		}
+		if err := store.Bars(pool, id, bars); err != nil {
+			continue
+		}
+		last := bars[len(bars)-1].Close
+		q := llm.Quote{Price: last, At: now}
+		if ind, ierr := rules.ComputeIndicators(bars); ierr == nil && ind.ATR14 > 0 {
+			q.ATR = ind.ATR14
+		}
+		quotes[g.symbol] = q
+		printed++
+		out += fmt.Sprintf("%d. %s · %.2f live at %s, %+.2f%% today · %s\n", printed, g.symbol, last,
+			now.UTC().In(time.FixedZone("IST", 330*60)).Format("15:04"), derefPct(g.changePct), scanNote(g.why))
+		if printed > evidence {
+			continue
+		}
+		if news, err := m.News(g.symbol); err == nil && len(news) > 0 {
+			_ = store.Headlines(pool, id, news)
 		}
 		var knownName *string
 		var name string
@@ -251,18 +276,13 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 				knownName = &name
 			}
 		}
-		bars, err := loadBars(pool, id)
-		if err != nil {
-			continue
-		}
 		out += fmt.Sprintf("   tape: %s\n", strings.ReplaceAll(tape(bars), "\n", "; "))
-		var lastClose *float64
-		if len(bars) > 0 {
-			last := bars[len(bars)-1].Close
-			lastClose = &last
-		}
-		if warn := g.disagreesWith(lastClose); warn != "" {
+		lastClose := last
+		if warn := g.disagreesWith(&lastClose); warn != "" {
 			out += fmt.Sprintf("   feed vs tape: %s\n", warn)
+		}
+		if hist, err := m.Intraday(g.symbol, "60m", "7d"); err == nil && len(hist) > 0 {
+			out += "   week, hourly: " + strings.ReplaceAll(llm.FormatSeries(hist, false), "\n", "; ") + "\n"
 		}
 		news, _ := recentHeadlines(pool, id)
 		if len(news) > 0 {
@@ -278,8 +298,8 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			}
 		}
 	}
-	out += fmt.Sprintf("\n(evidence supplied for the first %d; the rest are prices only)\n", evidence)
-	return out
+	out += fmt.Sprintf("\n(evidence supplied for the first %d; every name above carries a live quote)\n", evidence)
+	return out, quotes
 }
 
 // Today's list: read from the table if it was asked, otherwise asked and stored.
@@ -460,6 +480,13 @@ func scanNote(why string) string {
 		return "no note from the scan"
 	}
 	return "scan's note, unverified — do not take a price from it: " + why
+}
+
+func derefPct(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 // loadCandidates reads the day's list once it has been asked: the names are fixed for the day, the

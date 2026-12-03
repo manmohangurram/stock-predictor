@@ -52,7 +52,12 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
       };
     case "risk":
       return {
-        patch: { limits_long: limits(values, "long"), limits_trade: limits(values, "trade") },
+        patch: {
+          limits_long: limits(values, "long"),
+          limits_trade: limits(values, "trade"),
+          entry_slippage_pct: num(values.entry_slippage_pct),
+          limit_band_atr: num(values.limit_band_atr),
+        },
       };
     case "model": {
       const key = text(values.llm_key);
@@ -99,6 +104,7 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
           scan_min_price: num(values.scan_min_price),
           scan_min_turnover: Math.round(lakh * LAKH),
           scan_locked_pct: num(values.scan_locked_pct),
+          scan_max_offers: num(values.scan_max_offers),
           plan_times: planTimes as never,
         },
       };
@@ -139,6 +145,8 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
       for (const mode of ["long", "trade"] as const) {
         for (const [k, val] of Object.entries(s[`limits_${mode}`])) v[`${mode}_${k}`] = String(val);
       }
+      v.entry_slippage_pct = String(s.runtime.entry_slippage_pct);
+      v.limit_band_atr = String(s.runtime.limit_band_atr);
       return v;
     case "model":
       return {
@@ -159,6 +167,7 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
         scan_min_price: String(s.runtime.scan_min_price),
         scan_min_turnover: String(s.runtime.scan_min_turnover / LAKH),
         scan_locked_pct: String(s.runtime.scan_locked_pct),
+        scan_max_offers: String(s.runtime.scan_max_offers),
         plan_times: JSON.stringify(s.plan_times),
       };
     case "network":

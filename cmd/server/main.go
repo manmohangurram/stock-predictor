@@ -343,37 +343,8 @@ func buildDeps(pool *sql.DB, cfg *config.Config) (*engine.EngineDeps, error) {
 		SweepGlances:   trend.SweepGlances,
 		NewsSearch:     market.FetchGoogleNews,
 	}
-	deps.DailyList = func(pool *sql.DB, m market.MarketSource, now time.Time) (string, []string, error) {
-		picks, err := benchmark.DailyList(pool, m, now)
-		if err != nil {
-			return "", nil, err
-		}
-		settings, err := rules.GetSettings(pool)
-		if err != nil {
-			return "", nil, err
-		}
-		movers, steady := []string{}, []string{}
-		symbols := []string{}
-		for _, p := range picks {
-			symbols = append(symbols, p.Symbol)
-			if p.Slice == "steady" {
-				steady = append(steady, p.Line(settings.Currency))
-			} else {
-				movers = append(movers, p.Line(settings.Currency))
-			}
-		}
-		out := ""
-		if len(movers) > 0 {
-			out += "Moved over the last five sessions:\n" + strings.Join(movers, "\n") + "\n"
-		}
-		if len(steady) > 0 {
-			out += "\nNot moving — above the 50-day and within 3% of the 200-day:\n" +
-				strings.Join(steady, "\n") + "\n"
-		}
-		if out == "" {
-			out = "no candidate cleared the five-session filter today\n"
-		}
-		return out, symbols, nil
+	deps.DailyList = func(pool *sql.DB, m market.MarketSource, now time.Time) ([]benchmark.Pick, error) {
+		return benchmark.DailyList(pool, m, now)
 	}
 	deps.Fundamentals = func(d *engine.EngineDeps, symbol string, year int) string {
 		client, err := httpx.ClientWith(&d.Runtime, 15, "Mozilla/5.0 stock-predictor")

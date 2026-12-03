@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/llm"
@@ -34,9 +35,9 @@ type EngineDeps struct {
 	Rules     rules.RuleConfig
 	Force     bool
 
-	CandidateBlock func(pool *sql.DB, m market.MarketSource, t llm.Transport, now time.Time) string
+	CandidateBlock func(pool *sql.DB, m market.MarketSource, t llm.Transport, now time.Time) (string, map[string]llm.Quote)
 	SweepGlances   func(pool *sql.DB) (int64, error)
-	DailyList      func(pool *sql.DB, m market.MarketSource, now time.Time) (string, []string, error)
+	DailyList      func(pool *sql.DB, m market.MarketSource, now time.Time) ([]benchmark.Pick, error)
 	NewsSearch     func(client *http.Client, name string, limit int) ([]models.Headline, error)
 	Fundamentals   func(deps *EngineDeps, symbol string, year int) string
 }
@@ -357,10 +358,11 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 
 	var candidates, fundamentals string
+	quotes := map[string]llm.Quote{}
 	switch {
 	case scope.IsTrade():
 		if deps.CandidateBlock != nil {
-			candidates = deps.CandidateBlock(deps.Pool, deps.Market, deps.Transport, now)
+			candidates, quotes = deps.CandidateBlock(deps.Pool, deps.Market, deps.Transport, now)
 		}
 	case scope.IsFund():
 		candidates, err = candidatesForPlan(deps.Pool, settings.Currency, scope)
@@ -369,17 +371,20 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 	default:
 		if deps.DailyList != nil {
-			list, symbols, derr := deps.DailyList(deps.Pool, deps.Market, now)
+			picks, derr := deps.DailyList(deps.Pool, deps.Market, now)
 			if derr != nil {
 				slog.Warn("nifty 100 list unavailable", "error", derr)
 				candidates = fmt.Sprintf("the benchmark list could not be built today (%v)\n", derr)
 			} else {
-				candidates = list
-				fundamentals = planFundamentals(deps, symbols, book, now)
+				candidates, quotes = offerBlock(deps, picks, now, settings.Currency)
+				fundamentals = planFundamentals(deps, quotedSymbols(picks, quotes), book, now)
 			}
 		} else {
 			candidates = "no candidate cleared a positive five-session return today\n"
 		}
+	}
+	if !scope.IsFund() {
+		addHeldQuotes(deps.Pool, book, quotes, now)
 	}
 	if scope.IsTrade() && len(book) == 0 && trimSpace(candidates) == "" {
 		return skip("skipped: nothing held and nothing offered") // no call worth paying for
@@ -410,7 +415,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			settings.LimitsLong.MaxTradeAmount,
 			settings.LimitsLong.MinProfitPct, settings.LimitsLong.MaxProfitPct)
 	}
-	rendered, err := llm.RenderPlan(scope, llm.BookBlock(book, settings.Currency),
+	rendered, err := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
 		capLine(available, paused, settings.Currency), limits, candidates, fundamentals, available,
 		settings.Currency)
 	if err != nil {
@@ -482,6 +487,41 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 		return skip("the reply did not parse")
 	}
+	if answer.NeedMore != nil {
+		calls, cerr := llm.DailyChatCalls(deps.Pool)
+		if cerr == nil && calls >= int64(deps.Runtime.DailyCap) {
+			answer = llm.Answer{Pass: true, Why: "asked for more after the daily call cap"}
+		} else {
+			asked := planHistory(deps, *answer.NeedMore, scope, now, quotes)
+			rendered, rerr := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
+				capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
+				available, settings.Currency)
+			if rerr != nil {
+				return false, "", rerr
+			}
+			slog.Info("plan asked for history", "scope", scope, "names", answer.NeedMore.Symbols)
+			second := "the plan asked for a closer look"
+			reply, err = llm.Chat(deps.Pool, &model, deps.Transport, llm.ChatRequest{
+				ConversationID: conversation,
+				Round:          2,
+				Prompt:         rendered.Text,
+				PromptTemplate: rendered.Template,
+				PromptHash:     rendered.Hash,
+				Trigger:        &second,
+				Purpose:        "plan " + scope.PurseName() + "s, second look",
+			})
+			if err != nil {
+				return false, "", err
+			}
+			answer, err = llm.ParsePlan(reply.Content)
+			if err != nil {
+				return skip("the second reply did not parse")
+			}
+			if answer.NeedMore != nil {
+				answer = llm.Answer{Pass: true, Why: "asked for more history twice"}
+			}
+		}
+	}
 	if answer.Plan == nil {
 		slog.Info("plan passed", "scope", scope, "why", answer.Why)
 		note := "nothing worth doing — the model passed"
@@ -499,6 +539,18 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 	plan := *answer.Plan
 
+	if !scope.IsFund() {
+		for i := range plan.Moves {
+			m := &plan.Moves[i]
+			q, ok := quotes[m.Symbol]
+			if !ok || m.Price == nil || m.Basis() != "now" {
+				continue
+			}
+			price := marketable(q.Price, m.Action, deps.Runtime.EntrySlippagePct)
+			m.Price = &price
+		}
+	}
+
 	// One purse per plan: the other is reported as zero, so a mixed plan cannot balance.
 	cash := llm.Cash{}
 	switch scope {
@@ -513,7 +565,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	if scope.IsTrade() {
 		limitsFor = settings.LimitsTrade
 	}
-	if err := llm.ValidatePlan(plan, book, cash, limitsFor, settings.Currency, now, funds, scope); err != nil {
+	if err := llm.ValidatePlan(plan, book, cash, limitsFor, settings.Currency, now, funds, scope, quotes, deps.Runtime.LimitBandATR); err != nil {
 		slog.Warn("plan refused by the validator", "error", err)
 		if err := recordPlanRefusal(deps.Pool, err.Error(), now, &conversation, scope); err != nil {
 			return false, "", err
@@ -533,6 +585,11 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			"plan":           true,
 			"scope":          scope.PurseName(),
 			"amount":         m.Amount,
+			"entry_basis":    m.Basis(),
+			"reference":      m.Reference,
+			"quote":          quotes[m.Symbol].Price,
+			"quote_atr":      quotes[m.Symbol].ATR,
+			"quote_at":       tstamp.From(now),
 		})
 		validUntil := now.Add(18 * time.Hour)
 		if m.ValidUntil != nil {
@@ -1360,6 +1417,8 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	if deps.Fundamentals != nil {
 		fundamentals = deps.Fundamentals(deps, instrument.Symbol, now.Year())
 	}
+	history := historyFor(deps, instrument, g.bars, models.ModeLong)
+	features := featureLine(g.bars, g.ind, g.lastClose())
 
 	llmDeps := llm.LlmDeps{Pool: deps.Pool, Runtime: deps.Runtime, Transport: deps.Transport, Market: deps.Market}
 	decision, err := llm.Run(&llmDeps, llm.RunInput{
@@ -1371,6 +1430,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
+		History: history, Features: features,
 	})
 	if err != nil {
 		return err
@@ -1430,6 +1490,8 @@ func Advise(deps *EngineDeps, instrument models.Instrument, now time.Time) (*str
 		Qty:        math.Max(math.Floor(g.available/math.Max(g.lastClose(), 1e-9)), 0),
 		TimingNote: instrument.Class.TimingNote(),
 	}
+	history := historyFor(deps, instrument, g.bars, models.ModeLong)
+	features := featureLine(g.bars, g.ind, g.lastClose())
 	llmDeps := llm.LlmDeps{Pool: deps.Pool, Runtime: deps.Runtime, Transport: deps.Transport, Market: deps.Market}
 	decision, err := llm.Run(&llmDeps, llm.RunInput{
 		Instrument: &instrument, Ind: &g.ind, Candidate: neutral,
@@ -1440,6 +1502,7 @@ func Advise(deps *EngineDeps, instrument models.Instrument, now time.Time) (*str
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
+		History: history, Features: features,
 	})
 	if err != nil {
 		return nil, err
@@ -2058,6 +2121,205 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
 		}
 	}
+}
+
+// The candidates as the plan reads them at ask time: a live quote per name, with the ATR
+// the price band is measured in.
+func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currency string) (string, map[string]llm.Quote) {
+	quotes := map[string]llm.Quote{}
+	movers, steady := []string{}, []string{}
+	for _, p := range picks {
+		q, ok := liveQuote(deps, p.Symbol, now)
+		if !ok {
+			continue
+		}
+		quotes[p.Symbol] = q
+		line := p.LineAt(q.Price, q.ATR, now, currency)
+		if p.Slice == "steady" {
+			steady = append(steady, line)
+		} else {
+			movers = append(movers, line)
+		}
+	}
+	out := ""
+	if len(movers) > 0 {
+		out += "Moved over the last five sessions:\n" + strings.Join(movers, "\n") + "\n"
+	}
+	if len(steady) > 0 {
+		out += "\nNot moving — above the 50-day and within 3% of the 200-day:\n" +
+			strings.Join(steady, "\n") + "\n"
+	}
+	if out == "" {
+		out = "no candidate could be quoted at this minute — nothing to offer\n"
+	}
+	return out, quotes
+}
+
+func liveQuote(deps *EngineDeps, symbol string, now time.Time) (llm.Quote, bool) {
+	if deps.Market == nil {
+		return llm.Quote{}, false
+	}
+	bars, err := deps.Market.Bars(symbol)
+	if err != nil || len(bars) == 0 {
+		return llm.Quote{}, false
+	}
+	ind, err := rules.ComputeIndicators(bars)
+	if err != nil || ind.ATR14 <= 0 {
+		return llm.Quote{}, false
+	}
+	return llm.Quote{Price: bars[len(bars)-1].Close, ATR: ind.ATR14, At: now}, true
+}
+
+func quotedSymbols(picks []benchmark.Pick, quotes map[string]llm.Quote) []string {
+	out := make([]string, 0, len(quotes))
+	for _, p := range picks {
+		if _, ok := quotes[p.Symbol]; ok {
+			out = append(out, p.Symbol)
+		}
+	}
+	return out
+}
+
+// Held names are quoted from the bars refreshBook just wrote, so a sell is checked against
+// the same minute as a buy.
+func addHeldQuotes(pool *sql.DB, book []llm.HoldingLine, quotes map[string]llm.Quote, now time.Time) {
+	for _, h := range book {
+		if _, ok := quotes[h.Symbol]; ok {
+			continue
+		}
+		bars, err := dailyBySymbol(pool, h.Symbol)
+		if err != nil || len(bars) == 0 {
+			if h.LTP != nil {
+				quotes[h.Symbol] = llm.Quote{Price: *h.LTP, At: now}
+			}
+			continue
+		}
+		price := bars[len(bars)-1].Close
+		q := llm.Quote{Price: price, At: now}
+		if ind, ierr := rules.ComputeIndicators(bars); ierr == nil && ind.ATR14 > 0 {
+			q.ATR = ind.ATR14
+		}
+		quotes[h.Symbol] = q
+	}
+}
+
+func dailyBySymbol(pool *sql.DB, symbol string) ([]models.Bar, error) {
+	rows, err := pool.Query(
+		`SELECT b.ts, COALESCE(b.open, b.close), COALESCE(b.high, b.close),
+		        COALESCE(b.low, b.close), b.close, COALESCE(b.volume, 0)
+		   FROM bars b JOIN instruments i ON i.id = b.instrument_id
+		  WHERE i.symbol = ? AND (b.resolution = 'daily' OR b.resolution IS NULL)
+		  ORDER BY b.ts DESC LIMIT 200`, symbol)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []models.Bar{}
+	for rows.Next() {
+		var b models.Bar
+		if err := rows.Scan(&b.Ts, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// The number a limit order is placed at: the quote plus a small allowance, so it fills
+// despite a few minutes of drift. A limit is a ceiling, not the price paid.
+func marketable(price float64, action models.Action, slippagePct float64) float64 {
+	factor := 1 + slippagePct/100
+	if action == models.ActionSell {
+		factor = 1 - slippagePct/100
+	}
+	return math.Round(price*factor*20) / 20
+}
+
+// The plan's one look at more data: a longer series for the names it asked about.
+func planHistory(deps *EngineDeps, req llm.PlanRequest, scope llm.Scope, now time.Time, quotes map[string]llm.Quote) string {
+	mode := models.ModeLong
+	if scope.IsTrade() {
+		mode = models.ModeTrade
+	}
+	out := "(the plan asked for a closer look at " + strings.Join(req.Symbols, ", ") + ")\n"
+	if deps.Market == nil {
+		return out + "(no market source available)\n"
+	}
+	for _, symbol := range req.Symbols {
+		if !scope.IsFund() {
+			if _, ok := quotes[symbol]; !ok {
+				if q, ok := liveQuote(deps, symbol, now); ok {
+					quotes[symbol] = q
+				}
+			}
+		}
+		out += symbol + ":\n"
+		interval, span := llm.FirstSeries(mode)
+		bars, err := deps.Market.Intraday(symbol, interval, span)
+		if err != nil || len(bars) == 0 {
+			out += "  (unavailable)\n"
+			continue
+		}
+		out += "  " + llm.SeriesCaption(interval) + "\n  " +
+			strings.ReplaceAll(llm.FormatSeries(bars, llm.DateOnly(interval)), "\n", "\n  ") + "\n"
+	}
+	return out
+}
+
+func historyFor(deps *EngineDeps, instrument models.Instrument, daily []models.Bar, mode models.Mode) llm.Series {
+	if instrument.Class == models.ClassMutualFund {
+		return llm.Series{}
+	}
+	interval, span := llm.FirstSeries(mode)
+	if interval == "1wk" {
+		return llm.Series{
+			Bars:     llm.Tail(llm.Weekly(daily), 52),
+			Caption:  llm.SeriesCaption(interval),
+			DateOnly: true,
+		}
+	}
+	if deps.Market == nil {
+		return llm.Series{}
+	}
+	bars, err := deps.Market.Intraday(instrument.Symbol, interval, span)
+	if err != nil {
+		return llm.Series{}
+	}
+	return llm.Series{Bars: bars, Caption: llm.SeriesCaption(interval), DateOnly: llm.DateOnly(interval)}
+}
+
+// The fitted facts a chart makes the model infer: drawdown, returns over the book's own
+// horizons, and how many ATRs the price sits from its 200-day.
+func featureLine(bars []models.Bar, ind rules.Indicators, close float64) string {
+	if len(bars) == 0 || close <= 0 {
+		return ""
+	}
+	parts := []string{}
+	if ind.High52 > 0 && !math.IsInf(ind.High52, 0) {
+		parts = append(parts, fmt.Sprintf("drawdown from the 52-week high %.1f%%",
+			(close-ind.High52)/ind.High52*100))
+	}
+	ret := func(n int) {
+		if len(bars) <= n {
+			return
+		}
+		if then := bars[len(bars)-1-n].Close; then > 0 {
+			parts = append(parts, fmt.Sprintf("%dm %+.1f%%", n/21, (close-then)/then*100))
+		}
+	}
+	ret(63)
+	ret(126)
+	ret(252)
+	if ind.SMA200 > 0 && ind.ATR14 > 0 {
+		parts = append(parts, fmt.Sprintf("%.1f ATR from the 200-day", (close-ind.SMA200)/ind.ATR14))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "; ")
 }
 
 // In a self-funded month the cap line states the rule, not a zero the model may read as "spend nothing".

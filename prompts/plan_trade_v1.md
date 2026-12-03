@@ -55,6 +55,8 @@ For each name you hold, ask in this order:
 
 - **Every buy carries entry, stop, target and an expiry.** A target must clear costs plus the
   book's minimum profit for a trade this short.
+- **The entry is the quote.** `entry_basis` is `"now"` and `reference` is the candidate's quote,
+  copied exactly. The app works out the marketable limit itself.
 - **The expiry is when the idea goes stale** — the close of one of the next three sessions
   (trading days: weekends do not count), stamped as `YYYY-MM-DDT15:30:00+05:30`. Past it, the
   trade is closed by the book whether or not it made money.
@@ -78,9 +80,27 @@ For each name you hold, ask in this order:
 
 Cash free in the trade purse: **{{cash}} {{currency}}**. {{limits}}
 
+## The clock
+
+It is {{now}}.
+
+Every candidate below carries the price at that minute. A trade is placed **now**: set
+`"entry_basis": "now"` and copy the candidate's quote into `reference`. A resting limit at a
+price you hope to see is not this book's move — if the price is wrong, it is a pass.
+
 ## Today's list
 
 {{candidates}}
+
+## Asking for more
+
+If one or two names need a closer look before you choose, reply with:
+
+```json
+{ "request_history": ["IDEA.NS"] }
+```
+
+You get one more look, with a week of hourly bars for those names. Two names at most, once.
 
 Answer with JSON only:
 
@@ -94,6 +114,8 @@ Answer with JSON only:
       "symbol": "TATAMOTORS.NS",
       "qty": 40,
       "price": 780.5,
+      "entry_basis": "now",
+      "reference": 780.5,
       "why": "below the stop since yesterday's close"
     },
     {
@@ -101,6 +123,8 @@ Answer with JSON only:
       "symbol": "IDEA.NS",
       "qty": 900,
       "price": 13.4,
+      "entry_basis": "now",
+      "reference": 13.4,
       "stop": 12.9,
       "target": 14.4,
       "confidence": "medium",
