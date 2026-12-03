@@ -36,8 +36,8 @@ type PlanSchedule struct {
 
 func DefaultPlanSchedule() PlanSchedule {
 	return PlanSchedule{
-		Stock: PlanPurse{Days: 1},
-		Fund:  PlanPurse{Days: 1},
+		Stock: PlanPurse{Days: 1, Ranges: []PlanRange{}},
+		Fund:  PlanPurse{Days: 1, Ranges: []PlanRange{}},
 		Trade: PlanPurse{Ranges: []PlanRange{
 			{From: "09:05:00", To: "10:00:00", Every: 900},
 			{From: "14:45:00", To: "15:15:00", Every: 900},
@@ -177,6 +177,16 @@ func PlanScheduleOf(pool *sql.DB) (PlanSchedule, error) {
 	}
 	if s.Trade.Days == 0 && len(s.Trade.Ranges) == 0 {
 		s.Trade = d.Trade
+	}
+	// An empty list, not null, so the page reads the same shape for every purse.
+	if s.Stock.Ranges == nil {
+		s.Stock.Ranges = []PlanRange{}
+	}
+	if s.Fund.Ranges == nil {
+		s.Fund.Ranges = []PlanRange{}
+	}
+	if s.Trade.Ranges == nil {
+		s.Trade.Ranges = []PlanRange{}
 	}
 	return s, nil
 }
