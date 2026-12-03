@@ -339,9 +339,12 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 	paused := pause.Pauses(purse)
 	if paused {
-		// A paused purse reads the tape and moves its stops; it does not propose anything.
-		slog.Info("plan skipped: this purse is paused", "scope", scope, "reason", pause.Reason)
-		return skip("skipped: this purse is paused")
+		if len(book) == 0 {
+			slog.Info("plan skipped: paused and nothing held to fund a buy", "scope", scope)
+			return skip("skipped: self-funded only and the book is empty")
+		}
+		// The plan may still propose a sell, and a buy only out of what its own sells free.
+		available = 0
 	}
 	calls, err := llm.DailyChatCalls(deps.Pool)
 	if err != nil {
@@ -408,7 +411,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			settings.LimitsLong.MinProfitPct, settings.LimitsLong.MaxProfitPct)
 	}
 	rendered, err := llm.RenderPlan(scope, llm.BookBlock(book, settings.Currency),
-		capLine(available, settings.Currency), limits, candidates, fundamentals, available,
+		capLine(available, paused, settings.Currency), limits, candidates, fundamentals, available,
 		settings.Currency)
 	if err != nil {
 		return false, "", err
@@ -2057,7 +2060,11 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 	}
 }
 
-func capLine(available float64, currency string) string {
+// In a self-funded month the cap line states the rule, not a zero the model may read as "spend nothing".
+func capLine(available float64, paused bool, currency string) string {
+	if paused {
+		return "This month is self-funded: no new money. A buy must be paid for by a sell in this same plan, and the plan may never spend more than its own sales free."
+	}
 	return llm.CapLine(available, currency)
 }
 

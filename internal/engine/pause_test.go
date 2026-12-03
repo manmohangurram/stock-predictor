@@ -44,7 +44,7 @@ func pauseForToday(t *testing.T, p *sql.DB, purses ...string) {
 	}
 }
 
-func TestAPausedMonthAsksNothing(t *testing.T) {
+func TestAPausedMonthAsksForSelfFunding(t *testing.T) {
 	p := pool(t)
 	if err := rules.Seed(p); err != nil {
 		t.Fatal(err)
@@ -70,15 +70,17 @@ func TestAPausedMonthAsksNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked, note, err := planBookWith(deps, time.Now().UTC(), llm.ScopeStock, &runID, "", true)
-	if err != nil {
+	if _, _, err := planBookWith(deps, time.Now().UTC(), llm.ScopeStock, &runID, "", true); err != nil {
 		t.Fatal(err)
 	}
-	if asked || model.calls != 0 {
-		t.Fatalf("a paused purse asks nothing, book or no book: asked=%v calls=%d", asked, model.calls)
+	if model.calls != 1 {
+		t.Fatalf("paused with a book must still ask, so a sell can be proposed: got %d", model.calls)
 	}
-	if !strings.Contains(note, "paused") {
-		t.Fatalf("the note does not say why: %q", note)
+	if !strings.Contains(model.bodies[0], "self-funded") {
+		t.Fatalf("the prompt does not state the rule: %s", model.bodies[0])
+	}
+	if strings.Contains(model.bodies[0], "You may spend at most") {
+		t.Fatal("a self-funded month must not offer a cash cap")
 	}
 }
 
@@ -145,7 +147,7 @@ func TestAPausedMonthWithAnEmptyBookAsksNothing(t *testing.T) {
 	if asked || model.calls != 0 {
 		t.Fatalf("an empty book has nothing to sell: asked=%v calls=%d", asked, model.calls)
 	}
-	if !strings.Contains(note, "paused") {
+	if !strings.Contains(note, "self-funded") {
 		t.Fatalf("the note does not say why: %q", note)
 	}
 }
