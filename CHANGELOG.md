@@ -1,3 +1,36 @@
+## v1.5.0
+
+A suggestion now carries a price the owner can place, the plan prompts know the time, and each
+book reads the horizon it trades on.
+
+### Added
+
+- **The plan knows the clock and the quote.** `{{now}}` renders the IST minute and whether the
+  exchange is open; every offered name is re-quoted at ask time, and the candidate line carries
+  the price, the minute and the ATR. The stock list had been quoting the morning's cached close at
+  13:15, and the trade list re-read only its first four names.
+- **A “now” order is priced by the app.** The stored entry is the quote plus a small allowance
+  (0.1% by default) for a buy and minus it for a sell, rounded to the ₹0.05 tick, so the printed
+  limit is still placeable five minutes later. The model's own number is ignored; its `reference`
+  must be the quote it was shown.
+- **A resting limit is bounded and dated.** Only the long book may rest a limit: within two ATRs
+  of the quote, with `valid_until`. The trade book places now, and a fund has no band to check.
+- **Each book reads its own horizon.** The long book starts on a year of weeks and may ask for
+  three years of months; the trade book starts on a week of hours and may ask for three months of
+  days. A plan may ask for one or two names, once. A fitted line (drawdown, 3/6/12-month returns,
+  distance to the 200-day in ATRs) sits beside the indicators, and the financials print three years.
+- **Entry pricing and scan size are settings.** `entry_slippage_pct`, `limit_band_atr` and
+  `scan_max_offers` join the runtime knobs. The Money tab splits pause into its own “Self-funded
+  windows” box, the Cadence tab gives “What the short-term scan may offer” its own box, and the
+  Risk tab gains an “Entry pricing” box.
+
+### Fixed
+
+- **`3y` was silently one year.** The chart range table had no `3y`, so the request fell through
+  to the 366-day default; `1y` and `3y` are explicit now.
+- **A three-year monthly series printed three identical Decembers.** Daily, weekly and monthly
+  bars are stamped with the date; only intraday keeps the clock time.
+
 ## v1.4.0
 
 When each plan runs is a setting, the chart draws candles and volume, and the queue is called
