@@ -1163,23 +1163,23 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		}
 	}
 
-	// A paused purse reads the tape and moves its stops; it does not propose anything. The check
-	// sits after the trailing stop so the book keeps following the price while the purse is shut.
-	pause, err := rules.PauseFor(deps.Pool, now)
-	if err != nil {
-		return err
-	}
-	if pause.Pauses(rules.PurseStock) {
-		report.Notes = append(report.Notes, fmt.Sprintf(
-			"%s: the stock purse is paused — no new decision", instrument.Symbol))
-		return nil
-	}
-
 	input := rules.CandidateInput{
 		Instrument: &instrument, Bars: g.bars, Ind: &g.ind, Position: g.position,
 		AvailableCash: g.available, Cfg: deps.Rules,
 	}
 	rulesCandidate := rules.Candidate(input)
+	// A paused purse may still be told to sell — a stop does not care about the allowance — but it
+	// may not be told to buy. The check sits before the call, so a paused buy costs nothing.
+	pause, err := rules.PauseFor(deps.Pool, now)
+	if err != nil {
+		return err
+	}
+	if pause.Pauses(rules.PurseStock) &&
+		(rulesCandidate == nil || rulesCandidate.Action != models.ActionSell) {
+		report.Notes = append(report.Notes, fmt.Sprintf(
+			"%s: the stock purse is paused — no new buy", instrument.Symbol))
+		return nil
+	}
 	hadRulesCandidate := rulesCandidate != nil
 	var candidate models.Candidate
 	if rulesCandidate != nil {

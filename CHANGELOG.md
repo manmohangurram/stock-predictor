@@ -19,10 +19,10 @@ Suggestions.
 - **The queue is called Suggestions.** The nav, the page title, the instrument’s section, the strip
   on the book and the login page say suggestion where they said decision. The route and the API keep
   their names.
-- **A paused purse stops asking per-stock questions.** The single-instrument rules used to propose
-  entries and exits straight through a pause; they stop now. The book plan still runs, because a
-  pause is about new money, not about being stuck: it may propose a sell, and a buy only out of what
-  its own sells free. Approving and posting a suggestion is untouched.
+- **A paused purse stops buying, on every path.** The per-stock rules and the book plan no longer
+  propose an entry while a purse is paused; a **sell** still comes through both — a stop does not care
+  about the allowance — and the plan may buy only out of what its own sells free. Approving and
+  posting a suggestion is untouched.
 
 ### Fixed
 
