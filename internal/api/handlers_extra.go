@@ -178,6 +178,10 @@ func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error
 	if err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", code).Scan(&id); err != nil {
 		return "", "", internalErr(err)
 	}
+	// The name is in the book now, so the waiting room lets it go.
+	if _, err := pool.Exec("DELETE FROM watchlist WHERE symbol = ?", code); err != nil {
+		return "", "", internalErr(err)
+	}
 	return id, id, nil
 }
 

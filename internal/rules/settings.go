@@ -63,6 +63,7 @@ type SettingsPatch struct {
 	PromptWindowHours *uint32       `json:"prompt_window_hours"`
 	MinPriceMove      *float64      `json:"min_price_move"`
 	DailyCap          *uint32       `json:"daily_cap"`
+	NewsPollMins      *uint32       `json:"news_poll_mins"`
 	ScanMinPrice      *float64      `json:"scan_min_price"`
 	ScanMinTurnover   *float64      `json:"scan_min_turnover"`
 	ScanLockedPct     *float64      `json:"scan_locked_pct"`
@@ -254,6 +255,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 		{"prompt_window_hours", f64FromU32(patch.PromptWindowHours)},
 		{"min_price_move", patch.MinPriceMove},
 		{"daily_cap", f64FromU32x(patch.DailyCap)},
+		{"news_poll_mins", f64FromU32x(patch.NewsPollMins)},
 		{"scan_min_price", patch.ScanMinPrice},
 		{"scan_min_turnover", patch.ScanMinTurnover},
 		{"scan_locked_pct", patch.ScanLockedPct},

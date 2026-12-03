@@ -16,7 +16,11 @@ import (
 // Company news from Google News' own RSS feed. Public, no key, English and the India edition,
 // with a real publisher and a date on every item.
 
+// Google News' own search feed, India edition, no key. The topic feed is too broad — it returns
+// the world's business wire — so the query names the Indian market itself.
 const googleNewsURL = "https://news.google.com/rss/search"
+
+const marketQuery = `India (Nifty OR Sensex OR NSE OR BSE OR "stock market" OR RBI OR SEBI) when:7d`
 
 // The last days of coverage for company. when: is Google News' own operator, so the window is
 // applied by the index, not by us after the fact.
@@ -45,6 +49,31 @@ func FetchGoogleNews(client *http.Client, company string, days int) ([]models.He
 	}
 	items := ParseGoogleNews(string(body))
 	slog.Debug("google news", "company", company, "days", days, "items", len(items))
+	return items, nil
+}
+
+// The India market wire: the last week, so a first poll backfills the page rather than starting at
+// today. The window is Google's own operator, applied by the index.
+func FetchGoogleNewsMarket(client *http.Client) ([]models.Headline, error) {
+	q := url.Values{}
+	q.Set("q", marketQuery)
+	q.Set("hl", "en-IN")
+	q.Set("gl", "IN")
+	q.Set("ceid", "IN:en")
+	resp, err := client.Get(googleNewsURL + "?" + q.Encode())
+	if err != nil {
+		return nil, fmt.Errorf("google news market: request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("google news market: http status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("google news market: read body: %w", err)
+	}
+	items := ParseGoogleNews(string(body))
+	slog.Debug("google news market", "items", len(items))
 	return items, nil
 }
 

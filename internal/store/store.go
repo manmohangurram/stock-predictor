@@ -103,6 +103,8 @@ func bucketsOf(pool *sql.DB, instrumentID string, limit int) ([]models.Bucket, e
 const insertHeadline = `INSERT OR IGNORE INTO news (id, instrument_id, published_at, title, publisher, url)
 	 VALUES (?, ?, ?, ?, ?, ?)`
 
+const insertHeadlineLink = `INSERT OR IGNORE INTO news_links (news_id, instrument_id) VALUES (?, ?)`
+
 // Daily bars, upserted. Shared by the poll loop and by "add instrument", so a freshly
 // added symbol has a chart immediately instead of waiting for the next tick.
 //
@@ -302,6 +304,13 @@ func Headlines(pool *sql.DB, instrumentID string, news []models.Headline) error 
 		if _, err := tx.Exec(insertHeadline,
 			ids.New(), instrumentID, h.PublishedAt, h.Title, h.Publisher, h.URL,
 		); err != nil {
+			return err
+		}
+		var newsID string
+		if err := tx.QueryRow("SELECT id FROM news WHERE url = ?", h.URL).Scan(&newsID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(insertHeadlineLink, newsID, instrumentID); err != nil {
 			return err
 		}
 	}

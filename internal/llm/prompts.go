@@ -24,6 +24,7 @@ var templates = map[string]string{
 	"plan_stock_v1": mustPrompt("plan_stock_v1.md"),
 	"plan_mf_v1":    mustPrompt("plan_mf_v1.md"),
 	"plan_trade_v1": mustPrompt("plan_trade_v1.md"),
+	"watch_v1":      mustPrompt("watch_v1.md"),
 }
 
 func mustPrompt(name string) string {

@@ -26,6 +26,7 @@ type View struct {
 	PromptWindowHours   uint32  `json:"prompt_window_hours"`
 	MinPriceMove        float64 `json:"min_price_move"`
 	DailyCap            uint32  `json:"daily_cap"`
+	NewsPollMins        uint32  `json:"news_poll_mins"`
 	ScanMinPrice        float64 `json:"scan_min_price"`
 	ScanMinTurnover     float64 `json:"scan_min_turnover"`
 	ScanLockedPct       float64 `json:"scan_locked_pct"`
@@ -45,6 +46,7 @@ type Runtime struct {
 	PromptWindowHours uint32
 	MinPriceMove      float64
 	DailyCap          uint32
+	NewsPollMins      uint32
 	ScanMinPrice      float64
 	ScanMinTurnover   float64
 	ScanLockedPct     float64
@@ -64,6 +66,7 @@ func DefaultRuntime() Runtime {
 		PromptWindowHours: 4,
 		MinPriceMove:      2.0,
 		DailyCap:          200,
+		NewsPollMins:      10,
 		ScanMinPrice:      10.0,
 		ScanMinTurnover:   10_000_000.0,
 		ScanLockedPct:     19.5,
@@ -85,6 +88,7 @@ var Knobs = []struct {
 	{"prompt_window_hours", 4.0, 1.0, 24.0},
 	{"min_price_move", 2.0, 0.0, 1_000_000.0},
 	{"daily_cap", 200.0, 0.0, 10_000.0},
+	{"news_poll_mins", 10.0, 1.0, 240.0},
 	// The short-term scan's three filters, in rupees and percent.
 	{"scan_min_price", 10.0, 0.0, 1_000_000.0},
 	{"scan_min_turnover", 10_000_000.0, 0.0, 1e13},
@@ -143,6 +147,7 @@ func RuntimeFromMap(m map[string]string) Runtime {
 		PromptWindowHours: uint32(num("prompt_window_hours", float64(d.PromptWindowHours))),
 		MinPriceMove:      num("min_price_move", d.MinPriceMove),
 		DailyCap:          uint32(num("daily_cap", float64(d.DailyCap))),
+		NewsPollMins:      uint32(num("news_poll_mins", float64(d.NewsPollMins))),
 		ScanMinPrice:      num("scan_min_price", d.ScanMinPrice),
 		ScanMinTurnover:   num("scan_min_turnover", d.ScanMinTurnover),
 		ScanLockedPct:     num("scan_locked_pct", d.ScanLockedPct),
@@ -175,6 +180,7 @@ func (r Runtime) View() View {
 		PromptWindowHours:   r.PromptWindowHours,
 		MinPriceMove:        r.MinPriceMove,
 		DailyCap:            r.DailyCap,
+		NewsPollMins:        r.NewsPollMins,
 		ScanMinPrice:        r.ScanMinPrice,
 		ScanMinTurnover:     r.ScanMinTurnover,
 		ScanLockedPct:       r.ScanLockedPct,
