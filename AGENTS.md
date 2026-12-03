@@ -90,7 +90,7 @@ files directly when you need exact wording.
   budget, limits, provider and keys, ntfy, polling cadence, the proxy — is a `settings` row,
   edited on the Settings page and applied without a restart.
 - The settings page is six routed tabs (`/settings/:tab`), each stamped on its own.
-- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,trend_v1,short_v1,plan_stock_v1,plan_mf_v1}.md`.
+- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,trending_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1}.md`.
   Two book calls, two books, two purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy
   carries a stop and target, stored as one `plan_id` group) and `plan_mf_v1` (fund book only, 0–2
   moves sized in rupees, no stops — a fund has no price to stop at). Both daily plans are asked on
@@ -279,3 +279,38 @@ something: the loop owns the market clients, so a manual run is the same code as
 The tag fingerprints the **data**, not row counts: an edited fill changes no id, an archive changes
 no id, and a count-based tag answered 304 through both — the screen then looked frozen until a
 hard refresh. Any new in-place write needs to be in that hash, or it will be invisible.
+
+## Local testing and screenshots: everything in `Temp/`
+
+`Temp/` is the scratch tree and it is gitignored. A throwaway database, the built binary, the demo
+seed and every screenshot of a change go there. Nothing in it is committed, and it is deleted when
+the run ends.
+
+The order matters: the front end is served from `web/dist`, so build it before the Go binary, or the
+screenshots show the previous CSS.
+
+```sh
+cd web && npm run build
+go build -o Temp/sp.exe ./cmd/server
+BIND=127.0.0.1:8091 DB_PATH=Temp/demo.db PUBLIC_URL=http://127.0.0.1:8091 \
+  SECRET_KEY=<64 hex> ./Temp/sp.exe
+curl -X POST localhost:8091/api/auth/setup -H 'content-type: application/json' \
+  -d '{"username":"…","password":"…"}'
+```
+
+A page with no rows proves nothing about spacing, so seed the throwaway database (a `Temp/seed`
+program that opens the same file through `db.ConnectAndMigrate` is the least surprising way).
+
+Capture with Chrome `--headless=new --remote-debugging-port=9222`: log in over HTTP, take the
+`sp_refresh` value from the login response's `Set-Cookie` (the **non-empty** one — the same response
+retires the old `/api/auth` cookie first), `Network.setCookie` it on `/api`, then
+`Emulation.setDeviceMetricsOverride` to 1440×900 and 390×844 and `Page.captureScreenshot`. Take each
+screen light and dark (`document.documentElement.dataset.theme = 'dark'`). Show the images in the
+conversation; a UI change is not done until they exist. Kill only the Chrome whose
+`--user-data-dir` is under `Temp/`, never every `chrome.exe`.
+
+`npm` is not on `PATH`:
+
+```sh
+export PATH="/c/Users/Mohan/AppData/Roaming/fnm/node-versions/v26.13.1/installation:$PATH"
+```
