@@ -304,7 +304,7 @@ const prose = computed(() => {
             <form v-if="form === 'reject'" class="reject-form" @submit.prevent="reject">
                 <div class="row">
                     <input v-model="reason" placeholder="Why not? (optional)" aria-label="Reason" />
-                    <button class="d-btn d-btn-sm" type="submit">Reject decision</button>
+                    <button class="d-btn d-btn-sm" type="submit">Reject suggestion</button>
                     <button class="d-btn d-btn-sm d-btn-ghost" type="button" @click="form = 'none'">
                         Cancel
                     </button>
