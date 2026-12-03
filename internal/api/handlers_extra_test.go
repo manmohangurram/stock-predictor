@@ -130,3 +130,29 @@ func TestTheFacetsComeFromTheData(t *testing.T) {
 		t.Fatalf("%v", v)
 	}
 }
+
+func TestAnInstrumentCanStillBeAdded(t *testing.T) {
+	pool, r, _ := setup(t)
+	for i := 0; i < 2; i++ {
+		code, body := do(t, r, http.MethodPost, "/api/instruments", map[string]any{
+			"code": "TCS.NS", "name": "Tata Consultancy Services", "class": "stock",
+		}, nil)
+		if code != http.StatusOK {
+			t.Fatalf("add %d: %d %s", i, code, body)
+		}
+		var row struct{ ID, Symbol string }
+		if err := json.Unmarshal(body, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID == "" || row.Symbol != "TCS.NS" {
+			t.Fatalf("add %d answered %s", i, body)
+		}
+	}
+	var n int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM instruments WHERE symbol = 'TCS.NS'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("adding twice made %d rows", n)
+	}
+}

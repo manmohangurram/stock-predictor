@@ -30,6 +30,11 @@ const trades = ref<Trade[]>([]);
 const error = ref("");
 
 const range = ref("3m");
+const chartMode = ref<"candles" | "line">("candles");
+const CHART_MODES = [
+    { value: "candles", label: "Candles" },
+    { value: "line", label: "Line" },
+];
 const chart = ref<BarPoint[] | null>(null);
 const chartResolution = ref("");
 const chartNote = ref("");
@@ -436,13 +441,24 @@ const gone = (): void => void router.push("/archived");
 
         <section class="panel hero">
             <div class="panel-head">
-                <h2>{{ isFund ? "NAV" : "Price" }}</h2>
-                <span class="r">{{ seriesNote }}</span>
+                <div class="head-l">
+                    <h2>{{ isFund ? "NAV" : "Price" }}</h2>
+                    <span class="r">{{ seriesNote }}</span>
+                </div>
+                <AppSegment
+                    v-if="!compact"
+                    v-model="chartMode"
+                    :options="CHART_MODES"
+                    label="Chart style"
+                    tabs
+                />
             </div>
             <PriceChart
                 :analysis="a"
                 :bars="chart ?? undefined"
                 :compact="compact"
+                :mode="chartMode"
+                :resolution="chartResolution || 'daily'"
                 :empty="chart ? 'No bars for this range — the exchange returned none.' : undefined"
             />
             <div class="ranges">
@@ -1042,12 +1058,23 @@ const gone = (): void => void router.push("/archived");
 .hero {
     margin-top: 4px;
 }
+.head-l {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.head-l .r {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .ranges {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 18px;
     padding: 8px 16px 14px;
 }
 .ranges-note {

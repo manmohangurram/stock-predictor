@@ -5,15 +5,16 @@ withDefaults(
         modelValue: string;
         options: { value: string; label: string }[];
         label?: string;
+        tabs?: boolean;
     }>(),
-    { label: "" },
+    { label: "", tabs: false },
 );
 
 const emit = defineEmits<{ "update:modelValue": [string] }>();
 </script>
 
 <template>
-    <div class="seg" role="group" :aria-label="label || undefined">
+    <div class="seg" :class="{ tabs }" role="group" :aria-label="label || undefined">
         <button
             v-for="o in options"
             :key="o.value"
@@ -59,6 +60,31 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
 .seg-btn:focus-visible {
     outline: 2px solid var(--rule-focus);
     outline-offset: 1px;
+}
+.seg.tabs {
+    flex-wrap: nowrap;
+    gap: 2px;
+    padding: 2px;
+    background: var(--paper);
+    border: 1px solid var(--rule-subtle);
+    border-radius: var(--radius-pill);
+}
+.seg.tabs .seg-btn {
+    height: 22px;
+    padding: 0 11px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-tertiary);
+    font-size: 10.5px;
+}
+.seg.tabs .seg-btn:hover {
+    color: var(--ink);
+    background: var(--paper-soft);
+}
+.seg.tabs .seg-btn.on,
+.seg.tabs .seg-btn.on:hover {
+    background: var(--ink);
+    color: var(--paper-raised);
 }
 @media (max-width: 900px) {
     .seg {

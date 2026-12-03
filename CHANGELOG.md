@@ -1,3 +1,35 @@
+## v1.3.3
+
+The chart draws candles and volume, and reads the bar under the pointer out in a card.
+
+### Added
+
+- **Candles and volume on the instrument chart.** A series that carries OHLC draws an
+  open/high/low/close candle — up in `--green`, down in `--stamp-oxide` — with the day's volume
+  beneath it. The Candle/Line switch sits in the panel head as a tab switch beside the range
+  readout, and volume stays under both. A series without OHLC falls back to the close line, and a
+  one-day chart's axis is labelled in clock time rather than dates. The close marker is drawn on
+  the line only; a candle already shows where it closed.
+- **A hover card, not text floating over the candles.** The bar under the pointer is read out in a
+  paper card beside the crosshair: the date or time, the change against the previous bar, then open,
+  high, low, close and volume as label-and-value pairs. It flips to the other side of the pointer
+  near the right edge and stays inside the plot. The card replaces the in-chart text and the legend
+  row under the axis, whose reference lines are already labelled where they meet the right edge.
+
+### Fixed
+
+- **An instrument can be added again.** The uuid rewrite made `instruments.id` the key and dropped
+  the `uuid` column, but the add, the fund scan and the seed still wrote it — every one of them
+  failed against the migrated schema, on a fresh database and an old one alike. They insert the id
+  now, and a test adds the same instrument twice to prove it promotes rather than duplicates.
+- **A stock with no reference lines no longer breaks its chart.** Spreading the reference labels
+  read the last element of an empty list, so an instrument with no position and no indicators threw
+  and took the whole chart with it — the chart was blank on desktop, while a fund, which returns
+  before that code, still drew. The empty list is returned before the spread now.
+- **An average cost off the chart no longer flattens it.** The dashed average is drawn only when it
+  falls inside the visible range; a cost from months ago used to stretch a one-day chart to its own
+  scale, shrinking the candles to nothing.
+
 ## v1.3.2
 
 The paused-purse warning reaches every view of the queue, not just the one that was fetched last.

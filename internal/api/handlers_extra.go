@@ -169,9 +169,9 @@ func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error
 		return "", "", internalErr(err)
 	}
 	if _, err := pool.Exec(
-		`INSERT INTO instruments (symbol, class, name, currency, active, uuid)
-         VALUES (?, ?, ?, 'INR', 1, ?)
-         ON CONFLICT(symbol) DO UPDATE SET active = 1`, code, class, name, ids.New()); err != nil {
+		`INSERT INTO instruments (id, symbol, class, name, currency, active)
+         VALUES (?, ?, ?, ?, 'INR', 1)
+         ON CONFLICT(symbol) DO UPDATE SET active = 1`, ids.New(), code, class, name); err != nil {
 		return "", "", internalErr(err)
 	}
 	var id string
