@@ -1,6 +1,6 @@
 ## v1.4.0
 
-When each plan runs is a setting, a paused purse proposes nothing, and the queue is called
+When each plan runs is a setting, the chart draws candles and volume, and the queue is called
 Suggestions.
 
 ### Added
@@ -13,29 +13,6 @@ Suggestions.
   between 1 and 240, and no range may run into another.
 - **One live plan per purse.** A newer short-term plan retires the pending one it replaces, so the
   queue never counts the same cash twice and an older plan cannot be approved after a newer one.
-
-### Changed
-
-- **The queue is called Suggestions.** The nav, the page title, the instrument’s section, the strip
-  on the book and the login page say suggestion where they said decision. The route and the API keep
-  their names.
-- **A paused purse stops buying, on every path.** The per-stock rules and the book plan no longer
-  propose an entry while a purse is paused; a **sell** still comes through both — a stop does not care
-  about the allowance — and the plan may buy only out of what its own sells free. Approving and
-  posting a suggestion is untouched.
-
-### Fixed
-
-- **IST dates no longer depend on the machine’s clock.** `schedule.ISTDay` and `InStockWindow` added
-  five and a half hours to a local instant, so a machine set to IST read the next day’s date after
-  18:30 — which is why the queue’s pause test failed every evening. Both convert to UTC first.
-
-## v1.3.3
-
-The chart draws candles and volume, and reads the bar under the pointer out in a card.
-
-### Added
-
 - **Candles and volume on the instrument chart.** A series that carries OHLC draws an
   open/high/low/close candle — up in `--green`, down in `--stamp-oxide` — with the day's volume
   beneath it. The Candle/Line switch sits in the panel head as a tab switch beside the range
@@ -47,6 +24,16 @@ The chart draws candles and volume, and reads the bar under the pointer out in a
   high, low, close and volume as label-and-value pairs. It flips to the other side of the pointer
   near the right edge and stays inside the plot. The card replaces the in-chart text and the legend
   row under the axis, whose reference lines are already labelled where they meet the right edge.
+
+### Changed
+
+- **The queue is called Suggestions.** The nav, the page title, the instrument’s section, the strip
+  on the book and the login page say suggestion where they said decision. The route and the API keep
+  their names.
+- **A paused purse stops buying, on every path.** The per-stock rules and the book plan no longer
+  propose an entry while a purse is paused; a **sell** still comes through both — a stop does not care
+  about the allowance — and the plan may buy only out of what its own sells free. Approving and
+  posting a suggestion is untouched.
 
 ### Fixed
 
@@ -61,6 +48,9 @@ The chart draws candles and volume, and reads the bar under the pointer out in a
 - **An average cost off the chart no longer flattens it.** The dashed average is drawn only when it
   falls inside the visible range; a cost from months ago used to stretch a one-day chart to its own
   scale, shrinking the candles to nothing.
+- **IST dates no longer depend on the machine’s clock.** `schedule.ISTDay` and `InStockWindow` added
+  five and a half hours to a local instant, so a machine set to IST read the next day’s date after
+  18:30 — which is why the queue’s pause test failed every evening. Both convert to UTC first.
 
 ## v1.3.2
 
