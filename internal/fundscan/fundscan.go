@@ -250,8 +250,8 @@ func ensureInstrument(pool *sql.DB, code, name string) (string, error) {
 		return "", err
 	}
 	err = pool.QueryRow(
-		`INSERT INTO instruments (symbol, class, name, currency, active, uuid)
-         VALUES (?, 'mutual_fund', ?, 'INR', 0, ?) RETURNING id`, symbol, name, ids.New(),
+		`INSERT INTO instruments (id, symbol, class, name, currency, active)
+         VALUES (?, ?, 'mutual_fund', ?, 'INR', 0) RETURNING id`, ids.New(), symbol, name,
 	).Scan(&id)
 	return id, err
 }

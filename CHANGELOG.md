@@ -18,6 +18,10 @@ The chart draws candles and volume, and reads the bar under the pointer out in a
 
 ### Fixed
 
+- **An instrument can be added again.** The uuid rewrite made `instruments.id` the key and dropped
+  the `uuid` column, but the add, the fund scan and the seed still wrote it — every one of them
+  failed against the migrated schema, on a fresh database and an old one alike. They insert the id
+  now, and a test adds the same instrument twice to prove it promotes rather than duplicates.
 - **A stock with no reference lines no longer breaks its chart.** Spreading the reference labels
   read the last element of an empty list, so an instrument with no position and no indicators threw
   and took the whole chart with it — the chart was blank on desktop, while a fund, which returns
