@@ -20,7 +20,11 @@ func wireView(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	c.JSON(200, gin.H{"read": read, "suggestions": suggestions})
+	var latest any = read
+	if read.Day == "" {
+		latest = nil
+	}
+	c.JSON(200, gin.H{"read": latest, "suggestions": suggestions})
 }
 
 func approveWireSuggestion(c *gin.Context, st *AppState) {
