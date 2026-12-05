@@ -2,7 +2,7 @@
 /** Price with real axes, candles or a line, volume under it, and a card that reads the bar under the pointer. */
 import { computed, ref } from "vue";
 import type { Analysis, BarPoint } from "../api";
-import { clock, day, dayTime, money } from "../format";
+import { day, dayTime, money } from "../format";
 import { LineChart } from "lucide-vue-next";
 import AppEmpty from "./ui/AppEmpty.vue";
 
@@ -42,7 +42,6 @@ const candleSeries = computed(
         ),
 );
 const stamp = (ts: string): string => (intraday.value ? dayTime(ts) : day(ts));
-const axisLabel = (ts: string): string => (props.resolution === "15m" ? clock(ts) : day(ts));
 
 const compactVolume = (n: number): string => {
     if (n >= 1e7) return `${(n / 1e7).toFixed(1)}Cr`;
@@ -76,15 +75,14 @@ const spark = computed(() => {
     };
 });
 
-const w = 900;
+const w = computed(() => (props.compact ? 360 : 900));
 const h = 236;
 const right = 18;
 const top = 12;
-const bottom = 26;
+const bottom = 6;
 const volH = 34;
 const volGap = 8;
 const priceBottom = h - bottom - volH - volGap;
-const volTop = priceBottom + volGap;
 const volBottom = h - bottom;
 
 const geo = computed(() => {
@@ -108,7 +106,7 @@ const geo = computed(() => {
             ? []
             : [target]
         : a.value.indicators
-          ? [a.value.indicators.sma50, a.value.indicators.sma200]
+          ? [a.value.indicators.sma200]
           : [];
     const refs = rawRefs.filter(usable);
     const rawLo = Math.min(...closes, ...refs);
@@ -117,17 +115,17 @@ const geo = computed(() => {
     const lo = rawLo - air;
     const hi = rawHi + air;
     const span = hi - lo || 1;
-    const ticks = [0, 1, 2, 3].map((n) => lo + ((hi - lo) * n) / 3);
-    // The gutter is the widest tick, not a fixed 68 units the stretched card turns into ~88px.
-    const widest = Math.max(...ticks.map((v) => money(v, 0).length));
-    const padLeft = widest * 6 + 14;
-    const x = (i: number): number => padLeft + (i * (w - padLeft - right)) / (closes.length - 1);
+    const padLeft = 4;
+    const x = (i: number): number =>
+        padLeft + (i * (w.value - padLeft - right)) / (closes.length - 1);
     const y = (v: number): number => top + ((hi - v) * (priceBottom - top)) / span;
     const path = closes
         .map((c, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(c).toFixed(1)}`)
         .join(" ");
-    const marks = [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (closes.length - 1)));
-    const bodyW = Math.max(1, ((w - padLeft - right) / Math.max(1, closes.length - 1)) * 0.496);
+    const bodyW = Math.max(
+        1,
+        ((w.value - padLeft - right) / Math.max(1, closes.length - 1)) * 0.62,
+    );
     const volumes = series.value.map((b) => b.volume ?? 0);
     const volMax = Math.max(...volumes, 0);
     const volY = (v: number): number => (volMax > 0 ? volBottom - (v / volMax) * volH : volBottom);
@@ -138,8 +136,6 @@ const geo = computed(() => {
         x,
         y,
         path,
-        ticks,
-        marks,
         padLeft,
         bodyW,
         volumes,
@@ -171,7 +167,7 @@ function reading(i: number) {
     return {
         x: g.x(i),
         y: g.y(bar.close),
-        left: g.x(i) < w / 2,
+        left: g.x(i) < w.value / 2,
         time: stamp(bar.ts),
         open: bar.open ?? bar.close,
         high: bar.high ?? bar.close,
@@ -188,9 +184,9 @@ function onMove(e: PointerEvent): void {
     if (!g) return;
     const box = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
     if (box.width === 0) return;
-    const x = ((e.clientX - box.left) / box.width) * w;
+    const x = ((e.clientX - box.left) / box.width) * w.value;
     const left = g.padLeft;
-    const edge = w - right;
+    const edge = w.value - right;
     if (x < left || x > edge) {
         hoverIndex.value = null;
         return;
@@ -214,7 +210,7 @@ const tipStyle = computed(() => {
     if (!hv) return {};
     const at = Math.min(78, Math.max(22, (hv.y / h) * 100));
     return {
-        left: `${(hv.x / w) * 100}%`,
+        left: `${(hv.x / w.value) * 100}%`,
         top: `${at}%`,
         transform: hv.left ? "translate(16px, -50%)" : "translate(calc(-100% - 16px), -50%)",
     };
@@ -235,10 +231,7 @@ const refs = computed(() => {
     const out = [];
     if (avgCost.value !== null) out.push(at(avgCost.value, "AVG", "var(--ink-secondary)", "4 4"));
     const ind = a.value.indicators;
-    if (ind) {
-        out.push(at(ind.sma50, "SMA50", "var(--ink-tertiary)", "1 4"));
-        out.push(at(ind.sma200, "SMA200", "var(--stamp-oxide)", "1 4"));
-    }
+    if (ind && ind.sma200 > 0) out.push(at(ind.sma200, "SMA200", "var(--stamp-oxide)", "1 4"));
     // A stock with no position and no indicators has no reference lines; an empty list must not
     // reach the label-spreading below, which reads the last element.
     if (out.length === 0) return out;
@@ -257,7 +250,7 @@ const refs = computed(() => {
 
 <template>
     <AppEmpty v-if="!geo" compact :icon="LineChart" :text="emptyText" />
-    <figure v-else-if="compact && spark" class="spark">
+    <figure v-else-if="compact && spark && mode === 'line'" class="spark">
         <svg viewBox="0 0 1000 240" preserveAspectRatio="none" aria-hidden="true">
             <defs>
                 <linearGradient id="spark-fill" x1="0" y1="0" x2="0" y2="1">
@@ -286,9 +279,9 @@ const refs = computed(() => {
         </svg>
         <span class="spark-dot" :style="{ top: `${spark.lastPct}%` }"></span>
         <figcaption class="spark-cap">
-            <span>{{ day(spark.first) }}</span>
+            <span>{{ stamp(spark.first) }}</span>
             <span v-if="avgCost !== null">avg cost {{ money(avgCost) }}</span>
-            <span>{{ day(spark.last) }}</span>
+            <span>{{ stamp(spark.last) }}</span>
         </figcaption>
     </figure>
     <figure v-else class="chart">
@@ -307,40 +300,6 @@ const refs = computed(() => {
                         <stop offset="1" stop-color="var(--brand)" stop-opacity="0" />
                     </linearGradient>
                 </defs>
-                <template v-for="(v, n) in geo.ticks" :key="`g${n}`">
-                    <line
-                        :x1="geo.padLeft"
-                        :x2="w - right"
-                        :y1="geo.y(v).toFixed(1)"
-                        :y2="geo.y(v).toFixed(1)"
-                        stroke="var(--rule-subtle)"
-                        stroke-dasharray="2 4"
-                    />
-                    <text
-                        :x="geo.padLeft - 8"
-                        :y="(geo.y(v) + 3.5).toFixed(1)"
-                        text-anchor="end"
-                        font-size="10"
-                        font-family="var(--font-ledger)"
-                        fill="var(--ink-tertiary)"
-                    >
-                        {{ money(v, 0) }}
-                    </text>
-                </template>
-                <line
-                    :x1="geo.padLeft"
-                    :x2="w - right"
-                    :y1="priceBottom"
-                    :y2="priceBottom"
-                    stroke="var(--rule)"
-                />
-                <line
-                    :x1="geo.padLeft"
-                    :x2="geo.padLeft"
-                    :y1="top"
-                    :y2="priceBottom"
-                    stroke="var(--rule)"
-                />
                 <template v-if="candleSeries">
                     <template v-for="(bar, i) in series" :key="`c${i}`">
                         <line
@@ -403,16 +362,6 @@ const refs = computed(() => {
                         :y2="volBottom"
                         stroke="var(--rule)"
                     />
-                    <text
-                        :x="geo.padLeft - 8"
-                        :y="volTop + 8"
-                        text-anchor="end"
-                        font-size="9"
-                        font-family="var(--font-ledger)"
-                        fill="var(--ink-tertiary)"
-                    >
-                        {{ compactVolume(geo.volMax) }}
-                    </text>
                     <template v-for="(bar, i) in series" :key="`v${i}`">
                         <rect
                             :x="(geo.x(i) - geo.bodyW / 2).toFixed(1)"
@@ -449,20 +398,6 @@ const refs = computed(() => {
                         :fill="r.tone"
                     >
                         {{ r.label }} {{ money(r.v, 0) }}
-                    </text>
-                </template>
-                <template v-for="(i, n) in geo.marks" :key="`d${n}`">
-                    <text
-                        :x="geo.x(i).toFixed(1)"
-                        :y="h - 10"
-                        :text-anchor="
-                            n === 0 ? 'start' : n === geo.marks.length - 1 ? 'end' : 'middle'
-                        "
-                        font-size="10"
-                        font-family="var(--font-ledger)"
-                        fill="var(--ink-tertiary)"
-                    >
-                        {{ axisLabel(series[i].ts) }}
                     </text>
                 </template>
                 <g v-if="hover" pointer-events="none">
@@ -552,6 +487,12 @@ const refs = computed(() => {
     height: auto;
     aspect-ratio: 900 / 236;
     touch-action: pan-y;
+}
+@media (max-width: 900px) {
+    .chart svg {
+        aspect-ratio: 360 / 236;
+        min-width: 0;
+    }
 }
 .tip {
     position: absolute;

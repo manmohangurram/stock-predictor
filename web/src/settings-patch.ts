@@ -57,6 +57,10 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
           limits_trade: limits(values, "trade"),
           entry_slippage_pct: num(values.entry_slippage_pct),
           limit_band_atr: num(values.limit_band_atr),
+          stcg_tax_pct: num(values.stcg_tax_pct),
+          ltcg_tax_pct: num(values.ltcg_tax_pct),
+          ltcg_exempt: num(values.ltcg_exempt),
+          ltcg_after_months: num(values.ltcg_after_months),
         },
       };
     case "model": {
@@ -148,6 +152,10 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
       }
       v.entry_slippage_pct = String(s.runtime.entry_slippage_pct);
       v.limit_band_atr = String(s.runtime.limit_band_atr);
+      v.stcg_tax_pct = String(s.runtime.stcg_tax_pct);
+      v.ltcg_tax_pct = String(s.runtime.ltcg_tax_pct);
+      v.ltcg_exempt = String(s.runtime.ltcg_exempt);
+      v.ltcg_after_months = String(s.runtime.ltcg_after_months);
       return v;
     case "model":
       return {

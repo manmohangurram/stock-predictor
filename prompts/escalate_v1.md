@@ -46,7 +46,7 @@ breadth, order flow, and news not listed here are unknown to you.
 
 ## The instrument and market data
 
-Symbol: {{symbol}} ({{class}}, {{currency}})
+Symbol: {{symbol}} — {{name}} ({{class}}, {{currency}})
 Last close: {{last_close}}
 Time now: {{now}}
 Indicators (daily): {{indicators}}
@@ -61,7 +61,7 @@ Your previous view: {{last_decision}}
 Intraday tape, 15-minute bars, last {{window_hours}} hours, oldest first:
 {{price_window}}
 
-Daily closes, last {{daily_days}} sessions, oldest first:
+Daily bars, last {{daily_days}} sessions, oldest first (`date O H L C V`):
 {{daily_summary}}
 
 ## Headlines

@@ -71,7 +71,7 @@ func ParseChart(body string) ([]models.Bar, error) {
 	first, _ := result[0].(map[string]any)
 	timestamps, ok := first["timestamp"].([]any)
 	if !ok {
-		return nil, fmt.Errorf("chart: missing timestamp")
+		return []models.Bar{}, nil
 	}
 	indicators, _ := first["indicators"].(map[string]any)
 	quotes, _ := indicators["quote"].([]any)

@@ -725,6 +725,49 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                     v-model="values.limit_band_atr"
                                     help="How far a long-term limit may sit from the quote. Beyond two ATRs it is a wish, not an order."
                                 />
+                                <SettingField
+                                    id="stcg_tax_pct"
+                                    label="Short-term tax"
+                                    unit="%"
+                                    type="number"
+                                    step="0.5"
+                                    min="0"
+                                    max="60"
+                                    v-model="values.stcg_tax_pct"
+                                    help="Paid on a gain from a sale inside the long-term window. A short trade is not profit until this is cleared."
+                                />
+                                <SettingField
+                                    id="ltcg_tax_pct"
+                                    label="Long-term tax"
+                                    unit="%"
+                                    type="number"
+                                    step="0.5"
+                                    min="0"
+                                    max="60"
+                                    v-model="values.ltcg_tax_pct"
+                                    help="Paid on the part of the year's long-term gains above the allowance. It is one allowance for the whole book, not per stock."
+                                />
+                                <SettingField
+                                    id="ltcg_exempt"
+                                    label="Long-term allowance, per year"
+                                    :unit="data.currency"
+                                    type="number"
+                                    step="5000"
+                                    min="0"
+                                    v-model="values.ltcg_exempt"
+                                    help="The year's long-term gains below this are not taxed. Applied once across every holding, not once per name."
+                                />
+                                <SettingField
+                                    id="ltcg_after_months"
+                                    label="Long-term after"
+                                    unit="months"
+                                    type="number"
+                                    step="1"
+                                    min="1"
+                                    max="60"
+                                    v-model="values.ltcg_after_months"
+                                    help="How long a holding must be kept to reach the long-term rate. Listed shares are twelve months."
+                                />
                             </div>
                         </div>
                         <div v-if="tab === 'cadence'" class="formcard">
@@ -896,6 +939,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
     color: var(--ink-secondary);
     cursor: pointer;
     user-select: none;
+    position: relative;
 }
 .switch input {
     position: absolute;

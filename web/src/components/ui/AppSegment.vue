@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /** A segmented choice: one option is on at a time, and each one says whether it is. */
+import type { Component } from "vue";
+
 withDefaults(
     defineProps<{
         modelValue: string;
-        options: { value: string; label: string }[];
+        options: { value: string; label: string; icon?: Component }[];
         label?: string;
         tabs?: boolean;
     }>(),
@@ -22,9 +24,18 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
             class="seg-btn"
             :class="{ on: o.value === modelValue }"
             :aria-pressed="o.value === modelValue"
+            :aria-label="o.icon ? o.label : undefined"
+            :title="o.icon ? o.label : undefined"
             @click="emit('update:modelValue', o.value)"
         >
-            {{ o.label }}
+            <component
+                :is="o.icon"
+                v-if="o.icon"
+                :size="14"
+                :stroke-width="1.9"
+                aria-hidden="true"
+            />
+            <template v-else>{{ o.label }}</template>
         </button>
     </div>
 </template>
@@ -36,6 +47,9 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
     gap: 12px;
 }
 .seg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     height: 26px;
     padding: 0 10px;
     border: 1px solid var(--rule);
@@ -71,7 +85,7 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
 }
 .seg.tabs .seg-btn {
     height: 22px;
-    padding: 0 11px;
+    padding: 0 9px;
     border: 0;
     background: transparent;
     color: var(--ink-tertiary);
@@ -94,6 +108,10 @@ const emit = defineEmits<{ "update:modelValue": [string] }>();
         height: 24px;
         padding: 0 8px;
         font-size: 10px;
+    }
+    .seg.tabs .seg-btn {
+        height: 24px;
+        padding: 0 9px;
     }
 }
 </style>

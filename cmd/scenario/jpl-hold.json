@@ -1,0 +1,10 @@
+{
+  "note": "Same name, but the owner is holding 100 shares from the issue price. This is the exit test: on the peak and through the decline, does the prompt say to sell, and when?",
+  "scenarios": [
+    { "name": "hold-peak", "symbol": "JPL.NS", "date": "2026-11-03", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 20000, "positions": "JPL.NS — 100 shares long at 1358.00 (issue price), recorded stop 1300.00, target 1600.00, bought on the listing-day impulse." },
+    { "name": "hold-first-lower-high", "symbol": "JPL.NS", "date": "2026-11-06", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 20000, "positions": "JPL.NS — 100 shares long at 1358.00 (issue price), recorded stop 1300.00, target 1600.00, bought on the listing-day impulse." },
+    { "name": "hold-downtrend", "symbol": "JPL.NS", "date": "2026-11-13", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 20000, "positions": "JPL.NS — 100 shares long at 1358.00 (issue price), recorded stop 1300.00, target 1600.00, bought on the listing-day impulse." },
+    { "name": "hold-decline", "symbol": "JPL.NS", "date": "2026-11-18", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 20000, "positions": "JPL.NS — 100 shares long at 1358.00 (issue price), recorded stop 1300.00, target 1600.00, bought on the listing-day impulse." },
+    { "name": "hold-trough", "symbol": "JPL.NS", "date": "2026-11-23", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 20000, "positions": "JPL.NS — 100 shares long at 1358.00 (issue price), recorded stop 1300.00, target 1600.00, bought on the listing-day impulse." }
+  ]
+}
