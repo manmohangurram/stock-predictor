@@ -106,7 +106,7 @@ async function start(what: string): Promise<void> {
 <style scoped>
 .runs {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 14px;
 }
@@ -195,14 +195,9 @@ h4 {
 .note:empty {
     display: none;
 }
-@media (max-width: 1100px) {
-    .runs {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
 @media (max-width: 720px) {
     .runs {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: 1fr;
     }
 }
 </style>
