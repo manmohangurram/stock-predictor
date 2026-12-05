@@ -323,6 +323,8 @@ export interface Analysis {
   };
   /** The trailing year on the stored series; null when history does not reach back that far. */
   trailing_1y: number | null;
+  /** The wire read's reason for watching this name, when it gave one. */
+  wire_note: string;
   /** The last 120 closes, for the chart. */
   bars: BarPoint[];
   /** Every bar the rules read — more than `bars` once history passes 120. */
@@ -549,6 +551,32 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
+export interface WireItem {
+  symbol: string;
+  direction: string;
+  effect_sessions: number;
+  move_pct: number;
+  why: string;
+}
+
+export interface WireRead {
+  day: string;
+  risk: string;
+  summary: string;
+  headlines: number;
+  articles: number;
+  items: WireItem[] | null;
+}
+
+export interface WireSuggestion {
+  id: string;
+  symbol: string;
+  name: string;
+  reason: string;
+  confidence: string;
+  expires_at: string;
+}
+
 export const api = {
   /** Removes the instrument and every record against it; the cash its fills moved returns to the pot. */
   deleteInstrument: (symbol: string) =>
@@ -632,6 +660,18 @@ export const api = {
   schedule: () => req<{ now: string; prompts: ScheduledPrompt[] }>("/api/schedule"),
   runNow: (prompt: string, symbol?: string) =>
     req<{ id: string; status: string }>("/api/runs", json({ prompt, symbol })),
+  /** The latest read of the wire and the low-confidence names waiting for an answer. */
+  wire: () => req<{ read: WireRead | null; suggestions: WireSuggestion[] }>("/api/wire"),
+  approveSuggestion: (id: string) =>
+    req<{ read: WireRead | null; suggestions: WireSuggestion[] }>(
+      `/api/wire/suggestions/${encodeURIComponent(id)}/approve`,
+      { method: "POST" },
+    ),
+  rejectSuggestion: (id: string) =>
+    req<{ read: WireRead | null; suggestions: WireSuggestion[] }>(
+      `/api/wire/suggestions/${encodeURIComponent(id)}/reject`,
+      { method: "POST" },
+    ),
   /** The values the audit filters offer, straight from the record. */
   callFacets: () =>
     req<{ prompts: string[]; calls: string[]; models: string[] }>("/api/calls/facets"),

@@ -27,6 +27,7 @@ import (
 	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/validate"
 	"stock-predictor/internal/watchlist"
+	"stock-predictor/internal/wire"
 )
 
 type EngineDeps struct {
@@ -421,8 +422,8 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			deps.Runtime.LTCGTaxPct, deps.Runtime.LTCGExempt)
 	}
 	rendered, err := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
-		capLine(available, paused, settings.Currency), limits, candidates, fundamentals, available,
-		settings.Currency)
+		capLine(available, paused, settings.Currency), limits, candidates, fundamentals,
+		wireBlock(deps.Pool, now), available, settings.Currency)
 	if err != nil {
 		return false, "", err
 	}
@@ -500,7 +501,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			asked := planHistory(deps, *answer.NeedMore, scope, now, quotes)
 			rendered, rerr := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
 				capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
-				available, settings.Currency)
+				wireBlock(deps.Pool, now), available, settings.Currency)
 			if rerr != nil {
 				return false, "", rerr
 			}
@@ -1438,7 +1439,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		InstrumentExposure: g.instrumentExposure, Pot: g.pot,
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
-		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime),
+		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime), Wire: wireBlock(deps.Pool, now),
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
 		History: history, Features: features,
 	})
@@ -1511,7 +1512,7 @@ func Advise(deps *EngineDeps, instrument models.Instrument, now time.Time) (*str
 		InstrumentExposure: g.instrumentExposure, Pot: g.pot,
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
-		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime),
+		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime), Wire: wireBlock(deps.Pool, now),
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
 		History: history, Features: features,
 	})
@@ -1940,6 +1941,71 @@ func formatDaily(bars []models.Bar, days int) string {
 
 func marketContext(bars []models.Bar, news []models.Headline, now time.Time) string {
 	return tape.MarketContext(bars, news, now)
+}
+
+func wireBlock(pool *sql.DB, now time.Time) string {
+	read, err := wire.LatestRead(pool)
+	if err != nil || read.Day != schedule.ISTDay(now) {
+		return ""
+	}
+	return read.Summary
+}
+
+// WireRead runs the day's read of the wire when the slot is open, or on demand.
+func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	day := schedule.ISTDay(now)
+	if !force {
+		if !wireSlotDue(now) {
+			return skip("skipped: the wire read is not due")
+		}
+		last, err := getSetting(deps.Pool, "wire_read_last")
+		if err != nil {
+			return false, "", err
+		}
+		if last != nil && *last == day {
+			return skip("skipped: the wire was already read today")
+		}
+	}
+	model, err := rules.ModelConfigFor(deps.Pool)
+	if err != nil {
+		return false, "", err
+	}
+	if strings.TrimSpace(model.APIKey) == "" {
+		return skip("skipped: no model key is configured")
+	}
+	window := 18 * time.Hour
+	if now.In(istZone).Weekday() == time.Sunday {
+		window = 7 * 24 * time.Hour
+	}
+	read, err := wire.Run(&wire.Deps{
+		Pool: deps.Pool, Runtime: deps.Runtime, Transport: deps.Transport,
+		Model: model, Now: now, Window: window,
+	})
+	if err != nil {
+		return false, "", err
+	}
+	if err := putSetting(deps.Pool, "wire_read_last", day, now); err != nil {
+		return false, "", err
+	}
+	_, _ = wire.PruneSuggestions(deps.Pool, now)
+	_, _ = wire.PruneReads(deps.Pool, now)
+	return true, fmt.Sprintf("wire read: %d headlines, %d articles, %s",
+		read.Headlines, read.Articles, read.Risk), nil
+}
+
+var istZone = time.FixedZone("IST", 5*3600+1800)
+
+// The first tick at or after 08:30 IST Mon–Fri, or Sunday 18:30, opens the slot.
+func wireSlotDue(now time.Time) bool {
+	ist := now.In(istZone)
+	secs := ist.Hour()*3600 + ist.Minute()*60 + ist.Second()
+	switch ist.Weekday() {
+	case time.Sunday:
+		return secs >= 18*3600+1800
+	case time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday:
+		return secs >= 8*3600+1800
+	}
+	return false
 }
 
 // How many holdings a prompt will enumerate before summarising the rest.

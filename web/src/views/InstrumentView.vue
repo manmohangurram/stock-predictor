@@ -515,6 +515,7 @@ const gone = (): void => void router.push("/archived");
         </div>
 
         <section class="panel hero">
+            <p v-if="a.wire_note" class="wire-note">{{ a.wire_note }}</p>
             <div class="panel-head">
                 <div class="head-l">
                     <h2>{{ isFund ? "NAV" : "Price" }}</h2>
@@ -1229,6 +1230,15 @@ const gone = (): void => void router.push("/archived");
 }
 .hero {
     margin-top: 4px;
+}
+.wire-note {
+    margin: 0;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule-subtle);
+    background: var(--paper-inset);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    font-size: 11.5px;
+    color: var(--ink-secondary);
 }
 .head-l {
     display: flex;

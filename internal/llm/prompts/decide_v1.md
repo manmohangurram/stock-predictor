@@ -156,6 +156,9 @@ Daily bars, last {{daily_days}} sessions, oldest first (`date O H L C V`):
 What the tape says about the news in front of you:
 {{market_context}}
 
+The day's wire read (advisory — it never changes a limit, blocks a buy or overrides a stop):
+{{wire}}
+
 {{history_caption}} (`date open high low close volume`):
 {{price_history}}
 

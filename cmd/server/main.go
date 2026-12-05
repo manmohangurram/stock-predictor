@@ -403,6 +403,11 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			if n, err := news.Poll(pool, &deps.Runtime, time.Now().UTC()); err == nil && n > 0 {
 				slog.Info("news wire stored", "headlines", n)
 			}
+			if ran, note, err := engine.WireRead(deps, time.Now().UTC(), false); err != nil {
+				slog.Warn("wire read failed", "error", err)
+			} else if ran {
+				slog.Info(note)
+			}
 			if rep, err := scan.Run(pool, deps.Market, time.Now().UTC(), &scan.Gate{Transport: deps.Transport, Runtime: deps.Runtime}); err == nil && rep.Examined > 0 {
 				slog.Info("watch scan", "examined", rep.Examined, "admitted", rep.Admitted)
 			}
@@ -496,6 +501,15 @@ func runManual(deps *engine.EngineDeps, req api.ManualRequest) {
 			summary = *line
 		} else {
 			summary = "no decision — nothing to act on"
+		}
+	case runs.ManualWire:
+		var ran bool
+		var note string
+		ran, note, err = engine.WireRead(deps, now, true)
+		if ran {
+			summary = note
+		} else {
+			summary = "no wire read — " + note
 		}
 	}
 	if err != nil {

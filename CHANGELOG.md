@@ -24,6 +24,11 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
 - **`cmd/scenario`.** A one-off replay tool: JSON in, JSON out, no database. It renders the real
   prompts (or calls the model), can fetch an old daily series for a two-year window ending at the
   scenario date, and scores each answer against what actually happened.
+- **The wire read.** Once a day (08:30 IST on weekdays, Sunday evening) fifty headlines are triaged
+  against the book's money; at most five articles are fetched and read; one compact block records
+  the risk, the symbols and the expected life of the move. Medium/high-confidence names enter
+  Watching with the read's note, low ones wait for approval. The News page carries the strip and a
+  "Read the wire now" button, and the block rides in the decide and plan prompts as advisory text.
 
 ### Changed
 

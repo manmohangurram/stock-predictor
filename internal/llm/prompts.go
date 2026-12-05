@@ -90,6 +90,7 @@ type PromptContext struct {
 	DailyDays       uint32
 	DailySummary    string
 	MarketContext   string
+	Wire            string
 	Tax             string
 	Fundamentals    string
 	ShortContext    string
@@ -166,7 +167,7 @@ func ClockLine(now time.Time) string {
 	return clock + " — the exchange is open until 15:30"
 }
 
-func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, fundamentals string, cash float64, currency string) (RenderedPrompt, error) {
+func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, fundamentals, wire string, cash float64, currency string) (RenderedPrompt, error) {
 	name := scope.Template()
 	t, err := Template(name)
 	if err != nil {
@@ -180,6 +181,7 @@ func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, funda
 		"{{limits}}", limits,
 		"{{candidates}}", candidates,
 		"{{fundamentals}}", fundamentals,
+		"{{wire}}", wire,
 		"{{now}}", ClockLine(now),
 	).Replace(t)
 	hash, err := TemplateHash(name)
@@ -338,6 +340,7 @@ func Render(name string, ctx *PromptContext) (RenderedPrompt, error) {
 		"{{daily_days}}", fmt.Sprint(ctx.DailyDays),
 		"{{daily_summary}}", ctx.DailySummary,
 		"{{market_context}}", ctx.MarketContext,
+		"{{wire}}", ctx.Wire,
 		"{{tax}}", ctx.Tax,
 		"{{fundamentals}}", ctx.Fundamentals,
 		"{{short_context}}", ctx.ShortContext,

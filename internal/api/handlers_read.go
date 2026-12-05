@@ -21,6 +21,7 @@ import (
 	"stock-predictor/internal/store"
 	"stock-predictor/internal/tape"
 	"stock-predictor/internal/trades"
+	"stock-predictor/internal/wire"
 )
 
 type SignalRow struct {
@@ -225,6 +226,7 @@ type Analysis struct {
 	Signals    []SignalRow         `json:"signals"`
 	Trades     []trades.Trade      `json:"trades"`
 	Weekend    *WeekendStat        `json:"weekend"`
+	WireNote   string              `json:"wire_note"`
 }
 
 type WeekendStat struct {
@@ -396,6 +398,9 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 	out := &Analysis{
 		Instrument: inst, Headlines: headlines, Signals: allSignals, Position: position,
 		Bars: []BarPoint{}, Checks: []CheckRow{}, BarCount: len(bars),
+	}
+	if note, ok := wire.Note(st.Pool, symbol); ok {
+		out.WireNote = note
 	}
 	if !full {
 		return out, nil

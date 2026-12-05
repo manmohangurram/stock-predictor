@@ -41,6 +41,7 @@ type RunInput struct {
 	PriceWindow        string
 	DailySummary       string
 	MarketContext      string
+	Wire               string
 	Tax                string
 	Fundamentals       string
 	ShortContext       string
@@ -112,6 +113,7 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		DailyDays:       20,
 		DailySummary:    input.DailySummary,
 		MarketContext:   input.MarketContext,
+		Wire:            input.Wire,
 		Tax:             input.Tax,
 		Fundamentals:    input.Fundamentals,
 		ShortContext:    input.ShortContext,

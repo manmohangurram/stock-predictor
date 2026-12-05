@@ -100,6 +100,10 @@ Every candidate below carries the price at that minute. A trade is placed **now*
 `"entry_basis": "now"` and copy the candidate's quote into `reference`. A resting limit at a
 price you hope to see is not this book's move — if the price is wrong, it is a pass.
 
+## The day's wire
+
+{{wire}}
+
 ## Today's list
 
 {{candidates}}

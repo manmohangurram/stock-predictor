@@ -26,13 +26,14 @@ const (
 	// Historical: the per-stock short-term pass, replaced by PlanTrade. Old rows still read.
 	Short  Prompt = "short"
 	Decide Prompt = "decide"
+	Wire   Prompt = "wire"
 	// A buy that did not fit the cash, asking what to sell.
 	Rotate Prompt = "rotate"
 )
 
 func ParsePrompt(raw string) (Prompt, bool) {
 	switch p := Prompt(raw); p {
-	case Poll, PlanStock, PlanFund, PlanTrade, Short, Decide, Rotate:
+	case Poll, PlanStock, PlanFund, PlanTrade, Short, Decide, Rotate, Wire:
 		return p, true
 	}
 	return "", false
@@ -219,6 +220,8 @@ const (
 	ManualPlanStock ManualKind = "plan_stock"
 	ManualPlanFund  ManualKind = "plan_fund"
 	ManualPlanTrade ManualKind = "plan_trade"
+
+	ManualWire ManualKind = "wire"
 	// One instrument, asked on its own — the precise version of a poll.
 	ManualDecide ManualKind = "decide"
 )
