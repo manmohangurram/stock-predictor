@@ -78,6 +78,16 @@ async function start(what: string): Promise<void> {
                     aria-hidden="true"
                 />
                 <h4>{{ p.label }}</h4>
+                <button
+                    v-if="p.last?.status !== 'running'"
+                    class="mini"
+                    type="button"
+                    :disabled="!!runningWhat"
+                    @click="start(p.prompt)"
+                >
+                    {{ runningWhat === p.prompt ? "Starting…" : "Run again" }}
+                </button>
+                <button v-else class="mini" type="button" disabled>Working…</button>
             </div>
             <div class="meta">
                 <span
@@ -88,16 +98,6 @@ async function start(what: string): Promise<void> {
                 >
             </div>
             <p v-if="p.last?.error" class="err" :title="p.last.error">{{ p.last.error }}</p>
-            <button
-                v-if="p.last?.status !== 'running'"
-                class="mini"
-                type="button"
-                :disabled="!!runningWhat"
-                @click="start(p.prompt)"
-            >
-                {{ runningWhat === p.prompt ? "Starting…" : "Run again" }}
-            </button>
-            <button v-else class="mini" type="button" disabled>Working…</button>
         </article>
         <p class="note" role="status">{{ status }}</p>
     </div>
@@ -113,7 +113,7 @@ async function start(what: string): Promise<void> {
 .run {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 6px;
     background: var(--paper-raised);
     border: 1px solid var(--rule-subtle);
@@ -134,6 +134,8 @@ async function start(what: string): Promise<void> {
 }
 h4 {
     margin: 0;
+    flex: 1;
+    min-width: 0;
     font-size: 13px;
     font-weight: 650;
     letter-spacing: -0.01em;
@@ -168,8 +170,6 @@ h4 {
     white-space: nowrap;
 }
 .mini {
-    margin-top: auto;
-    align-self: flex-end;
     flex: none;
     font: inherit;
     font-size: 11px;
