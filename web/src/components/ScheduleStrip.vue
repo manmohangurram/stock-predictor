@@ -70,34 +70,36 @@ async function start(what: string): Promise<void> {
 <template>
     <div class="runs">
         <article v-for="p in prompts" :key="p.prompt" class="run">
-            <div class="top">
-                <component
-                    :is="ICONS[p.prompt] ?? RefreshCw"
-                    :size="15"
-                    :stroke-width="1.75"
-                    aria-hidden="true"
-                />
-                <h4>{{ p.label }}</h4>
-                <button
-                    v-if="p.last?.status !== 'running'"
-                    class="mini"
-                    type="button"
-                    :disabled="!!runningWhat"
-                    @click="start(p.prompt)"
-                >
-                    {{ runningWhat === p.prompt ? "Starting…" : "Run again" }}
-                </button>
-                <button v-else class="mini" type="button" disabled>Working…</button>
+            <div class="body">
+                <div class="top">
+                    <component
+                        :is="ICONS[p.prompt] ?? RefreshCw"
+                        :size="15"
+                        :stroke-width="1.75"
+                        aria-hidden="true"
+                    />
+                    <h4>{{ p.label }}</h4>
+                </div>
+                <div class="meta">
+                    <span
+                        >Last <b>{{ p.last ? dayTime(p.last.at) : "never" }}</b></span
+                    >
+                    <span
+                        >Next <b :title="p.rule">{{ due(p.next_due_at) }}</b></span
+                    >
+                </div>
+                <p v-if="p.last?.error" class="err" :title="p.last.error">{{ p.last.error }}</p>
             </div>
-            <div class="meta">
-                <span
-                    >Last <b>{{ p.last ? dayTime(p.last.at) : "never" }}</b></span
-                >
-                <span
-                    >Next <b :title="p.rule">{{ due(p.next_due_at) }}</b></span
-                >
-            </div>
-            <p v-if="p.last?.error" class="err" :title="p.last.error">{{ p.last.error }}</p>
+            <button
+                v-if="p.last?.status !== 'running'"
+                class="mini"
+                type="button"
+                :disabled="!!runningWhat"
+                @click="start(p.prompt)"
+            >
+                {{ runningWhat === p.prompt ? "Starting…" : "Run again" }}
+            </button>
+            <button v-else class="mini" type="button" disabled>Working…</button>
         </article>
         <p class="note" role="status">{{ status }}</p>
     </div>
@@ -112,14 +114,20 @@ async function start(what: string): Promise<void> {
 }
 .run {
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
+    align-items: center;
+    gap: 10px;
     background: var(--paper-raised);
     border: 1px solid var(--rule-subtle);
     border-radius: var(--radius-card);
     padding: 11px 12px;
     box-shadow: var(--shadow-card);
+    min-width: 0;
+}
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1;
     min-width: 0;
 }
 .top {
