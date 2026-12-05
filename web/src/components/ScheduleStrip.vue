@@ -143,12 +143,16 @@ h4 {
 }
 .meta {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 2px 8px;
     font-family: var(--font-ledger);
     font-size: 11px;
     color: var(--ink-tertiary);
     font-variant-numeric: tabular-nums;
+}
+.meta span + span::before {
+    content: "· ";
+    color: var(--ink-muted);
 }
 .meta b {
     font-weight: 500;
