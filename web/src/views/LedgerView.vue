@@ -320,10 +320,15 @@ watch(mode, load);
                             type="button"
                             :disabled="busy"
                             aria-label="Refresh"
+                            title="Refresh"
                             @click="load()"
                         >
-                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
-                            <span class="acts-label">{{ busy ? "Refreshing…" : "Refresh" }}</span>
+                            <RefreshCw
+                                :size="14"
+                                :stroke-width="1.75"
+                                :class="{ spin: busy }"
+                                aria-hidden="true"
+                            />
                         </button>
                     </div>
                 </div>
@@ -346,10 +351,15 @@ watch(mode, load);
                             type="button"
                             :disabled="busy"
                             aria-label="Refresh"
+                            title="Refresh"
                             @click="load()"
                         >
-                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
-                            <span class="acts-label">{{ busy ? "Refreshing…" : "Refresh" }}</span>
+                            <RefreshCw
+                                :size="14"
+                                :stroke-width="1.75"
+                                :class="{ spin: busy }"
+                                aria-hidden="true"
+                            />
                         </button>
                         <AddInstrument />
                     </div>
@@ -795,6 +805,19 @@ watch(mode, load);
 </template>
 
 <style scoped>
+.spin {
+    animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .spin {
+        animation: none;
+    }
+}
 .bk-seg {
     display: flex;
     align-items: center;
@@ -1203,9 +1226,6 @@ watch(mode, load);
     .wtab td:nth-child(5) {
         display: none;
     }
-    .bk-refresh .acts-label {
-        display: none;
-    }
     .bk-refresh {
         min-width: 38px;
         justify-content: center;
@@ -1337,9 +1357,6 @@ watch(mode, load);
         order: 3;
         justify-content: flex-end;
         margin-bottom: 12px;
-    }
-    .pg-acts :deep(.acts-label) {
-        display: none;
     }
     .pg-acts .d-btn {
         min-width: 38px;

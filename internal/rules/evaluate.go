@@ -52,7 +52,14 @@ func Candidate(input CandidateInput) *models.Candidate {
 		// The other half of a trade: the target is a sell order that already exists, not a
 		// wish.
 		atTarget := pos.Target != nil && close >= *pos.Target
-		trendBreak := !input.PriceOnly && ind != nil && ind.RSI14 > input.Cfg.RsiSellFloor && close < ind.SMA50
+		trendBreak := false
+		if !input.PriceOnly && ind != nil {
+			if ind.HasMedium() {
+				trendBreak = ind.RSI14 > input.Cfg.RsiSellFloor && close < ind.SMA50
+			} else if ind.SMA10 > 0 {
+				trendBreak = close < ind.SMA10
+			}
+		}
 		if belowStop {
 			reasons = append(reasons, fmt.Sprintf(
 				"close %.2f below recorded stop %.2f", close, *pos.Stop))
@@ -62,8 +69,13 @@ func Candidate(input CandidateInput) *models.Candidate {
 				"close %.2f at or above recorded target %.2f — take the profit", close, *pos.Target))
 		}
 		if trendBreak {
-			reasons = append(reasons, fmt.Sprintf(
-				"RSI %.1f overbought with close below SMA50 %.2f", ind.RSI14, ind.SMA50))
+			if ind.HasMedium() {
+				reasons = append(reasons, fmt.Sprintf(
+					"RSI %.1f overbought with close below SMA50 %.2f", ind.RSI14, ind.SMA50))
+			} else {
+				reasons = append(reasons, fmt.Sprintf(
+					"close %.2f below SMA10 %.2f — the listing trend is broken", close, ind.SMA10))
+			}
 		}
 		if belowStop || trendBreak || atTarget {
 			return &models.Candidate{
@@ -84,7 +96,14 @@ func Candidate(input CandidateInput) *models.Candidate {
 		return nil
 	}
 
-	uptrend := close > ind.SMA50 && ind.SMA50 > ind.SMA200
+	trendLine := ind.SMA50
+	if !ind.HasMedium() {
+		trendLine = ind.SMA10
+	}
+	uptrend := trendLine > 0 && close > trendLine
+	if ind.HasLong() {
+		uptrend = uptrend && ind.SMA50 > ind.SMA200
+	}
 	notOverbought := ind.RSI14 < input.Cfg.RsiBuyCeiling
 	if !(uptrend && notOverbought) {
 		return nil
@@ -100,8 +119,15 @@ func Candidate(input CandidateInput) *models.Candidate {
 		return nil
 	}
 
-	reasons = append(reasons, fmt.Sprintf(
-		"close %.2f above SMA50 %.2f and SMA200 %.2f", close, ind.SMA50, ind.SMA200))
+	switch {
+	case ind.HasLong():
+		reasons = append(reasons, fmt.Sprintf(
+			"close %.2f above SMA50 %.2f and SMA200 %.2f", close, ind.SMA50, ind.SMA200))
+	case ind.HasMedium():
+		reasons = append(reasons, fmt.Sprintf("close %.2f above SMA50 %.2f", close, ind.SMA50))
+	default:
+		reasons = append(reasons, fmt.Sprintf("close %.2f above SMA10 %.2f", close, ind.SMA10))
+	}
 	reasons = append(reasons, fmt.Sprintf(
 		"RSI %.1f below buy ceiling %.1f", ind.RSI14, input.Cfg.RsiBuyCeiling))
 
@@ -146,10 +172,25 @@ func Diagnose(input CandidateInput) []Check {
 		Name: "price data", Passed: true,
 		Detail: fmt.Sprintf("%d bars, last close %.2f", len(input.Bars), close),
 	})
+	trendLine := ind.SMA50
+	if !ind.HasMedium() {
+		trendLine = ind.SMA10
+	}
+	trendPassed := trendLine > 0 && close > trendLine
+	trendDetail := fmt.Sprintf("close %.2f vs SMA10 %.2f", close, ind.SMA10)
+	switch {
+	case ind.HasLong():
+		trendPassed = trendPassed && ind.SMA50 > ind.SMA200
+		trendDetail = fmt.Sprintf("close %.2f vs SMA50 %.2f vs SMA200 %.2f", close, ind.SMA50, ind.SMA200)
+	case ind.HasMedium():
+		trendDetail = fmt.Sprintf("close %.2f vs SMA50 %.2f", close, ind.SMA50)
+	default:
+		trendDetail += fmt.Sprintf(" — no 50-day mean yet (%d of %d sessions)", ind.Bars, MediumBars)
+	}
 	checks = append(checks, Check{
 		Name:   "trend",
-		Passed: close > ind.SMA50 && ind.SMA50 > ind.SMA200,
-		Detail: fmt.Sprintf("close %.2f vs SMA50 %.2f vs SMA200 %.2f", close, ind.SMA50, ind.SMA200),
+		Passed: trendPassed,
+		Detail: trendDetail,
 	})
 	checks = append(checks, Check{
 		Name:   "not overbought",

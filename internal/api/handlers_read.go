@@ -19,6 +19,7 @@ import (
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/store"
+	"stock-predictor/internal/tape"
 	"stock-predictor/internal/trades"
 )
 
@@ -223,6 +224,15 @@ type Analysis struct {
 	Headlines  []HeadlineRow       `json:"headlines"`
 	Signals    []SignalRow         `json:"signals"`
 	Trades     []trades.Trade      `json:"trades"`
+	Weekend    *WeekendStat        `json:"weekend"`
+}
+
+type WeekendStat struct {
+	N           int     `json:"n"`
+	Mean        float64 `json:"mean"`
+	Up          float64 `json:"up"`
+	Worst       float64 `json:"worst"`
+	Significant bool    `json:"significant"`
 }
 
 func analysisHandler(c *gin.Context, st *AppState) {
@@ -392,8 +402,12 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 	}
 	out.Trailing1Y = trailingReturn(bars, 365)
 	ind, indErr := rules.ComputeIndicators(bars)
+	if s, significant := tape.WeekendEffect(bars); s.N > 0 {
+		out.Weekend = &WeekendStat{N: s.N, Mean: s.Mean, Up: s.Up, Worst: s.Worst, Significant: significant}
+	}
 	if indErr == nil {
 		out.Indicators = map[string]any{
+			"bars":  ind.Bars,
 			"sma50": ind.SMA50, "sma200": ind.SMA200, "rsi14": ind.RSI14,
 			"atr14": ind.ATR14, "high52": ind.High52, "low52": ind.Low52,
 		}

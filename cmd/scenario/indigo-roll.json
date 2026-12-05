@@ -1,0 +1,15 @@
+{
+  "note": "IndiGo through the October 2026 Saudi flight suspensions (Houthi attacks on Riyadh airport) and the recovery that followed. One decision per session, each with only the headlines from the seven days before it.",
+  "scenarios": [
+    { "name": "before-crash", "symbol": "INDIGO.NS", "date": "2026-10-07", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "crash-d1", "symbol": "INDIGO.NS", "date": "2026-10-08", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "crash-d2", "symbol": "INDIGO.NS", "date": "2026-10-09", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "crash-mid", "symbol": "INDIGO.NS", "date": "2026-10-12", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "crash-deep", "symbol": "INDIGO.NS", "date": "2026-10-16", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "trough", "symbol": "INDIGO.NS", "date": "2026-10-23", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "turn", "symbol": "INDIGO.NS", "date": "2026-10-30", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "recovery-1", "symbol": "INDIGO.NS", "date": "2026-11-03", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "recovery-2", "symbol": "INDIGO.NS", "date": "2026-11-05", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 },
+    { "name": "peak", "symbol": "INDIGO.NS", "date": "2026-11-25", "prompt": "decide_v1", "fetch": "yahoo", "company": "IndiGo", "news_days": 120, "news_window_days": 7, "cash": 100000 }
+  ]
+}

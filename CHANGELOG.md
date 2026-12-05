@@ -1,3 +1,51 @@
+## v1.7.0
+
+Prompts now read the event, not just the tape: the newest headline that names the instrument, the
+session it moved, the gap, the volume and the path since. Capital-gains tax is modelled, and the
+instrument page is rebuilt around a sticky card header and an axis-free chart.
+
+### Added
+
+- **The event window.** `decide_v1` now sees the newest stored headline for the name, the session
+  it moved (the first bar after the headline's day), the gap, volume against its 20-day average,
+  the path at +1/+3/+5 sessions, whether the gap was reclaimed, the volume since, and how many
+  sessions have passed. A name with no dated event says so instead of inventing one. The prompt
+  gained the three event classes, the impulse→decay→stabilise→recover lifecycle, and the
+  exhaustion signals to look for.
+- **The weekend effect.** Friday→Monday is measured over every Monday in the history (at least 60,
+  with a 95% interval that must exclude zero) and printed only when it is significant. The
+  instrument page shows the same computation beside the indicators.
+- **Indicators at the edge of history.** A short history no longer suppresses a suggestion: 10
+  bars are the floor, the 50-day mean is replaced by the 10-day, and a fresh listing has its own
+  exit rule. The 200-bar long view is still used when it exists.
+- **Statutory capital-gains tax.** 20% on a gain inside twelve months; 12.5% beyond it, on the
+  year's long-term gains above ₹1.25 lakh. The plan asks for the gross that nets a target, and the
+  four numbers live on Settings → Risk limits.
+- **`cmd/scenario`.** A one-off replay tool: JSON in, JSON out, no database. It renders the real
+  prompts (or calls the model), can fetch an old daily series for a two-year window ending at the
+  scenario date, and scores each answer against what actually happened.
+
+### Changed
+
+- **The instrument page.** A sticky card header carries the back link, the actions, the name and
+  amount, and the symbol with today's change, each on its own aligned row. The chart drops both
+  axes and keeps the SMA200 and average-cost lines, with the hover readout; 1D is the default,
+  candles for stocks and a line for funds, chosen by an icon-only toggle. Position, The plan and
+  Indicators share one row with Headlines full-width below, and both the candle bodies and the
+  volume bars are 25% wider.
+- **Icon-only where the icon is enough.** Refresh on the instrument and Book pages; the candle/line
+  control.
+- **Prompts carry `{{market_context}}`, `{{name}}` and `{{tax}}`.** The per-instrument call gets the
+  event block; the trade plan carries the same lifecycle with volume and event age per candidate.
+
+### Fixed
+
+- A 1D chart on a name with no intraday bars reads as an empty series instead of a 500.
+- The self-funded-window switch no longer creates a second, invisible document scroll on a phone.
+- The SMA200 line and its label are no longer drawn as `0` when the mean is unavailable.
+
+---
+
 ## v1.6.0
 
 The app now has a wire, a waiting room for names that fell, and one daily prune. Settings moved into

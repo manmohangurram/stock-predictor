@@ -45,6 +45,18 @@ For each name you hold, ask in this order:
 - **The reason must be dated.** Use only the headlines and web results given, and cite them by
   number. An undated page is a quote page, not a catalyst. A transcript from months ago is
   background.
+- **A gap is not a trend.** The list gives each name's volume against its own 20-day average. A move
+  on several times normal volume is a real repricing; a move on thin volume is a trap.
+- **The event's age tells you where in the move you are.** Sessions one to three are the impulse,
+  three to ten the follow-through, and the list says how many sessions have passed. At session eight
+  of a result gap the easy part is gone.
+- **Classify the event before you trade it.** Recoverable — a result, a one-off charge, a strike —
+  decays and recovers. Structural — fraud, a credit event, a ban, an escalation — drifts without
+  recovering; do not buy that dip. Ongoing — AI's effect on services demand, tariff talk — can run
+  both ways: lower your confidence and say so.
+- **A turn is an entry.** A downtrend ends with a higher low above the previous swing low, or a
+  close back over the level that broke. On expanding volume that is the trade, not a reason to
+  wait for a perfect base.
 - **Prefer one clean trade to two.** Two moves exist for a replacement: exit the dead one, enter the
   live one. Reaching for two entries because there are two slots is how a small book spreads itself
   thin.

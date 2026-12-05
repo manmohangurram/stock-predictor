@@ -181,6 +181,10 @@ export interface Runtime {
   scan_max_offers: number;
   entry_slippage_pct: number;
   limit_band_atr: number;
+  stcg_tax_pct: number;
+  ltcg_tax_pct: number;
+  ltcg_exempt: number;
+  ltcg_after_months: number;
   proxy_configured: boolean;
   proxy_host: string;
   proxy_user: string | null;
@@ -324,6 +328,7 @@ export interface Analysis {
   /** Every bar the rules read — more than `bars` once history passes 120. */
   bar_count: number;
   indicators: {
+    bars?: number;
     sma50: number;
     sma200: number;
     rsi14: number;
@@ -342,6 +347,13 @@ export interface Analysis {
   }[];
   signals: SignalRow[];
   trades: Trade[];
+  weekend: {
+    n: number;
+    mean: number;
+    up: number;
+    worst: number;
+    significant: boolean;
+  } | null;
 }
 
 export interface InstrumentDetail {
@@ -778,6 +790,10 @@ export const api = {
       scan_max_offers?: number;
       entry_slippage_pct?: number;
       limit_band_atr?: number;
+      stcg_tax_pct?: number;
+      ltcg_tax_pct?: number;
+      ltcg_exempt?: number;
+      ltcg_after_months?: number;
       daily_cap?: number;
       proxy?: string;
       proxy_user?: string;

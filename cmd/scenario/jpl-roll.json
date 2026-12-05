@@ -1,0 +1,16 @@
+{
+  "note": "Rolling replay of Jio Platforms, one decision per session, each with only the headlines from the seven days before it — the same window the app gives the model. The realised path beside each answer is what the price actually did.",
+  "scenarios": [
+    { "name": "listing-d1", "symbol": "JPL.NS", "date": "2026-10-28", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "listing-d2", "symbol": "JPL.NS", "date": "2026-10-29", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "listing-d3", "symbol": "JPL.NS", "date": "2026-10-30", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "week2-open", "symbol": "JPL.NS", "date": "2026-11-02", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "peak-close", "symbol": "JPL.NS", "date": "2026-11-03", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "volume-dry", "symbol": "JPL.NS", "date": "2026-11-09", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "decline", "symbol": "JPL.NS", "date": "2026-11-18", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "trough", "symbol": "JPL.NS", "date": "2026-11-23", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "retest-low", "symbol": "JPL.NS", "date": "2026-11-25", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "stabilise", "symbol": "JPL.NS", "date": "2026-11-30", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 },
+    { "name": "today", "symbol": "JPL.NS", "date": "2026-12-04", "prompt": "decide_v1", "fetch": "yahoo", "company": "Jio Platforms", "news_days": 45, "news_window_days": 7, "cash": 100000 }
+  ]
+}

@@ -45,8 +45,8 @@ func TestARefusedDailySeriesFallsBackToTheStoredOne(t *testing.T) {
 	if !g.staleDaily {
 		t.Fatal("the stored series was not marked stale")
 	}
-	if g.indOK {
-		t.Fatal("one bar is not enough for indicators")
+	if g.ind.HasLong() {
+		t.Fatal("one bar cannot carry a 200-day mean")
 	}
 	if len(g.bars) != 1 || g.bars[0].Close != 100 {
 		t.Fatalf("%+v", g.bars)

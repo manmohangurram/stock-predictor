@@ -1,0 +1,18 @@
+{
+  "note": "Live read of one freshly listed name. fetch:yahoo pulls the daily series from the exchange's own feed, so the indicators and the tape are real; nothing is pasted.",
+  "scenarios": [
+    {
+      "name": "jio-platforms-live",
+      "symbol": "JPL.NS",
+      "date": "2026-12-04",
+      "prompt": "decide_v1",
+      "fetch": "yahoo",
+      "company": "Jio Platforms",
+      "news_days": 45,
+      "cash": 100000,
+      "headlines": [],
+      "realised": "(live — no realised path yet)",
+      "expect": {}
+    }
+  ]
+}
