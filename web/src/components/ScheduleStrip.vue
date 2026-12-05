@@ -92,14 +92,16 @@ async function start(what: string): Promise<void> {
             </div>
             <button
                 v-if="p.last?.status !== 'running'"
-                class="mini"
+                class="d-btn d-btn-xs d-btn-outline"
                 type="button"
                 :disabled="!!runningWhat"
                 @click="start(p.prompt)"
             >
                 {{ runningWhat === p.prompt ? "Starting…" : "Run again" }}
             </button>
-            <button v-else class="mini" type="button" disabled>Working…</button>
+            <button v-else class="d-btn d-btn-xs d-btn-outline" type="button" disabled>
+                Working…
+            </button>
         </article>
         <p class="note" role="status">{{ status }}</p>
     </div>
@@ -177,26 +179,14 @@ h4 {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.mini {
+.run .d-btn {
     flex: none;
-    font: inherit;
-    font-size: 11px;
-    line-height: 1;
-    height: 26px;
-    padding: 0 10px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-pill);
-    background: transparent;
+    border-color: var(--rule);
     color: var(--ink-secondary);
-    cursor: pointer;
 }
-.mini:hover:not(:disabled) {
-    color: var(--ink);
+.run .d-btn:hover:not(:disabled) {
     border-color: var(--rule-strong);
-}
-.mini:disabled {
-    opacity: 0.5;
-    cursor: default;
+    color: var(--ink);
 }
 .note {
     grid-column: 1 / -1;

@@ -142,7 +142,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 | Control | Must do |
 |---|---|
-| Schedule cards | Five rectangles, equal width: Stock plan, Fund plan, Trade plan, A poll, Wire read — an icon and the name, then last run, then next due, then *Run again* on the right |
+| Schedule cards | Five rectangles — three to a row on a desktop, one per line on a phone: an icon and the name with *Run again* centred on the right edge, and one line under it, _Last 09:05 · Next 12:40_ |
 | Run again | Starts that prompt: the button reads *Starting…*, then *Working…*, then the card shows the new last run |
 | Filters (prompt, call, model, review) | Server-side; the page navigates with the filter in the URL |
 | Filter that matches nothing | *No calls match these filters — clear them.* (never "No calls yet") |
