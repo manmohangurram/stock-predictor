@@ -766,28 +766,82 @@ func scheduleView(c *gin.Context, st *AppState) {
 		return windowNext(p)
 	}
 
-	entry := func(prompt, label, rule string, next *string) gin.H {
-		last := latest(prompt)
-		var lastValue any
-		if last != nil {
-			lastValue = gin.H{
-				"status": last.Status, "trigger": last.Trigger, "at": last.StartedAt,
-				"finished_at": last.FinishedAt, "summary": last.Summary, "error": last.Error,
-			}
-		}
+	entryOf := func(prompt, label, rule string, next *string, last any) gin.H {
 		return gin.H{
 			"prompt": prompt, "label": label, "rule": rule,
-			"next_due_at": next, "last": lastValue,
+			"next_due_at": next, "last": last,
 		}
 	}
+	lastValue := func(prompt string) any {
+		last := latest(prompt)
+		if last == nil {
+			return nil
+		}
+		return gin.H{
+			"status": last.Status, "trigger": last.Trigger, "at": last.StartedAt,
+			"finished_at": last.FinishedAt, "summary": last.Summary, "error": last.Error,
+		}
+	}
+	entry := func(prompt, label, rule string, next *string) gin.H {
+		return entryOf(prompt, label, rule, next, lastValue(prompt))
+	}
+
+	rt, err := rules.LoadRuntime(st.Pool)
+	if err != nil {
+		rt = rules.DefaultRuntime()
+	}
+
+	// The poll and the wire read leave a timestamp per run; a scheduled one writes no run row, so
+	// the marker is the honest answer and a manual run, when it is newer, wins.
+	heartbeat := func(key, prompt string) any {
+		at := markerText(key)
+		if r := latest(prompt); r != nil && (at == "" || r.StartedAt > at) {
+			return lastValue(prompt)
+		}
+		if at == "" {
+			return nil
+		}
+		return gin.H{
+			"status": "done", "trigger": "schedule", "at": at,
+			"finished_at": at, "summary": nil, "error": nil,
+		}
+	}
+
+	pollWait := rt.OffHoursSecs
+	if schedule.InStockWindow(now) {
+		pollWait = rt.PollSecs
+	}
+	if pollWait < 60 {
+		pollWait = 60
+	}
+	pollNext := tstamp.From(now.Add(time.Duration(pollWait) * time.Second))
+
+	wireNext := schedule.NextWireSlot(now)
+	if markerText("wire_read_last") != today && schedule.WireSlotDue(now) {
+		wireNext = now
+	}
+	wireNextAt := tstamp.From(wireNext)
+
 	c.JSON(http.StatusOK, gin.H{
 		"now": tstamp.From(now),
 		"prompts": []gin.H{
 			entry("plan_stock", "Stock plan", ruleText(sched.Stock), one(sched.Stock, markerText("stock_plan_last"))),
 			entry("plan_fund", "Fund plan", ruleText(sched.Fund), one(sched.Fund, markerText("mf_plan_last"))),
 			entry("plan_trade", "Trade plan", ruleText(sched.Trade), one(sched.Trade, today)),
+			entryOf("poll", "A poll", pollRule(rt), &pollNext, heartbeat("poll_last", "poll")),
+			entryOf("wire", "Wire read", "once a day at 08:30 IST, Sunday 18:30", &wireNextAt, heartbeat("wire_read_at", "wire")),
 		},
 	})
+}
+
+func pollRule(rt rules.Runtime) string {
+	span := func(secs uint64) string {
+		if secs%60 == 0 {
+			return fmt.Sprintf("%dm", secs/60)
+		}
+		return fmt.Sprintf("%ds", secs)
+	}
+	return fmt.Sprintf("every %s in session, %s off-hours", span(rt.PollSecs), span(rt.OffHoursSecs))
 }
 
 // What the purse's schedule says, in the words the schedule page uses.

@@ -75,6 +75,9 @@ type resolved struct {
 
 func PollOnce(deps *EngineDeps, now time.Time) (PollReport, error) {
 	report := PollReport{}
+	if err := putSetting(deps.Pool, "poll_last", tstamp.From(now), now); err != nil {
+		slog.Warn("could not stamp the poll", "error", err)
+	}
 	instruments, err := loadInstruments(deps.Pool)
 	if err != nil {
 		return report, err
@@ -1987,6 +1990,9 @@ func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	if err := putSetting(deps.Pool, "wire_read_last", day, now); err != nil {
 		return false, "", err
 	}
+	if err := putSetting(deps.Pool, "wire_read_at", tstamp.From(now), now); err != nil {
+		return false, "", err
+	}
 	_, _ = wire.PruneSuggestions(deps.Pool, now)
 	_, _ = wire.PruneReads(deps.Pool, now)
 	return true, fmt.Sprintf("wire read: %d headlines, %d articles, %s",
@@ -1997,15 +2003,7 @@ var istZone = time.FixedZone("IST", 5*3600+1800)
 
 // The first tick at or after 08:30 IST Mon–Fri, or Sunday 18:30, opens the slot.
 func wireSlotDue(now time.Time) bool {
-	ist := now.In(istZone)
-	secs := ist.Hour()*3600 + ist.Minute()*60 + ist.Second()
-	switch ist.Weekday() {
-	case time.Sunday:
-		return secs >= 18*3600+1800
-	case time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday:
-		return secs >= 8*3600+1800
-	}
-	return false
+	return schedule.WireSlotDue(now)
 }
 
 // How many holdings a prompt will enumerate before summarising the rest.

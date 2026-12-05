@@ -28,8 +28,9 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
   against the book's money; at most five articles are fetched and read; one compact block records
   the risk, the symbols and the expected life of the move. Medium/high-confidence names enter
   Watching with the read's note, low ones wait for approval. The block rides in the decide and plan
-  prompts as advisory text; the News page stays a list of what arrived, and a manual read is started
-  from Audit → Run now.
+  prompts as advisory text; the News page stays a list of what arrived, and a manual read starts
+  from its card on Audit. The Audit schedule strip lists every runnable prompt — the three plans,
+  a poll and the wire read — each with the time it last ran and when it is next due.
 
 ### Changed
 

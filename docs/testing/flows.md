@@ -142,9 +142,8 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 | Control | Must do |
 |---|---|
-| Schedule cards | Stock plan, Fund plan, **Trade plan** — last run, next due, cadence in words, *Run again* |
-| Run again | Starts a run: that card shows *manual · running*, then the result |
-| Run now → select + Run | Starts the chosen prompt; the card shows it running, then its result |
+| Schedule cards | Five rectangles, equal width: Stock plan, Fund plan, Trade plan, A poll, Wire read — an icon and the name, then last run, then next due, then *Run again* on the right |
+| Run again | Starts that prompt: the button reads *Starting…*, then *Working…*, then the card shows the new last run |
 | Filters (prompt, call, model, review) | Server-side; the page navigates with the filter in the URL |
 | Filter that matches nothing | *No calls match these filters — clear them.* (never "No calls yet") |
 | Auto-refresh tick | Off by default only if the reader turned it off; reloads every N seconds; the choice and the interval persist |

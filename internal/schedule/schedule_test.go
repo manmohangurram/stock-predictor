@@ -65,3 +65,35 @@ func TestISTSecondsReadsTheMarketClock(t *testing.T) {
 		t.Fatalf("%d", got)
 	}
 }
+
+func TestTheWireSlotOpensOnWeekdaysAndSundayEvening(t *testing.T) {
+	cases := []struct {
+		at    time.Time
+		open  bool
+		label string
+	}{
+		{ist(2026, 12, 7, 8, 29), false, "Monday before 08:30"},
+		{ist(2026, 12, 7, 8, 30), true, "Monday at 08:30"},
+		{ist(2026, 12, 11, 10, 0), true, "Friday mid-morning"},
+		{ist(2026, 12, 12, 10, 0), false, "Saturday"},
+		{ist(2026, 12, 13, 18, 29), false, "Sunday before 18:30"},
+		{ist(2026, 12, 13, 18, 30), true, "Sunday 18:30"},
+	}
+	for _, c := range cases {
+		if got := WireSlotDue(c.at); got != c.open {
+			t.Fatalf("%s: got %v want %v", c.label, got, c.open)
+		}
+	}
+}
+
+func TestTheNextWireSlotSkipsSaturday(t *testing.T) {
+	if got := NextWireSlot(ist(2026, 12, 11, 10, 0)); !got.Equal(ist(2026, 12, 13, 18, 30)) {
+		t.Fatalf("Friday after the read: got %s", got)
+	}
+	if got := NextWireSlot(ist(2026, 12, 10, 6, 0)); !got.Equal(ist(2026, 12, 10, 8, 30)) {
+		t.Fatalf("Thursday before the slot: got %s", got)
+	}
+	if got := NextWireSlot(ist(2026, 12, 13, 19, 0)); !got.Equal(ist(2026, 12, 14, 8, 30)) {
+		t.Fatalf("Sunday after the read: got %s", got)
+	}
+}

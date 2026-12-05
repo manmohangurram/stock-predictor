@@ -71,3 +71,39 @@ func ISTDay(now time.Time) string {
 	ist := now.UTC().Add(330 * time.Minute)
 	return fmt.Sprintf("%04d-%02d-%02d", ist.Year(), int(ist.Month()), ist.Day())
 }
+
+var istZone = time.FixedZone("IST", 330*60)
+
+// WireSlotDue says the day's wire read may start: 08:30 IST on weekdays, 18:30 on Sunday.
+func WireSlotDue(now time.Time) bool {
+	ist := now.UTC().In(istZone)
+	secs := ist.Hour()*3600 + ist.Minute()*60 + ist.Second()
+	switch ist.Weekday() {
+	case time.Sunday:
+		return secs >= 18*3600+1800
+	case time.Saturday:
+		return false
+	}
+	return secs >= 8*3600+1800
+}
+
+// NextWireSlot is the next opening of the wire slot strictly after now.
+func NextWireSlot(now time.Time) time.Time {
+	ist := now.UTC().In(istZone)
+	for day := 0; day < 8; day++ {
+		d := ist.AddDate(0, 0, day)
+		var at time.Time
+		switch d.Weekday() {
+		case time.Saturday:
+			continue
+		case time.Sunday:
+			at = time.Date(d.Year(), d.Month(), d.Day(), 18, 30, 0, 0, istZone)
+		default:
+			at = time.Date(d.Year(), d.Month(), d.Day(), 8, 30, 0, 0, istZone)
+		}
+		if at.After(ist) {
+			return at
+		}
+	}
+	return ist
+}
