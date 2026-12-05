@@ -14,6 +14,7 @@ import {
     type PositionRow,
     type Trade,
     type WatchRow,
+    type WireSuggestion,
 } from "../api";
 import { clock, histDate, money, units } from "../format";
 import AddInstrument from "../components/AddInstrument.vue";
@@ -192,6 +193,31 @@ const watchShown = computed(() =>
 const watchStocks = computed(() => watchShown.value.filter((r) => r.class === "stock"));
 const watchFunds = computed(() => watchShown.value.filter((r) => r.class !== "stock"));
 
+const suggestions = ref<WireSuggestion[]>([]);
+
+async function loadSuggestions(): Promise<void> {
+    try {
+        suggestions.value = (await api.wire()).suggestions;
+    } catch {
+        suggestions.value = [];
+    }
+}
+
+async function decideSuggestion(s: WireSuggestion, approve: boolean): Promise<void> {
+    if (busy.value) return;
+    busy.value = true;
+    try {
+        if (approve) await api.approveSuggestion(s.id);
+        else await api.rejectSuggestion(s.id);
+        await loadSuggestions();
+        await loadWatch();
+    } catch (e) {
+        error.value = String(e);
+    } finally {
+        busy.value = false;
+    }
+}
+
 async function loadWatch(): Promise<void> {
     watchRows.value = await api.watchlist();
 }
@@ -234,6 +260,7 @@ async function load(): Promise<void> {
         error.value = "";
         if (isWatching.value) {
             await loadWatch();
+            await loadSuggestions();
         } else {
             void loadSparks(data.value.positions);
             void loadPending(dashMode.value);
@@ -589,6 +616,37 @@ watch(mode, load);
             </template>
 
             <template v-else>
+                <section v-if="suggestions.length" class="panel watch-panel">
+                    <div class="panel-head">
+                        <h2>Suggested watches</h2>
+                        <span class="r">{{ suggestions.length }} pending</span>
+                    </div>
+                    <div v-for="s in suggestions" :key="s.id" class="srow">
+                        <div class="swho">
+                            <b>{{ s.name }}</b>
+                            <em class="sconf">{{ s.confidence }}</em>
+                            <span class="swhy">{{ s.reason }}</span>
+                        </div>
+                        <div class="sacts">
+                            <button
+                                class="d-btn d-btn-xs"
+                                type="button"
+                                :disabled="busy"
+                                @click="decideSuggestion(s, false)"
+                            >
+                                Reject
+                            </button>
+                            <button
+                                class="d-btn d-btn-xs d-btn-primary"
+                                type="button"
+                                :disabled="busy"
+                                @click="decideSuggestion(s, true)"
+                            >
+                                Approve
+                            </button>
+                        </div>
+                    </div>
+                </section>
                 <section class="panel watch-panel">
                     <div class="panel-head">
                         <h2>Stocks</h2>
@@ -1424,5 +1482,45 @@ watch(mode, load);
     .bk-name .tag {
         margin-top: 1px;
     }
+}
+.srow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    border-top: 1px solid var(--rule-subtle);
+    font-size: 11.5px;
+}
+.srow:first-of-type {
+    border-top: 0;
+}
+.swho {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.swho b {
+    font-weight: 600;
+}
+.sconf {
+    padding: 1px 7px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-pill);
+    font-size: 9.5px;
+    font-style: normal;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-tertiary);
+}
+.swhy {
+    color: var(--ink-secondary);
+}
+.sacts {
+    display: flex;
+    gap: 6px;
+    flex: none;
 }
 </style>
