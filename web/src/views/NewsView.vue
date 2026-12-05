@@ -6,7 +6,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { Newspaper } from "lucide-vue-next";
-import { api, type NewsRow, type WireRead } from "../api";
+import { api, type NewsRow } from "../api";
 import { clock } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 
@@ -18,8 +18,6 @@ const FILTERS: { id: Filter; label: string }[] = [
 ];
 
 const filter = ref<Filter>("all");
-const wire = ref<WireRead | null>(null);
-const wireBusy = ref(false);
 const rows = ref<NewsRow[]>([]);
 const total = ref(0);
 const error = ref("");
@@ -74,30 +72,8 @@ function setFilter(next: Filter): void {
     void load(true);
 }
 
-async function loadWire(): Promise<void> {
-    try {
-        wire.value = (await api.wire()).read;
-    } catch {
-        wire.value = null;
-    }
-}
-
-async function readNow(): Promise<void> {
-    wireBusy.value = true;
-    try {
-        await api.runNow("wire");
-        await new Promise((r) => setTimeout(r, 2500));
-        await loadWire();
-    } catch (e) {
-        error.value = String(e);
-    } finally {
-        wireBusy.value = false;
-    }
-}
-
 onMounted(() => {
     void load(true);
-    void loadWire();
     timer = window.setInterval(() => void load(true), 120_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
@@ -135,36 +111,6 @@ onBeforeUnmount(() => window.clearInterval(timer));
                     </div>
                 </div>
             </header>
-
-            <section class="wire-read">
-                <div class="wire-head">
-                    <span class="risk" :class="wire ? `risk-${wire.risk}` : 'risk-calm'">{{
-                        wire ? wire.risk : "no read yet"
-                    }}</span>
-                    <b>{{ wire ? `Wire read for ${wire.day}` : "The wire has not been read" }}</b>
-                    <button
-                        class="d-btn d-btn-xs"
-                        type="button"
-                        :disabled="wireBusy"
-                        @click="readNow"
-                    >
-                        {{ wireBusy ? "Reading…" : "Read the wire now" }}
-                    </button>
-                </div>
-                <p v-if="wire" class="wire-summary">{{ wire.summary }}</p>
-                <div v-if="wire?.items?.length" class="wire-chips">
-                    <RouterLink
-                        v-for="it in wire.items"
-                        :key="it.symbol"
-                        :to="`/i/${it.symbol}`"
-                        class="wchip"
-                        :class="it.direction"
-                        :title="it.why"
-                    >
-                        {{ it.symbol }} {{ it.direction }}
-                    </RouterLink>
-                </div>
-            </section>
 
             <div class="wire">
                 <template v-for="g in groups" :key="g.key">
@@ -336,75 +282,5 @@ onBeforeUnmount(() => window.clearInterval(timer));
     .pg-side {
         align-self: flex-start;
     }
-}
-.wire-read {
-    border: 1px solid var(--rule-subtle);
-    border-radius: var(--radius-card);
-    background: var(--paper-raised);
-    padding: 12px 14px;
-    margin-bottom: 14px;
-}
-.wire-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-.wire-head b {
-    font-size: 12.5px;
-}
-.wire-head .d-btn {
-    margin-left: auto;
-}
-.risk {
-    padding: 2px 8px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-pill);
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-secondary);
-}
-.risk-watch {
-    color: var(--ink);
-    border-color: var(--rule-strong);
-}
-.risk-elevated {
-    color: var(--stamp-oxide);
-    border-color: var(--stamp-oxide);
-}
-.risk-severe {
-    color: var(--paper-raised);
-    background: var(--stamp-oxide);
-    border-color: var(--stamp-oxide);
-}
-.wire-summary {
-    margin: 8px 0 0;
-    font-size: 11.5px;
-    line-height: 1.5;
-    color: var(--ink-secondary);
-    white-space: pre-wrap;
-}
-.wire-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 8px;
-}
-.wchip {
-    padding: 2px 8px;
-    border: 1px solid var(--rule);
-    border-radius: var(--radius-pill);
-    font-size: 10.5px;
-    color: var(--ink-secondary);
-    text-decoration: none;
-}
-.wchip.up {
-    color: var(--green);
-    border-color: var(--green);
-}
-.wchip.down {
-    color: var(--stamp-oxide);
-    border-color: var(--stamp-oxide);
 }
 </style>

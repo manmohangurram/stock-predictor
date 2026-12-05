@@ -27,8 +27,9 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
 - **The wire read.** Once a day (08:30 IST on weekdays, Sunday evening) fifty headlines are triaged
   against the book's money; at most five articles are fetched and read; one compact block records
   the risk, the symbols and the expected life of the move. Medium/high-confidence names enter
-  Watching with the read's note, low ones wait for approval. The News page carries the strip and a
-  "Read the wire now" button, and the block rides in the decide and plan prompts as advisory text.
+  Watching with the read's note, low ones wait for approval. The block rides in the decide and plan
+  prompts as advisory text; the News page stays a list of what arrived, and a manual read is started
+  from Audit → Run now.
 
 ### Changed
 

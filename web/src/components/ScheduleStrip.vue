@@ -134,8 +134,15 @@ async function start(what: string): Promise<void> {
                     <option value="plan_trade">Trade plan</option>
                     <option value="poll">A poll</option>
                     <option value="decide">One instrument</option>
+                    <option value="wire">Wire read</option>
                 </select>
-                <input v-model="symbol" name="symbol" placeholder="INFY.NS" aria-label="Symbol" />
+                <input
+                    v-if="prompt === 'decide'"
+                    v-model="symbol"
+                    name="symbol"
+                    placeholder="INFY.NS"
+                    aria-label="Symbol"
+                />
                 <button
                     class="d-btn d-btn-sm d-btn-primary"
                     type="submit"
