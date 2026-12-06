@@ -822,6 +822,12 @@ func scheduleView(c *gin.Context, st *AppState) {
 	}
 	wireNextAt := tstamp.From(wireNext)
 
+	ipoNext := schedule.NextIPOSlot(now)
+	if markerText("ipo_sync_last") != today && schedule.IPOSlotDue(now) {
+		ipoNext = now
+	}
+	ipoNextAt := tstamp.From(ipoNext)
+
 	c.JSON(http.StatusOK, gin.H{
 		"now": tstamp.From(now),
 		"prompts": []gin.H{
@@ -830,6 +836,7 @@ func scheduleView(c *gin.Context, st *AppState) {
 			entry("plan_trade", "Trade plan", ruleText(sched.Trade), one(sched.Trade, today)),
 			entryOf("poll", "A poll", pollRule(rt), &pollNext, heartbeat("poll_last", "poll")),
 			entryOf("wire", "Wire read", "once a day at 08:30 IST, Sunday 18:30", &wireNextAt, heartbeat("wire_read_at", "wire")),
+			entryOf("ipo", "IPO list", "once a day at 08:30 IST", &ipoNextAt, lastValue("ipo")),
 		},
 	})
 }

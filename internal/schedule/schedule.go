@@ -107,3 +107,30 @@ func NextWireSlot(now time.Time) time.Time {
 	}
 	return ist
 }
+
+// IPOSlotDue is the first tick at or after 08:30 IST on a weekday: NSE publishes its issue list
+// for the day by then.
+func IPOSlotDue(now time.Time) bool {
+	ist := now.UTC().In(istZone)
+	switch ist.Weekday() {
+	case time.Saturday, time.Sunday:
+		return false
+	}
+	return ist.Hour()*3600+ist.Minute()*60+ist.Second() >= 8*3600+1800
+}
+
+// NextIPOSlot is the next 08:30 IST weekday strictly after now.
+func NextIPOSlot(now time.Time) time.Time {
+	ist := now.UTC().In(istZone)
+	for day := 0; day < 8; day++ {
+		d := ist.AddDate(0, 0, day)
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		at := time.Date(d.Year(), d.Month(), d.Day(), 8, 30, 0, 0, istZone)
+		if at.After(ist) {
+			return at
+		}
+	}
+	return ist
+}

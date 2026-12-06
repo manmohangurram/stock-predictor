@@ -14,6 +14,7 @@ import (
 	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/ipo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
@@ -1997,6 +1998,47 @@ func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	_, _ = wire.PruneReads(deps.Pool, now)
 	return true, fmt.Sprintf("wire read: %d headlines, %d articles, %s",
 		read.Headlines, read.Articles, read.Risk), nil
+}
+
+// SyncIPOs pulls NSE's issue list when the day's slot is open, or on demand. The list is a cache;
+// the subscription it carries is copied onto the owner's rows in the same transaction.
+func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	day := schedule.ISTDay(now)
+	if !force {
+		if !schedule.IPOSlotDue(now) {
+			return skip("skipped: the IPO list is not due")
+		}
+		last, err := getSetting(deps.Pool, ipo.SyncMarker)
+		if err != nil {
+			return false, "", err
+		}
+		if last != nil && *last == day {
+			return skip("skipped: the IPO list was already pulled today")
+		}
+	}
+	n, err := ipo.Sync(deps.Pool, &deps.Runtime, now)
+	if err != nil {
+		return false, "", err
+	}
+	if err := putSetting(deps.Pool, ipo.SyncMarker, day, now); err != nil {
+		return false, "", err
+	}
+	return true, fmt.Sprintf("ipo list: %d issues", n), nil
+}
+
+// PickIPO runs one missed-allotment review when one is ready. It is called beside the poll, never
+// inside a request: the answer is not something the owner is waiting on.
+func PickIPO(deps *EngineDeps, now time.Time) (bool, string, error) {
+	model, err := rules.ModelConfigFor(deps.Pool)
+	if err != nil {
+		return false, "", err
+	}
+	if strings.TrimSpace(model.APIKey) == "" {
+		return skip("skipped: no model key is configured")
+	}
+	return ipo.PickDue(&ipo.PickDeps{
+		Pool: deps.Pool, Transport: deps.Transport, Model: model, Now: now,
+	})
 }
 
 var istZone = time.FixedZone("IST", 5*3600+1800)

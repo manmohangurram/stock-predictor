@@ -65,10 +65,10 @@ func TestTheScheduleComesFromTheScheduler(t *testing.T) {
 	if err := json.Unmarshal(body, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Prompts) != 5 {
+	if len(v.Prompts) != 6 {
 		t.Fatalf("%+v", v.Prompts)
 	}
-	want := []string{"plan_stock", "plan_fund", "plan_trade", "poll", "wire"}
+	want := []string{"plan_stock", "plan_fund", "plan_trade", "poll", "wire", "ipo"}
 	for i, p := range want {
 		if v.Prompts[i]["prompt"] != p {
 			t.Fatalf("%d: want %q, got %+v", i, p, v.Prompts[i])
@@ -98,7 +98,7 @@ func TestTheScheduleNamesTheConfiguredTimes(t *testing.T) {
 	if err := json.Unmarshal(body, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Prompts) != 5 {
+	if len(v.Prompts) != 6 {
 		t.Fatalf("%+v", v.Prompts)
 	}
 	if v.Prompts[0].Rule != "once a day, at the open" {

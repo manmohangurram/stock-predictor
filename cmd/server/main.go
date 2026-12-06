@@ -408,6 +408,16 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			} else if ran {
 				slog.Info(note)
 			}
+			if ran, note, err := engine.SyncIPOs(deps, time.Now().UTC(), false); err != nil {
+				slog.Warn("IPO list failed", "error", err)
+			} else if ran {
+				slog.Info(note)
+			}
+			if ran, note, err := engine.PickIPO(deps, time.Now().UTC()); err != nil {
+				slog.Warn("IPO review failed", "error", err)
+			} else if ran {
+				slog.Info("IPO review done", "note", note)
+			}
 			if rep, err := scan.Run(pool, deps.Market, time.Now().UTC(), &scan.Gate{Transport: deps.Transport, Runtime: deps.Runtime}); err == nil && rep.Examined > 0 {
 				slog.Info("watch scan", "examined", rep.Examined, "admitted", rep.Admitted)
 			}
@@ -510,6 +520,15 @@ func runManual(deps *engine.EngineDeps, req api.ManualRequest) {
 			summary = note
 		} else {
 			summary = "no wire read — " + note
+		}
+	case runs.ManualIPO:
+		var ran bool
+		var note string
+		ran, note, err = engine.SyncIPOs(deps, now, true)
+		if ran {
+			summary = note
+		} else {
+			summary = "no IPO list — " + note
 		}
 	}
 	if err != nil {
