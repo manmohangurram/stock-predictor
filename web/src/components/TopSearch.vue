@@ -20,6 +20,7 @@ const query = ref("");
 const instruments = ref<Hit[]>([]);
 const issues = ref<IpoHit[]>([]);
 const active = ref(0);
+const searched = ref(false);
 const busy = ref(false);
 const failure = ref("");
 const watched = ref<Set<string>>(new Set());
@@ -40,7 +41,7 @@ const groups = computed(() => {
     const local = instruments.value.filter(indian);
     const issueOptions = issues.value.map<Option>((hit) => ({ kind: "issue", hit }));
     const typed = query.value.trim();
-    if (!issueOptions.length && typed.length >= 2) {
+    if (searched.value && !issueOptions.length && !local.length && typed.length >= 2) {
         issueOptions.push({ kind: "new", name: typed });
     }
     return [
@@ -98,9 +99,11 @@ async function search(): Promise<void> {
     if (q.length < 2) {
         instruments.value = [];
         issues.value = [];
+        searched.value = false;
         return;
     }
     const mine = ++seq;
+    searched.value = false;
     const [found, local] = await Promise.all([
         api.search(q).catch(() => [] as Hit[]),
         api
@@ -112,9 +115,11 @@ async function search(): Promise<void> {
     instruments.value = found;
     issues.value = local;
     active.value = 0;
+    searched.value = true;
 }
 
 function onInput(): void {
+    searched.value = false;
     window.clearTimeout(timer);
     timer = window.setTimeout(() => void search(), 220);
 }
@@ -263,9 +268,11 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                 </template>
                 <p v-else class="empty">
                     {{
-                        query.trim().length >= 2
-                            ? "Nothing matches that."
-                            : "Type a name, a ticker, an AMFI code, or an issue."
+                        query.trim().length < 2
+                            ? "Type a name, a ticker, an AMFI code, or an issue."
+                            : searched
+                              ? "Nothing matches that."
+                              : "Searching…"
                     }}
                 </p>
             </div>

@@ -23,6 +23,7 @@ const dialog = ref<HTMLDialogElement | null>(null);
 const busy = ref("");
 const failure = ref("");
 const submitted = ref(false);
+const resolving = ref(false);
 const lot = ref<number | null>(props.row?.lot ?? null);
 
 const form = reactive({
@@ -83,19 +84,6 @@ function stepBy(sign: 1 | -1): void {
     form.qty = String(next >= step.value ? next : step.value);
 }
 
-async function loadLot(): Promise<void> {
-    const symbol = form.symbol.trim();
-    if (editing.value || !symbol) return;
-    try {
-        const detail = await api.ipoSheet(symbol);
-        lot.value = detail.lot;
-        if (!form.qty && detail.lot) form.qty = String(detail.lot);
-        if (!form.name && detail.name) form.name = detail.name;
-    } catch {
-        // A missing sheet costs the default quantity, not the form.
-    }
-}
-
 function firstWord(name: string): string {
     const word = name.trim().split(/[^A-Za-z0-9]+/)[0] ?? "";
     return word.toUpperCase();
@@ -129,7 +117,6 @@ async function resolveByName(): Promise<void> {
         const cached = hits[0];
         if (cached?.symbol) {
             applyHit(cached);
-            void loadLot();
             return;
         }
     } catch {
@@ -140,7 +127,6 @@ async function resolveByName(): Promise<void> {
         const hit = hits.find((h) => h.class === "stock" && /\.NS$/.test(h.code));
         if (hit) {
             form.symbol = hit.code.replace(/\.NS$/, "");
-            await loadLot();
             return;
         }
     } catch {
@@ -148,10 +134,13 @@ async function resolveByName(): Promise<void> {
     }
     const guess = firstWord(name);
     if (!guess) return;
+    resolving.value = true;
     try {
         applyDetail(await api.ipoSheet(guess), guess);
     } catch {
         /* no such symbol; the field stays empty */
+    } finally {
+        resolving.value = false;
     }
 }
 
@@ -239,7 +228,6 @@ function close(): void {
 
 onMounted(() => {
     dialog.value?.showModal();
-    void loadLot();
     void resolveByName();
 });
 </script>
@@ -272,6 +260,7 @@ onMounted(() => {
                 <label class="fld">
                     <span>Symbol</span>
                     <input v-model="form.symbol" autocomplete="off" />
+                    <em v-if="resolving">looking up the issue…</em>
                 </label>
 
                 <label class="fld">
