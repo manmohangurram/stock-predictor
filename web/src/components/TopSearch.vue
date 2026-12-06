@@ -9,7 +9,10 @@ import { Search } from "lucide-vue-next";
 import { useRouter } from "vue-router";
 import { api, type Hit, type IpoHit } from "../api";
 
-type Option = { kind: "instrument"; hit: Hit } | { kind: "issue"; hit: IpoHit };
+type Option =
+    | { kind: "instrument"; hit: Hit }
+    | { kind: "issue"; hit: IpoHit }
+    | { kind: "new"; name: string };
 
 const router = useRouter();
 const open = ref(false);
@@ -35,6 +38,11 @@ const indian = (h: Hit): boolean =>
 
 const groups = computed(() => {
     const local = instruments.value.filter(indian);
+    const issueOptions = issues.value.map<Option>((hit) => ({ kind: "issue", hit }));
+    const typed = query.value.trim();
+    if (!issueOptions.length && typed.length >= 2) {
+        issueOptions.push({ kind: "new", name: typed });
+    }
     return [
         {
             label: "Stocks",
@@ -48,20 +56,18 @@ const groups = computed(() => {
                 .filter((h) => h.class === "mutual_fund")
                 .map<Option>((hit) => ({ kind: "instrument", hit })),
         },
-        {
-            label: "Issues",
-            options: issues.value.map<Option>((hit) => ({ kind: "issue", hit })),
-        },
+        { label: "Issues", options: issueOptions },
     ].filter((g) => g.options.length);
 });
 
 const flat = computed(() => groups.value.flatMap((g) => g.options).slice(0, SHOWN));
 const selected = (o: Option): boolean => {
     const at = flat.value[active.value];
-    if (!at || at.kind !== o.kind) return false;
-    return at.kind === "instrument"
-        ? at.hit.code === (o.hit as Hit).code
-        : at.hit.symbol === (o.hit as IpoHit).symbol;
+    if (!at) return false;
+    if (at.kind === "instrument" && o.kind === "instrument") return at.hit.code === o.hit.code;
+    if (at.kind === "issue" && o.kind === "issue") return at.hit.symbol === o.hit.symbol;
+    if (at.kind === "new" && o.kind === "new") return at.name === o.name;
+    return false;
 };
 const watchLabel = (h: Hit): string => (watched.value.has(h.code) ? "Watching" : "Watch");
 
@@ -118,6 +124,11 @@ async function choose(option: Option | undefined): Promise<void> {
     busy.value = true;
     failure.value = "";
     try {
+        if (option.kind === "new") {
+            close();
+            await router.push({ path: "/", query: { mode: "ipo", name: option.name } });
+            return;
+        }
         if (option.kind === "issue") {
             close();
             await router.push({ path: "/", query: { mode: "ipo", add: option.hit.symbol } });
@@ -217,7 +228,13 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                         <div class="dlg-group">{{ g.label }}</div>
                         <div
                             v-for="o in g.options"
-                            :key="o.kind === 'instrument' ? o.hit.code : o.hit.symbol"
+                            :key="
+                                o.kind === 'instrument'
+                                    ? o.hit.code
+                                    : o.kind === 'issue'
+                                      ? o.hit.symbol
+                                      : 'new'
+                            "
                             class="dlg-opt watch-opt"
                             :class="{ sel: selected(o) }"
                             role="option"
@@ -232,10 +249,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                                     watchLabel(o.hit)
                                 }}</span>
                             </template>
-                            <template v-else>
+                            <template v-else-if="o.kind === 'issue'">
                                 <b>{{ o.hit.name }}</b>
                                 <span class="meta">{{ o.hit.symbol }}</span>
                                 <span class="state on">{{ o.hit.board || "issue" }}</span>
+                            </template>
+                            <template v-else>
+                                <b>Add “{{ o.name }}” as an issue</b>
+                                <span class="meta">not in NSE’s list</span>
                             </template>
                         </div>
                     </template>

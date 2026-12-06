@@ -13,6 +13,7 @@ const props = withDefaults(
         max?: string;
         hint?: string;
         note?: string;
+        error?: string;
         placeholder?: string;
         disabled?: boolean;
     }>(),
@@ -23,6 +24,7 @@ const props = withDefaults(
         max: "",
         hint: "Use 22 Nov 2026",
         note: "",
+        error: "",
         placeholder: "22 Nov 2026",
         disabled: false,
     },
@@ -109,7 +111,8 @@ function onPick(event: Event): void {
                 @change="onPick"
             />
         </div>
-        <em v-if="invalid && touched" class="appdate-hint">{{ hint }}</em>
+        <em v-if="error" class="appdate-hint">{{ error }}</em>
+        <em v-else-if="invalid && touched" class="appdate-hint">{{ hint }}</em>
         <em v-else-if="note" class="appdate-note">{{ note }}</em>
     </label>
 </template>
