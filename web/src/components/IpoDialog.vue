@@ -84,22 +84,6 @@ function stepBy(sign: 1 | -1): void {
     form.qty = String(next >= step.value ? next : step.value);
 }
 
-async function loadLot(): Promise<void> {
-    const symbol = form.symbol.trim();
-    if (editing.value || !symbol) return;
-    resolving.value = true;
-    try {
-        const detail = await api.ipoSheet(symbol);
-        lot.value = detail.lot;
-        if (!form.qty && detail.lot) form.qty = String(detail.lot);
-        if (!form.name && detail.name) form.name = detail.name;
-    } catch {
-        // A missing sheet costs the default quantity, not the form.
-    } finally {
-        resolving.value = false;
-    }
-}
-
 function firstWord(name: string): string {
     const word = name.trim().split(/[^A-Za-z0-9]+/)[0] ?? "";
     return word.toUpperCase();
@@ -133,7 +117,6 @@ async function resolveByName(): Promise<void> {
         const cached = hits[0];
         if (cached?.symbol) {
             applyHit(cached);
-            void loadLot();
             return;
         }
     } catch {
@@ -144,7 +127,6 @@ async function resolveByName(): Promise<void> {
         const hit = hits.find((h) => h.class === "stock" && /\.NS$/.test(h.code));
         if (hit) {
             form.symbol = hit.code.replace(/\.NS$/, "");
-            await loadLot();
             return;
         }
     } catch {
@@ -246,7 +228,6 @@ function close(): void {
 
 onMounted(() => {
     dialog.value?.showModal();
-    void loadLot();
     void resolveByName();
 });
 </script>
