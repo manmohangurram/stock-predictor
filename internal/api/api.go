@@ -213,6 +213,8 @@ func Router(st *AppState) *gin.Engine {
 	r.GET("/api/calls/:id", func(c *gin.Context) { callDetail(c, st) })
 	r.GET("/api/market", func(c *gin.Context) { marketState(c, st) })
 	r.GET("/api/news", func(c *gin.Context) { newsHandler(c, st) })
+	r.POST("/api/news/:id/links", func(c *gin.Context) { addNewsLink(c, st) })
+	r.DELETE("/api/news/:id/links/:symbol", func(c *gin.Context) { removeNewsLink(c, st) })
 	r.GET("/api/wire", func(c *gin.Context) { wireView(c, st) })
 	r.POST("/api/wire/suggestions/:id/approve", func(c *gin.Context) { approveWireSuggestion(c, st) })
 	r.POST("/api/wire/suggestions/:id/reject", func(c *gin.Context) { rejectWireSuggestion(c, st) })

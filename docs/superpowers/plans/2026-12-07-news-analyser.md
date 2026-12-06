@@ -1,0 +1,54 @@
+# Plan — news analyser and link editing
+
+Implements `2026-12-07-news-analyser-design.md`. One PR, one migration, no new table.
+
+Every slice: `go build ./...`, `gofmt -l cmd internal`, `go vet ./...`, `go test ./...`. Slice 5 also
+runs `cd web && npx vitest run && npm run build && npm run format:check` and takes screenshots at
+1440 and 390.
+
+---
+
+## Slice 1 — the matcher
+
+- `internal/news/news.go`: `Match` builds a corpus of every target's first word and bare ticker; a
+  word two targets claim is evidence for neither. The first word is matched as a word, the name is
+  also tried without its company suffix.
+- `engine.RefreshNews` asks `news.Match` over the whole instrument table instead of `news.Matches`.
+
+## Slice 2 — links with a source
+
+- Migration `0039`: `news_links.added_by`.
+- `internal/news/links.go`: `AddLink`, `RemoveLink`, `ReplaceLinks`, `InstrumentFor`, and the
+  `recompute` that re-derives `news.instrument_id` on every write.
+- Tests: one link is the prompt's column, two leave it null, a read replaces its own links and keeps
+  the owner's.
+
+## Slice 3 — the analyser
+
+- `prompts/news_analyse_v1.md` in both copies, registered in `templates`.
+- `internal/schedule`: `AnalyseWindow` — weekdays, 09:00–15:30 IST.
+- `internal/news/analyse.go`: the pass — pending headlines, one call, resolve, replace links, collect
+  suggestions.
+- `engine.AnalyseNews` + `suggestName`: store the suggestion against the day's wire read, push one
+  notification per name.
+- `cmd/server`: the call beside `news.Poll`.
+- `pollInstrument`: the headline trigger is confined to `AnalyseWindow`.
+
+## Slice 4 — editing links
+
+- `POST /api/news/{id}/links`, `DELETE /api/news/{id}/links/{symbol}`, both answering with the row's
+  chips.
+- `api.ts`: `addNewsLink`, `removeNewsLink`.
+- `NewsView.vue`: the `+` chip and the popover — current links with `Remove`, then a search field.
+
+## Slice 5 — the one-day chart
+
+- `models.LastSession`; `1d` asks for seven days and keeps the newest session; the prompt's intraday
+  tape is trimmed the same way.
+- Test: the newest day survives, an empty list stays empty.
+
+## Slice 6 — docs
+
+- `AGENTS.md`: the prompt list gains `news_analyse_v1`.
+- `docs/testing/flows.md`: a News section for the `+` popover and the window rule.
+- `CHANGELOG.md`: `v1.8.0`.

@@ -166,6 +166,10 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	targets, err := newsTargets(deps.Pool)
+	if err != nil {
+		return 0, err
+	}
 	stored := 0
 	for _, instrument := range instruments {
 		rows, err := deps.NewsSearch(client, instrument.Name, 2)
@@ -174,7 +178,10 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 		}
 		kept := []models.Headline{}
 		for _, h := range rows {
-			if !hasIdeographic(h.Title) && news.Matches(h.Title, instrument.Name, instrument.Symbol) {
+			if hasIdeographic(h.Title) {
+				continue
+			}
+			if namesInstrument(news.Match(h.Title, targets), instrument.ID) {
 				kept = append(kept, h)
 			}
 		}
@@ -190,6 +197,33 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 		return stored, err
 	}
 	return stored, nil
+}
+
+// The whole tracked set, so one shared word cannot link a story to the wrong company.
+func newsTargets(pool *sql.DB) ([]news.Target, error) {
+	rows, err := pool.Query(`SELECT id, symbol, name FROM instruments`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []news.Target{}
+	for rows.Next() {
+		var t news.Target
+		if err := rows.Scan(&t.InstrumentID, &t.Symbol, &t.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func namesInstrument(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
 }
 
 // True once per IST day per reason: the same band edge must not buy ninety-six calls.
@@ -993,9 +1027,9 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	}
 	priceWindow := "(intraday tape unavailable)"
 	intraday := []models.Bar{}
-	// One day, not five: the prompt only reads the last four hours, and the tape is never stored.
-	if t, err := deps.Market.Intraday(instrument.Symbol, "15m", "1d"); err == nil {
-		intraday = t
+	// A week, trimmed to the newest session: before the open the last 24 hours hold no bars at all.
+	if t, err := deps.Market.Intraday(instrument.Symbol, "15m", "7d"); err == nil {
+		intraday = models.LastSession(t)
 		priceWindow = formatWindow(intraday, deps.Runtime.PromptWindowHours, now)
 	} else {
 		slog.Debug("no intraday tape", "symbol", instrument.Symbol, "error", err)
@@ -1343,7 +1377,9 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	if err != nil {
 		unchanged = false
 	}
-	headlinesChanged := !unchanged
+	// A headline is only a reason to ask while the exchange is open; a night-time story waits for
+	// the 09:00 run.
+	headlinesChanged := !unchanged && schedule.AnalyseWindow(now)
 	slog.Debug("instrument gathered", "symbol", instrument.Symbol, "bars", len(g.bars),
 		"news", len(g.news), "held", heldQty(g.position), "available", g.available,
 		"candidate", candidate.Action, "entry", candidate.Entry, "qty", candidate.Qty,
@@ -2032,6 +2068,68 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 		return false, "", err
 	}
 	return true, fmt.Sprintf("ipo list: %d issues", n), nil
+}
+
+// AnalyseNews reads the headlines since the last run and answers one question: which listed company
+// does each move? It runs only between the pre-open and the close, so a story that lands at night is
+// analysed once at 09:00 with the price gap already known.
+func AnalyseNews(deps *EngineDeps, now time.Time) (bool, string, error) {
+	model, err := rules.ModelConfigFor(deps.Pool)
+	if err != nil {
+		return false, "", err
+	}
+	if strings.TrimSpace(model.APIKey) == "" {
+		return skip("skipped: no model key is configured")
+	}
+	res, err := news.Analyse(deps.Pool, deps.Transport, model, &deps.Runtime, now)
+	if err != nil {
+		return false, "", err
+	}
+	suggested := 0
+	if len(res.Suggested) > 0 {
+		for _, s := range res.Suggested {
+			if s.Confidence == "low" {
+				continue
+			}
+			if err := suggestName(deps, s, now); err != nil {
+				slog.Warn("news suggestion failed", "symbol", s.Symbol, "error", err)
+				continue
+			}
+			suggested++
+		}
+	}
+	if res.Headlines == 0 {
+		return false, "", nil
+	}
+	return true, fmt.Sprintf("news analysed: %d headlines, %d linked, %d suggested",
+		res.Headlines, res.Linked, suggested), nil
+}
+
+// suggestName stores the name for approval and pushes it. A suggestion is not an instrument: the
+// owner's approval is what puts it on the watchlist.
+func suggestName(deps *EngineDeps, s news.Suggestion, now time.Time) error {
+	read, err := wire.LatestRead(deps.Pool)
+	if err != nil || read.Day != schedule.ISTDay(now) {
+		return fmt.Errorf("no wire read today to attach a suggestion to")
+	}
+	if err := wire.AddSuggestion(deps.Pool, wire.Suggestion{
+		Symbol: s.Symbol, Name: s.Name, Reason: s.Reason,
+		Confidence: s.Confidence, ReadID: read.ID,
+	}, now); err != nil {
+		return err
+	}
+	verb := "bad news"
+	if s.Direction == "up" {
+		verb = "good news"
+	}
+	_, err = notify.Dispatch(deps.Pool, deps.Notifier, notify.Notification{
+		Title:     fmt.Sprintf("Wire suggests %s", s.Name),
+		Body:      fmt.Sprintf("%s — %s", verb, s.Reason),
+		Priority:  notify.PriorityDefault,
+		DedupeKey: "news-suggest-" + s.Symbol,
+		Symbol:    s.Symbol,
+	})
+	return err
 }
 
 // SettleIPO moves every issue whose listing day has arrived into Watching. It is called beside the

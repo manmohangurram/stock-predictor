@@ -5,8 +5,8 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
-import { Newspaper } from "lucide-vue-next";
-import { api, type NewsRow } from "../api";
+import { Newspaper, Search } from "lucide-vue-next";
+import { api, type Hit, type NewsLink, type NewsRow } from "../api";
 import { clock } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 
@@ -28,6 +28,75 @@ const PAGE = 40;
 
 const named = computed(() => rows.value.filter((r) => r.links.length).length);
 const more = computed(() => rows.value.length < total.value);
+
+const openId = ref<string | null>(null);
+const query = ref("");
+const hits = ref<Hit[]>([]);
+const linkBusy = ref(false);
+const linkFailure = ref("");
+let linkTimer: number | undefined;
+
+const bare = (symbol: string) => symbol.replace(/\.(NS|BO)$/, "");
+
+function toggleLinks(r: NewsRow): void {
+    openId.value = openId.value === r.id ? null : r.id;
+    query.value = "";
+    hits.value = [];
+    linkFailure.value = "";
+}
+
+function onLinkSearch(): void {
+    window.clearTimeout(linkTimer);
+    linkTimer = window.setTimeout(() => void searchLinks(), 220);
+}
+
+async function searchLinks(): Promise<void> {
+    const q = query.value.trim();
+    if (q.length < 2) {
+        hits.value = [];
+        return;
+    }
+    try {
+        const found = await api.search(q);
+        hits.value = found
+            .filter(
+                (h) =>
+                    h.class === "stock" &&
+                    (h.venue === "NSE" || h.venue === "Bombay" || /\.(NS|BO)$/.test(h.code)),
+            )
+            .slice(0, 4);
+    } catch {
+        hits.value = [];
+    }
+}
+
+async function addLink(r: NewsRow, hit: Hit): Promise<void> {
+    if (linkBusy.value) return;
+    linkBusy.value = true;
+    linkFailure.value = "";
+    try {
+        r.links = (await api.addNewsLink(r.id, hit.code, hit.name)).links;
+        query.value = "";
+        hits.value = [];
+    } catch (e) {
+        linkFailure.value = String(e);
+    } finally {
+        linkBusy.value = false;
+    }
+}
+
+async function removeLink(r: NewsRow, l: NewsLink): Promise<void> {
+    if (linkBusy.value) return;
+    linkBusy.value = true;
+    linkFailure.value = "";
+    try {
+        r.links = (await api.removeNewsLink(r.id, l.symbol)).links;
+    } catch (e) {
+        linkFailure.value = String(e);
+    } finally {
+        linkBusy.value = false;
+    }
+}
 
 const groups = computed(() => {
     const out: { key: string; label: string; date: string; rows: NewsRow[] }[] = [];
@@ -134,7 +203,66 @@ onBeforeUnmount(() => window.clearInterval(timer));
                                     :to="`/i/${encodeURIComponent(l.symbol)}`"
                                     >{{ l.symbol.replace(/\.(NS|BO)$/, "") }}</RouterLink
                                 >
+                                <button
+                                    class="chip-add"
+                                    type="button"
+                                    :aria-label="`Edit the stocks linked to ${r.title}`"
+                                    :aria-expanded="openId === r.id"
+                                    @click="toggleLinks(r)"
+                                >
+                                    +
+                                </button>
                             </p>
+                            <div v-if="openId === r.id" class="linkpop">
+                                <p class="lhead">Linked</p>
+                                <div v-for="l in r.links" :key="l.symbol" class="lrow">
+                                    <span
+                                        ><b>{{ l.name }}</b
+                                        ><em
+                                            >{{ bare(l.symbol)
+                                            }}<template v-if="l.in_book">
+                                                · in the book</template
+                                            ></em
+                                        ></span
+                                    >
+                                    <button
+                                        type="button"
+                                        class="lrm"
+                                        :disabled="linkBusy"
+                                        @click="removeLink(r, l)"
+                                    >
+                                        Remove
+                                    </button>
+                                </div>
+                                <p v-if="!r.links.length" class="lnone">No stock linked yet.</p>
+                                <p class="lhead">Add a stock</p>
+                                <label class="lsearch">
+                                    <Search :size="13" :stroke-width="2" aria-hidden="true" />
+                                    <input
+                                        v-model="query"
+                                        type="search"
+                                        autocomplete="off"
+                                        placeholder="Name or symbol"
+                                        aria-label="Search a stock to link"
+                                        @input="onLinkSearch"
+                                    />
+                                </label>
+                                <button
+                                    v-for="h in hits"
+                                    :key="h.code"
+                                    type="button"
+                                    class="lhit"
+                                    :disabled="linkBusy"
+                                    @click="addLink(r, h)"
+                                >
+                                    <span
+                                        ><b>{{ h.name }}</b
+                                        ><em>{{ bare(h.code) }}</em></span
+                                    >
+                                    <span class="lplus">Add</span>
+                                </button>
+                                <p v-if="linkFailure" class="lfail">{{ linkFailure }}</p>
+                            </div>
                         </div>
                     </article>
                 </template>
@@ -266,8 +394,141 @@ onBeforeUnmount(() => window.clearInterval(timer));
     background: var(--green-bg);
     color: var(--green);
 }
+.chip-add {
+    font-family: var(--font-ledger);
+    font-size: 10px;
+    line-height: 1;
+    padding: 2px 6px;
+    border: 1px dashed var(--rule);
+    border-radius: var(--radius-stamp);
+    background: transparent;
+    color: var(--ink-tertiary);
+    cursor: pointer;
+}
+.chip-add:hover {
+    color: var(--brand);
+    border-color: var(--brand);
+}
+.nx {
+    position: relative;
+}
+.linkpop {
+    position: absolute;
+    left: 76px;
+    top: 64px;
+    z-index: 20;
+    width: 340px;
+    max-width: calc(100vw - 80px);
+    padding: 10px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    background: var(--paper-raised);
+    box-shadow: 0 18px 44px rgb(16 23 21 / 0.22);
+}
+.lhead {
+    margin: 0 2px 4px;
+    font-size: 9.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--ink-tertiary);
+}
+.lrow,
+.lhit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+}
+.lrow:hover,
+.lhit:hover {
+    background: var(--paper-soft);
+}
+.lrow b,
+.lhit b {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+}
+.lrow em,
+.lhit em {
+    display: block;
+    margin-top: 1px;
+    font-style: normal;
+    font-family: var(--font-ledger);
+    font-size: 10px;
+    color: var(--ink-tertiary);
+}
+.lrm {
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--paper-raised);
+    font: inherit;
+    font-size: 10.5px;
+    color: var(--stamp-oxide);
+    cursor: pointer;
+}
+.lrm:hover {
+    border-color: var(--stamp-oxide);
+}
+.lhit {
+    width: 100%;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+.lplus {
+    font-family: var(--font-ledger);
+    font-size: 10px;
+    color: var(--brand);
+}
+.lsearch {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    margin: 6px 0 4px;
+    padding: 0 10px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--paper-soft);
+    color: var(--ink-tertiary);
+}
+.lsearch input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font: inherit;
+    font-size: 12.5px;
+    color: var(--ink);
+}
+.lnone,
+.lfail {
+    margin: 4px 2px;
+    font-size: 11px;
+    color: var(--ink-tertiary);
+}
+.lfail {
+    color: var(--stamp-oxide);
+}
 .more {
     margin: 18px 0 4px;
+}
+@media (max-width: 900px) {
+    .linkpop {
+        left: 48px;
+        right: 8px;
+        width: auto;
+        max-width: none;
+    }
 }
 @media (max-width: 900px) {
     .nx {

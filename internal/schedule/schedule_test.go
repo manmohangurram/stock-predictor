@@ -97,3 +97,28 @@ func TestTheNextWireSlotSkipsSaturday(t *testing.T) {
 		t.Fatalf("Sunday after the read: got %s", got)
 	}
 }
+
+func TestTheAnalyserWindowIsThePreOpenAndTheSession(t *testing.T) {
+	ist := time.FixedZone("IST", 330*60)
+	cases := []struct {
+		at   string
+		want bool
+	}{
+		{"2026-12-07T08:59:00", false},
+		{"2026-12-07T09:00:00", true},
+		{"2026-12-07T12:30:00", true},
+		{"2026-12-07T15:30:00", true},
+		{"2026-12-07T15:31:00", false},
+		{"2026-12-07T20:00:00", false},
+		{"2026-12-05T11:00:00", false},
+	}
+	for _, c := range cases {
+		at, err := time.ParseInLocation("2006-01-02T15:04:05", c.at, ist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := AnalyseWindow(at.UTC()); got != c.want {
+			t.Errorf("%s → %v, want %v", c.at, got, c.want)
+		}
+	}
+}

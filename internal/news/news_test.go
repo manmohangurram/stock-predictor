@@ -42,6 +42,38 @@ func TestTheSymbolIsAWholeWordOnly(t *testing.T) {
 	}
 }
 
+// Two tracked companies share a word; a headline naming one must not link the other through its
+// ticker.
+func TestATickerSharedWithAnotherNameLinksOnlyTheNamedOne(t *testing.T) {
+	every := []Target{
+		{InstrumentID: "airline", Symbol: "INDIGO.NS", Name: "InterGlobe Aviation"},
+		{InstrumentID: "paints", Symbol: "INDIGOPNTS.NS", Name: "Indigo Paints"},
+	}
+	got := Match("Indigo Paints falls 4% after a block deal", every)
+	if len(got) != 1 || got[0] != "paints" {
+		t.Fatalf("want only the paints id, got %v", got)
+	}
+}
+
+func TestAWordTwoTrackedNamesShareLinksNeither(t *testing.T) {
+	every := []Target{
+		{InstrumentID: "airline", Symbol: "INDIGO.NS", Name: "InterGlobe Aviation"},
+		{InstrumentID: "paints", Symbol: "INDIGOPNTS.NS", Name: "Indigo Paints"},
+	}
+	got := Match("IndiGo grounds thirty flights", every)
+	if len(got) != 0 {
+		t.Fatalf("an ambiguous word linked %v", got)
+	}
+}
+
+func TestTheCompanySuffixIsNotRequired(t *testing.T) {
+	every := []Target{{InstrumentID: "f", Symbol: "ICIL.NS", Name: "Indo Count Industries Limited"}}
+	got := Match("Indo Count Industries rises 3% on a strong quarter", every)
+	if len(got) != 1 || got[0] != "f" {
+		t.Fatalf("want the one id, got %v", got)
+	}
+}
+
 func TestUnderCap(t *testing.T) {
 	cases := []struct {
 		count, cap int64

@@ -3,6 +3,8 @@ package api
 import (
 	"database/sql"
 	"net/http"
+	"stock-predictor/internal/models"
+	"stock-predictor/internal/news"
 	"strconv"
 	"strings"
 
@@ -134,4 +136,57 @@ func linksFor(pool *sql.DB, ids []string) (map[string][]NewsLink, error) {
 		out[newsID] = append(out[newsID], l)
 	}
 	return out, rows.Err()
+}
+
+// addNewsLink attaches a symbol the owner typed to a story. The instrument is created inactive when
+// the exchange quotes it but nobody holds it, so the chip is a link, not a position.
+func addNewsLink(c *gin.Context, st *AppState) {
+	id := strings.TrimSpace(c.Param("id"))
+	var body struct {
+		Symbol string `json:"symbol"`
+		Name   string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || strings.TrimSpace(body.Symbol) == "" {
+		respondErr(c, badRequest("a symbol is required"))
+		return
+	}
+	instrumentID, err := news.InstrumentFor(st.Pool, body.Symbol, body.Name)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	if err := news.AddLink(st.Pool, id, instrumentID, news.ByUser); err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	respondLinks(c, st, id)
+}
+
+func removeNewsLink(c *gin.Context, st *AppState) {
+	id := strings.TrimSpace(c.Param("id"))
+	symbol := models.NormalizeSymbol(c.Param("symbol"))
+	var instrumentID string
+	err := st.Pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&instrumentID)
+	if err != nil {
+		respondErr(c, badRequest("no such instrument"))
+		return
+	}
+	if err := news.RemoveLink(st.Pool, id, instrumentID); err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	respondLinks(c, st, id)
+}
+
+func respondLinks(c *gin.Context, st *AppState, newsID string) {
+	links, err := linksFor(st.Pool, []string{newsID})
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	rows := links[newsID]
+	if rows == nil {
+		rows = []NewsLink{}
+	}
+	c.JSON(http.StatusOK, gin.H{"links": rows})
 }

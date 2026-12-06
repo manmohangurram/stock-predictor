@@ -276,8 +276,8 @@ func chartSeries(st *AppState, id, symbol, class, rng, from, to string) ([]model
 	}
 	switch rng {
 	case "1d":
-		bars, err := liveBars(st, symbol, "15m", "1d", time.Time{}, time.Time{})
-		return bars, "15m", err
+		bars, err := liveBars(st, symbol, "15m", "7d", time.Time{}, time.Time{})
+		return models.LastSession(bars), "15m", err
 	case "1w":
 		bars, err := liveBars(st, symbol, "60m", "5d", time.Time{}, time.Time{})
 		return bars, "60m", err

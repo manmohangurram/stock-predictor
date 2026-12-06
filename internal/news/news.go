@@ -280,16 +280,14 @@ var stop = map[string]bool{
 }
 
 // Match returns the instrument ids a headline names. The full name or a distinctive first word is
-// enough; a shared first word ("Bank", "India") is not.
+// enough; a word that another tracked name or ticker also claims is not, because that word no longer
+// says which company is meant.
 func Match(title string, targets []Target) []string {
 	lowered := strings.ToLower(title)
-	firsts := map[string]int{}
-	for _, t := range targets {
-		firsts[firstWord(t.Name)]++
-	}
+	c := newCorpus(targets)
 	out := []string{}
 	for _, t := range targets {
-		if namesIn(lowered, title, t, firsts) {
+		if namesIn(lowered, title, t, c) {
 			out = append(out, t.InstrumentID)
 		}
 	}
@@ -297,7 +295,7 @@ func Match(title string, targets []Target) []string {
 }
 
 func names(title string, t Target) bool {
-	return namesIn(strings.ToLower(title), title, t, map[string]int{firstWord(t.Name): 1})
+	return namesIn(strings.ToLower(title), title, t, newCorpus([]Target{t}))
 }
 
 // Matches is the one-name form of Match, for a caller that already knows which stock a headline
@@ -306,20 +304,69 @@ func Matches(title, name, symbol string) bool {
 	return names(title, Target{Symbol: symbol, Name: name})
 }
 
-func namesIn(lowered, title string, t Target, firsts map[string]int) bool {
+// corpus is the whole tracked set narrowed to the words a link may turn on: each target's first name
+// word and its bare ticker, and which targets claim each.
+type corpus struct {
+	claims map[string]map[string]bool
+}
+
+func newCorpus(targets []Target) corpus {
+	c := corpus{claims: map[string]map[string]bool{}}
+	for _, t := range targets {
+		for _, word := range []string{firstWord(t.Name), bareSymbol(t.Symbol)} {
+			if word == "" {
+				continue
+			}
+			if c.claims[word] == nil {
+				c.claims[word] = map[string]bool{}
+			}
+			c.claims[word][t.InstrumentID] = true
+		}
+	}
+	return c
+}
+
+func (c corpus) shared(word, id string) bool {
+	for other := range c.claims[word] {
+		if other != id {
+			return true
+		}
+	}
+	return false
+}
+
+func namesIn(lowered, title string, t Target, c corpus) bool {
 	full := strings.ToLower(strings.TrimSpace(t.Name))
 	if len(full) >= 4 && strings.Contains(lowered, full) {
 		return true
 	}
-	fw := firstWord(t.Name)
-	if len(fw) >= 5 && !stop[fw] && firsts[fw] == 1 && strings.Contains(lowered, fw) {
+	if bare := bareName(t.Name); bare != full && len(bare) >= 4 && strings.Contains(lowered, bare) {
 		return true
 	}
-	sym := strings.NewReplacer(".NS", "", ".BO", "").Replace(strings.ToUpper(t.Symbol))
-	if len(sym) >= 3 && hasWord(title, sym) {
+	fw := firstWord(t.Name)
+	if len(fw) >= 5 && !stop[fw] && !c.shared(fw, t.InstrumentID) && hasWord(lowered, fw) {
+		return true
+	}
+	sym := bareSymbol(t.Symbol)
+	if len(sym) >= 3 && !c.shared(sym, t.InstrumentID) && hasWord(title, sym) {
 		return true
 	}
 	return false
+}
+
+// bareName drops the company suffix, which a headline leaves out: "Monomark Engineering Limited"
+// is the "Monomark Engineering" of the story.
+func bareName(name string) string {
+	tokens := strings.Fields(strings.ToLower(strings.TrimSpace(name)))
+	for len(tokens) > 1 && stop[tokens[len(tokens)-1]] {
+		tokens = tokens[:len(tokens)-1]
+	}
+	return strings.Join(tokens, " ")
+}
+
+func bareSymbol(symbol string) string {
+	s := strings.NewReplacer(".NS", "", ".BO", "").Replace(strings.ToUpper(symbol))
+	return strings.ToLower(s)
 }
 
 func firstWord(s string) string {
