@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"stock-predictor/internal/httpx"
@@ -155,7 +156,33 @@ func Lookup(pool *sql.DB, query string, limit int) ([]Hit, error) {
 }
 
 // Sheet reads the issue's own page for the bid lot. One request, on the one call that matters.
+// Sheet reads the issue's own page for the bid lot. NSE answers this in ~5 s and the same issue is
+// opened more than once, so the parsed answer is kept briefly.
 func Sheet(rt *rules.Runtime, symbol string) (Detail, error) {
+	key := strings.ToUpper(strings.TrimSpace(symbol))
+	if cached, ok := sheetCache.Load(key); ok {
+		if entry := cached.(sheetEntry); time.Since(entry.at) < sheetTTL {
+			return entry.detail, nil
+		}
+	}
+	detail, err := fetchSheet(rt, symbol)
+	if err != nil {
+		return Detail{}, err
+	}
+	sheetCache.Store(key, sheetEntry{detail: detail, at: time.Now()})
+	return detail, nil
+}
+
+type sheetEntry struct {
+	detail Detail
+	at     time.Time
+}
+
+var sheetCache sync.Map
+
+const sheetTTL = 10 * time.Minute
+
+func fetchSheet(rt *rules.Runtime, symbol string) (Detail, error) {
 	client, err := httpx.ClientWith(rt, 25, userAgent)
 	if err != nil {
 		return Detail{}, err

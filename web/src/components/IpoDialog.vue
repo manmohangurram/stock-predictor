@@ -23,6 +23,7 @@ const dialog = ref<HTMLDialogElement | null>(null);
 const busy = ref("");
 const failure = ref("");
 const submitted = ref(false);
+const resolving = ref(false);
 const lot = ref<number | null>(props.row?.lot ?? null);
 
 const form = reactive({
@@ -86,6 +87,7 @@ function stepBy(sign: 1 | -1): void {
 async function loadLot(): Promise<void> {
     const symbol = form.symbol.trim();
     if (editing.value || !symbol) return;
+    resolving.value = true;
     try {
         const detail = await api.ipoSheet(symbol);
         lot.value = detail.lot;
@@ -93,6 +95,8 @@ async function loadLot(): Promise<void> {
         if (!form.name && detail.name) form.name = detail.name;
     } catch {
         // A missing sheet costs the default quantity, not the form.
+    } finally {
+        resolving.value = false;
     }
 }
 
@@ -148,10 +152,13 @@ async function resolveByName(): Promise<void> {
     }
     const guess = firstWord(name);
     if (!guess) return;
+    resolving.value = true;
     try {
         applyDetail(await api.ipoSheet(guess), guess);
     } catch {
         /* no such symbol; the field stays empty */
+    } finally {
+        resolving.value = false;
     }
 }
 
@@ -272,6 +279,7 @@ onMounted(() => {
                 <label class="fld">
                     <span>Symbol</span>
                     <input v-model="form.symbol" autocomplete="off" />
+                    <em v-if="resolving">looking up the issue…</em>
                 </label>
 
                 <label class="fld">
