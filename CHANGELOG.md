@@ -1,3 +1,15 @@
+## v1.7.1
+
+Two fixes to the IPO tab.
+
+### Fixed
+
+- The **IPO** segment no longer lights **Long-term** up with it; the two read as one selection.
+- A fresh install pulls NSE's issue list even outside the 08:30 IST slot, so the search's **Issues**
+  group answers instead of staying empty until the next weekday morning.
+
+---
+
 ## v1.7.0
 
 Prompts now read the event, not just the tape: the newest headline that names the instrument, the
