@@ -1,4 +1,4 @@
-## Unreleased
+## v1.7.5
 
 An issue with nothing applied for still reaches Watching.
 
