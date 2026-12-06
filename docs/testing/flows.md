@@ -97,6 +97,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Pick the second of two results                 | It opens the code you clicked, not the first — the list is filtered before it is sliced and numbered       |
 | Choosing an instrument                         | Navigates to `/i/CODE`; chart, _Record fill_ form, archive button                                          |
 | Choosing an issue                              | Opens the application form (§12), prefilled, listing date empty                                            |
+| Nothing in the issue list                      | _Add “the query” as an issue_ opens the form with that name — a closed issue is entered by hand            |
 | Escape (`press_key`)                           | Closes the dialog                                                                                          |
 | Server: `POST /api/instruments {"code":"WIT"}` | **400** _not an Indian listing — add an NSE (.NS) or BSE (.BO) symbol…_                                    |
 
@@ -193,27 +194,30 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 ## 12. IPO (`/?mode=ipo`)
 
-| Control              | Must do                                                                                                                                                                          |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The segment          | Fourth tab of the Book page: Long-term · Short-term · IPO · Watching                                                                                                             |
-| The table            | Same anatomy as Stocks: Issue (name, symbol), Band (subscription under it), Bidding (`01 – 03 Dec`), Lists, Applied                                                              |
-| Status under Lists   | The listing date carries a tinted pill beneath it — green **Allotted**, graphite **Not allotted**, amber **Update status**; nothing while the row is waiting                     |
-| No lot, no countdown | The lot is not a column (it is the applied quantity's starting value); the old _lists in 2 days_ countdown is gone                                                               |
-| Contents             | Applications only — an issue nobody applied for is not tracked                                                                                                                   |
-| No add button        | An issue enters through the header search only; the empty state says so                                                                                                          |
-| The popup            | A row click opens it with the row's values; every field editable until the close                                                                                                 |
-| Prefilled fields     | Name, symbol, band, lot, opens, closes — never the allotment or listing date, which NSE does not have                                                                            |
-| Quantity and price   | One row of three: the quantity starts at one lot and steps by the lot, the price sits in the band, and **Costs** shows the product beside them                                   |
-| Listing date         | Required; the form refuses to save without it                                                                                                                                    |
-| Not found            | Every field is typed by hand, in the same popup                                                                                                                                  |
-| Allotted             | After the close: one fill at the applied price in the **short-term** purse; the name enters the short-term book and its Watching row goes                                        |
-| Not allotted         | Writes the outcome and no fill, instantly. The review runs later, on the listing date: a watch leaves a Watching row with the reason, a pass leaves nothing and keeps the reason |
-| No outcome           | A row whose outcome was never set is never reviewed, however late it lists; it keeps **Update status**                                                                           |
-| The review fails     | The name is watched anyway, the row says the model did not answer, and the next poll tries again                                                                                 |
-| Subscription         | Refreshed by each morning sync, kept on the row; an issue that has left NSE's list still shows its last figure                                                                   |
-| Marking twice        | `409`; a refused fill leaves the row exactly as it was                                                                                                                           |
-| Remove               | Deletes the tracker row only; a fill already recorded stays in the ledger                                                                                                        |
-| List sync            | The head says when the NSE list was last pulled; **Refresh** pulls it now, and the daily card on Audit says the same                                                             |
+| Control            | Must do                                                                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The segment        | Fourth tab of the Book page: Long-term · Short-term · IPO · Watching                                                                                                             |
+| The table          | Same anatomy as Stocks: Issue (name, symbol), Band (subscription under it), Bidding (`01 – 03 Dec`), Lists, Applied                                                              |
+| Status under Lists | The listing date carries a tinted pill beneath it — green **Allotted**, graphite **Not allotted**, amber **Update status**                                                       |
+| Waiting row        | With no status yet, the date carries the countdown instead: `in 2 days`, `tomorrow`, `today`                                                                                     |
+| No lot column      | The lot is not a column; it is the applied quantity's starting value                                                                                                             |
+| Contents           | Applications only — an issue nobody applied for is not tracked                                                                                                                   |
+| No add button      | An issue enters through the header search only; the empty state says so                                                                                                          |
+| The popup          | A row click opens it with the row's values; every field editable until the close                                                                                                 |
+| Missing fields     | Save refuses without a name or a listing date; the field carries the message and no request is sent                                                                              |
+| The stepper        | `−` removes a lot and is disabled at one lot; `+` adds a lot; the quantity is centred in its field                                                                               |
+| Prefilled fields   | Name, symbol, band, lot, opens, closes — never the allotment or listing date, which NSE does not have                                                                            |
+| Quantity and price | One row of three: the quantity starts at one lot and steps by the lot, the price sits in the band, and **Costs** shows the product beside them                                   |
+| Listing date       | Required; the form refuses to save without it                                                                                                                                    |
+| Not found          | Every field is typed by hand, in the same popup                                                                                                                                  |
+| Allotted           | After the close: one fill at the applied price in the **short-term** purse; the name enters the short-term book and its Watching row goes                                        |
+| Not allotted       | Writes the outcome and no fill, instantly. The review runs later, on the listing date: a watch leaves a Watching row with the reason, a pass leaves nothing and keeps the reason |
+| No outcome         | A row whose outcome was never set is never reviewed, however late it lists; it keeps **Update status**                                                                           |
+| The review fails   | The name is watched anyway, the row says the model did not answer, and the next poll tries again                                                                                 |
+| Subscription       | Refreshed by each morning sync, kept on the row; an issue that has left NSE's list still shows its last figure                                                                   |
+| Marking twice      | `409`; a refused fill leaves the row exactly as it was                                                                                                                           |
+| Remove             | Deletes the tracker row only; a fill already recorded stays in the ledger                                                                                                        |
+| List sync          | The panel head says when the NSE list was last pulled; the page-header **Refresh** pulls it now, and the daily card on Audit says the same                                       |
 
 ## Known limits (accepted, not bugs)
 

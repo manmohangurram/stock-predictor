@@ -1,3 +1,28 @@
+## v1.7.2
+
+Fixes to the IPO form, the row state and the search.
+
+### Fixed
+
+- **The add form validates before it calls the API.** A missing name or listing date is marked on the
+  field itself, so the form no longer answers with a server error; a band whose low is above its high
+  and a bidding window that closes before it opens are caught too.
+- **The quantity stepper works.** `−` steps down by a lot and stops at one lot (disabled there); `+`
+  steps up, and the number sits centred in its field. The lot is read from the row while editing.
+- **The dialog footer.** The note on the left is gone; **Remove** moved to the far left, with Cancel
+  and Save on the right.
+- **Refresh moved to the page header**, beside the same control on the other book tabs.
+- **A closed IPO can be added from search.** When nothing in NSE's list matches, the Issues group
+  offers _Add “<query>” as an issue_ and opens the form with that name. NSE's cache holds only the
+  upcoming and current lists, so a past issue is otherwise invisible.
+
+### Changed
+
+- **The listing date carries the countdown while a row is waiting** (`in 2 days`, `tomorrow`, `today`),
+  where it used to carry nothing; a status, once set, replaces it.
+
+---
+
 ## v1.7.1
 
 Two fixes to the IPO tab.
