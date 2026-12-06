@@ -44,20 +44,18 @@ type Detail struct {
 }
 
 type nseIssue struct {
-	CompanyName string  `json:"companyName"`
-	Symbol      string  `json:"symbol"`
-	IssuePrice  string  `json:"issuePrice"`
-	IssueStart  string  `json:"issueStartDate"`
-	IssueEnd    string  `json:"issueEndDate"`
-	Series      string  `json:"series"`
-	Segment     string  `json:"segment"`
-	Status      string  `json:"status"`
-	NoOfTime    *string `json:"noOfTime"`
+	CompanyName string `json:"companyName"`
+	Symbol      string `json:"symbol"`
+	IssuePrice  string `json:"issuePrice"`
+	IssueStart  string `json:"issueStartDate"`
+	IssueEnd    string `json:"issueEndDate"`
+	Series      string `json:"series"`
+	Segment     string `json:"segment"`
+	Status      string `json:"status"`
 }
 
-// Sync replaces the cache with today's list and copies the subscription onto every tracked row in
-// the same transaction. A failure rolls both halves back, so the cache and the record never
-// disagree.
+// Sync replaces the cache with today's list. A failure rolls it back, so the cache never half-lists
+// the exchange.
 func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 	client, err := httpx.ClientWith(rt, 25, userAgent)
 	if err != nil {
@@ -87,29 +85,15 @@ func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 	at := tstamp.From(now)
 	for _, issue := range merged {
 		low, high := parseBand(issue.IssuePrice)
-		sub, _ := strconv.ParseFloat(strings.TrimSpace(deref(issue.NoOfTime)), 64)
-		var subArg any
-		if sub > 0 || (issue.NoOfTime != nil && strings.TrimSpace(*issue.NoOfTime) != "") {
-			subArg = sub
-		}
 		if _, err := tx.Exec(
 			`INSERT OR REPLACE INTO nse_ipos
-			 (symbol, name, price_low, price_high, board, opens_at, closes_at, status,
-			  subscription, synced_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 (symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			strings.TrimSpace(issue.Symbol), strings.TrimSpace(issue.CompanyName),
 			nullable(low), nullable(high), board(issue), nullableStringValue(parseDay(issue.IssueStart)),
-			nullableStringValue(parseDay(issue.IssueEnd)), issue.Status, subArg, at); err != nil {
+			nullableStringValue(parseDay(issue.IssueEnd)), issue.Status, at); err != nil {
 			return 0, err
 		}
-	}
-	// The one number that outlives the cache: a symbol absent from today's list keeps what it had.
-	if _, err := tx.Exec(
-		`UPDATE ipos
-		    SET subscription = COALESCE(
-		        (SELECT n.subscription FROM nse_ipos n WHERE n.symbol = ipos.symbol), subscription)
-		  WHERE symbol IS NOT NULL`); err != nil {
-		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -257,7 +241,7 @@ func get(client *http.Client, path string) ([]byte, error) {
 	return body, nil
 }
 
-// Both lists in one, the current list winning because it carries the live subscription.
+// Both lists in one, the current list winning.
 func mergeIssues(upcoming, current []nseIssue) []nseIssue {
 	bySymbol := map[string]nseIssue{}
 	order := []string{}
@@ -332,13 +316,6 @@ func board(issue nseIssue) string {
 		return "SME"
 	}
 	return "Equity"
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }
 
 func nullable(v float64) any {

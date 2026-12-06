@@ -31,8 +31,8 @@ const form = reactive({
     symbol: props.row?.symbol ?? props.prefill?.symbol ?? "",
     low: numberText(props.row?.price_low ?? props.prefill?.price_low),
     high: numberText(props.row?.price_high ?? props.prefill?.price_high),
-    qty: numberText(props.row?.applied_qty),
-    price: numberText(props.row?.applied_price ?? props.prefill?.price_high),
+    qty: props.row ? numberText(props.row.applied_qty) : "0",
+    price: props.row ? numberText(props.row.applied_price) : "0",
     opens: props.row?.opens_at ?? props.prefill?.opens_at ?? "",
     closes: props.row?.closes_at ?? props.prefill?.closes_at ?? "",
     allots: props.row?.allots_at ?? "",
@@ -51,7 +51,7 @@ const step = computed(() => {
     const size = lot.value;
     return size && size > 0 ? size : 1;
 });
-const atFloor = computed(() => (Number(form.qty) || 0) <= step.value);
+const atFloor = computed(() => (Number(form.qty) || 0) <= 0);
 const bandProblem = computed(() => {
     if (form.low && form.high && Number(form.low) > Number(form.high)) {
         return "The band's low price is above its high.";
@@ -76,12 +76,8 @@ function today(): string {
 
 function stepBy(sign: 1 | -1): void {
     const current = Number(form.qty) || 0;
-    if (sign > 0) {
-        form.qty = String(current + step.value);
-        return;
-    }
-    const next = current - step.value;
-    form.qty = String(next >= step.value ? next : step.value);
+    const next = sign > 0 ? current + step.value : current - step.value;
+    form.qty = String(next > 0 ? next : 0);
 }
 
 function firstWord(name: string): string {
@@ -101,7 +97,6 @@ function applyDetail(detail: IpoDetail, symbol: string): boolean {
     if (!detail.lot) return false;
     form.symbol = symbol;
     lot.value = detail.lot;
-    if (!form.qty) form.qty = String(detail.lot);
     return true;
 }
 
@@ -242,7 +237,7 @@ onMounted(() => {
                         {{
                             editing
                                 ? "Mainboard · NSE · application in flight"
-                                : "Adding it means you applied. Only applications are tracked."
+                                : "Quantity 0 follows the issue; a lot applies for it."
                         }}
                     </p>
                 </div>
@@ -335,15 +330,15 @@ onMounted(() => {
                         </button>
                     </div>
                     <span class="hint">
-                        Allotted posts a fill at ₹{{ money(Number(form.price) || 0) }}; Not allotted
-                        is reviewed on the listing date.
+                        Allotted posts a fill at ₹{{ money(Number(form.price) || 0) }}; the listing
+                        day moves the rest to Watching.
                     </span>
                 </div>
                 <div v-else class="ipodlg-outcome">
                     <span class="lbl">Outcome</span>
                     <span class="hint">
-                        Set after the close: Allotted posts a fill; Not allotted is reviewed on the
-                        listing date.
+                        Set after the close: Allotted posts a fill; the listing day moves the rest
+                        to Watching.
                     </span>
                 </div>
 

@@ -48,11 +48,6 @@ function bidding(row: IpoRow): string {
     return `${pad(a[2])} ${MONTHS[a[1] - 1]} – ${pad(b[2])} ${MONTHS[b[1] - 1]}`;
 }
 
-function subscription(row: IpoRow): string {
-    if (row.subscription === null) return "";
-    return `${row.subscription.toFixed(1)}×`;
-}
-
 function chip(row: IpoRow): { label: string; tone: string } | null {
     if (row.status === "allotted") return { label: "Allotted", tone: "ok" };
     if (row.status === "not_allotted") return { label: "Not allotted", tone: "graphite" };
@@ -227,12 +222,7 @@ defineExpose({ sync });
                             <span class="nm-name">{{ r.name }}</span>
                             <span class="tk">{{ r.symbol ?? "—" }}</span>
                         </td>
-                        <td class="num c-band">
-                            {{ band(r) }}
-                            <span v-if="subscription(r)" class="sub"
-                                >{{ subscription(r) }} subscribed</span
-                            >
-                        </td>
+                        <td class="num c-band">{{ band(r) }}</td>
                         <td class="num c-bidding">{{ bidding(r) }}</td>
                         <td class="num">
                             {{ day(r.lists_at) }}
