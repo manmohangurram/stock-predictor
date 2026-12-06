@@ -52,3 +52,15 @@ runs `cd web && npx vitest run && npm run build && npm run format:check` and tak
 - `AGENTS.md`: the prompt list gains `news_analyse_v1`.
 - `docs/testing/flows.md`: a News section for the `+` popover and the window rule.
 - `CHANGELOG.md`: `v1.8.0`.
+
+## Slice 7 — what the live run taught us
+
+Run against a real key, three things showed up that no test could have:
+
+- A suggestion needed the day's wire read (`read_id NOT NULL`), so a name found before the read ran,
+  or after it failed, was dropped. Migration `0040` makes `read_id` nullable.
+- An unresolvable name vanished silently. It is now logged with its symbol and name.
+- The model answered "Indigo Paints falls 4%" with a paint **peer** that "moved more". The prompt
+  now says the item is the company the headline is about, never a peer.
+
+`CHANGELOG.md`: `v1.8.1`.

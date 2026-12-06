@@ -12,17 +12,19 @@ Already tracked (do not suggest these): {{book}}
 Return JSON only, in this shape:
 
 {
-  "items": [
-    {"i": 12, "symbol": "ONGC.NS", "name": "Oil and Natural Gas Corporation",
-     "direction": "up", "confidence": "medium",
-     "why": "crude above $90 lifts upstream realisations"}
-  ]
+"items": [
+{"i": 12, "symbol": "ONGC.NS", "name": "Oil and Natural Gas Corporation",
+"direction": "up", "confidence": "medium",
+"why": "crude above $90 lifts upstream realisations"}
+]
 }
 
 Rules:
 
 - One item per headline that moves a listed Indian company. A story with no such company is left
   out — no empty item, no guess.
+- If the headline names a listed company, the item is **that** company. A peer that moves more is
+  not the answer: the story belongs to the company it is about, not the one it is good or bad for.
 - `i` is the number of the headline, copied exactly.
 - `symbol` is the NSE ticker with `.NS`. `name` is the company's registered name, so the ticker can
   be checked against the exchange; a ticker that does not match the name is worse than none.
