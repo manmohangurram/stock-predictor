@@ -32,15 +32,22 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
   from its card on Audit. The Audit schedule strip lists every runnable prompt — the three plans,
   a poll and the wire read — each with the time it last ran and when it is next due.
 - **IPO tracking.** The Book page gains an **IPO** segment: a table of the issues the owner applied
-  for, in the same anatomy as the Stocks table — band, lot and subscription in one cell, the open,
-  close and listing dates, and an IST countdown. NSE’s list of issues is pulled once a day into a
-  local table, so a search answers instantly and never waits on the exchange; the search finds the
-  issue by *name* and prefills the band and the two opening dates, while the listing date — absent
-  from every NSE payload — is typed and required. Applied quantity and price stay editable
-  until the close. After it, one status routes the name by itself: *Allotted* writes a fill at the
-  applied price in the **short-term** purse and the name becomes a holding, *Not allotted* admits a
-  Watching row so the scan may suggest the listing pop, *Skip* routes nowhere. The global search
-  becomes a popup that answers instruments and issues from one query.
+  for, in the same anatomy as the Stocks table — name and symbol, the band with the subscription
+  under it, the bidding window as one cell, the listing date, and what was applied for. The listing
+  date carries the row's state: green **Allotted**, graphite **Not allotted**, amber **Update
+  status** once the allotment date has gone by with nothing set. NSE’s list of issues is pulled once
+  a day at 08:30 IST into a local table, so a search answers instantly and never waits on the
+  exchange; each morning the subscription is copied onto the owner’s row, so it survives the cache
+  being emptied and still feeds the decision after the issue has left NSE’s list. Adding an issue
+  _is_ applying — there is no open state and no skip, and the lot is not a field but the applied
+  quantity's starting value, stepped a lot at a time in the same popup that later edits the row.
+  After the close one outcome routes the name: _Allotted_ writes a fill at the applied price in the
+  **short-term** purse and the name becomes a holding; _Not allotted_ writes only the outcome, and
+  the name is reviewed once, on its listing date, by one model call that sees the subscription and
+  the listing price — a watch becomes a Watching row, a pass leaves nothing and keeps the reason. A
+  model that cannot answer watches the name anyway, and a row whose outcome was never set is never
+  reviewed at all. Nothing is added through a button: the header’s search, now an icon that opens a
+  popup, is the only door — a stock goes to its page, an issue opens the form.
 
 ### Changed
 
