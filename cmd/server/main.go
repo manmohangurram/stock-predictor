@@ -418,6 +418,11 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			} else if ran {
 				slog.Info("IPO settle done", "note", note)
 			}
+			if ran, note, err := engine.AnalyseNews(deps, time.Now().UTC()); err != nil {
+				slog.Warn("news analyser failed", "error", err)
+			} else if ran {
+				slog.Info("news analysed", "note", note)
+			}
 			if rep, err := scan.Run(pool, deps.Market, time.Now().UTC(), &scan.Gate{Transport: deps.Transport, Runtime: deps.Runtime}); err == nil && rep.Examined > 0 {
 				slog.Info("watch scan", "examined", rep.Examined, "admitted", rep.Admitted)
 			}

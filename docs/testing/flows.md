@@ -220,6 +220,19 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Remove             | Deletes the tracker row only; a fill already recorded stays in the ledger                                                                                                          |
 | List sync          | The panel head says when the NSE list was last pulled; the page-header **Refresh** pulls it now, and the daily card on Audit says the same                                         |
 
+## 13. News (`/news`)
+
+| Control | Must do |
+| --- | --- |
+| The row | Time, headline (opens the publisher), publisher, and one chip per linked stock — a green chip is held |
+| The `+` chip | Opens the popover for that story and no other; a second click closes it |
+| The popover | The current links with their company names and `Remove`, then a search field |
+| Remove | Drops the chip at once, leaves the story open, and answers the new chip list |
+| Add | Searches the market, lists Indian stocks only, and a click appends the chip |
+| A hand link | Survives the next analyser run; a read never deletes it |
+| The analyser | Runs weekdays 09:00–15:30 IST only; a headline that lands at night waits for the 09:00 run |
+| A suggestion | A name the book does not hold is pushed to the phone and listed on the Wire page; nothing is added until it is approved |
+
 ## Known limits (accepted, not bugs)
 
 - **No live model in a flow run.** Without a key every model call ends in `http 401`, which is the

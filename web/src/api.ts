@@ -769,6 +769,13 @@ export const api = {
     return { rows, total };
   },
   watchlist: () => req<WatchRow[]>("/api/watchlist"),
+  addNewsLink: (id: string, symbol: string, name: string) =>
+    req<{ links: NewsLink[] }>(`/api/news/${encodeURIComponent(id)}/links`, json({ symbol, name })),
+  removeNewsLink: (id: string, symbol: string) =>
+    req<{ links: NewsLink[] }>(
+      `/api/news/${encodeURIComponent(id)}/links/${encodeURIComponent(symbol)}`,
+      { method: "DELETE" },
+    ),
   ipos: () => req<{ rows: IpoRow[]; today: string; synced_at: string }>("/api/ipos"),
   addIpo: (body: IpoInput) => req<IpoRow>("/api/ipos", json(body)),
   patchIpo: (
