@@ -1,3 +1,36 @@
+## v1.8.0
+
+Headlines are read by a model during the session, and a link can be corrected by hand.
+
+### Added
+
+- **The news analyser.** Every 15 minutes between the 09:00 pre-open and the 15:30 close, one call
+  reads the headlines since the last run and names the listed company each moves, which way, and
+  why. A name the book already tracks gets its links replaced, so the decide gate fires on the
+  story. A name nobody tracks is **not** created: it is stored as a suggestion and pushed to the
+  phone, and only approving it puts it on the watchlist. Nothing is asked outside that window, and
+  the per-stock decision no longer fires at night on a new headline.
+- **Editing a story's links.** A `+` beside the chips opens the row: the current links with
+  `Remove`, then a search field. A hand-written link is never overwritten by a later read.
+
+### Changed
+
+- **A word two tracked names share links neither.** "Indigo Paints falls 4%" no longer lands on the
+  airline because its ticker is a word in the sentence; a name without its company suffix
+  ("Indigo Paints" from "Indigo Paints Limited") now matches too. The per-instrument morning search
+  uses the same rule instead of a single-name check.
+- **`news.instrument_id`, the column the prompt reads, is recomputed on every link write** — one
+  link names the stock, two name neither.
+
+### Fixed
+
+- **The one-day chart shows the last session, not the last 24 hours.** Before the open, at a weekend
+  or on a holiday the window held no bars at all, which is why `1D` said "No data to show". It now
+  asks for a week and keeps the newest day, and the intraday tape the prompt reads is trimmed the
+  same way.
+
+---
+
 ## v1.7.5
 
 An issue with nothing applied for still reaches Watching.
