@@ -25,7 +25,6 @@ var templates = map[string]string{
 	"plan_mf_v1":     mustPrompt("plan_mf_v1.md"),
 	"plan_trade_v1":  mustPrompt("plan_trade_v1.md"),
 	"watch_v1":       mustPrompt("watch_v1.md"),
-	"watch_pick_v1":  mustPrompt("watch_pick_v1.md"),
 	"wire_read_v1":   mustPrompt("wire_read_v1.md"),
 	"wire_triage_v1": mustPrompt("wire_triage_v1.md"),
 }

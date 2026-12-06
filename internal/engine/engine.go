@@ -2000,8 +2000,8 @@ func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 		read.Headlines, read.Articles, read.Risk), nil
 }
 
-// SyncIPOs pulls NSE's issue list when the day's slot is open, or on demand. The list is a cache;
-// the subscription it carries is copied onto the owner's rows in the same transaction.
+// SyncIPOs pulls NSE's issue list when the day's slot is open, or on demand. The list is a cache
+// and nothing else.
 func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
 	day := schedule.ISTDay(now)
 	if !force {
@@ -2034,19 +2034,10 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	return true, fmt.Sprintf("ipo list: %d issues", n), nil
 }
 
-// PickIPO runs one missed-allotment review when one is ready. It is called beside the poll, never
-// inside a request: the answer is not something the owner is waiting on.
-func PickIPO(deps *EngineDeps, now time.Time) (bool, string, error) {
-	model, err := rules.ModelConfigFor(deps.Pool)
-	if err != nil {
-		return false, "", err
-	}
-	if strings.TrimSpace(model.APIKey) == "" {
-		return skip("skipped: no model key is configured")
-	}
-	return ipo.PickDue(&ipo.PickDeps{
-		Pool: deps.Pool, Transport: deps.Transport, Model: model, Now: now,
-	})
+// SettleIPO moves every issue whose listing day has arrived into Watching. It is called beside the
+// poll, never inside a request: the date decides, and nobody is waiting on it.
+func SettleIPO(deps *EngineDeps, now time.Time) (bool, string, error) {
+	return ipo.SettleDue(deps.Pool, now)
 }
 
 var istZone = time.FixedZone("IST", 5*3600+1800)

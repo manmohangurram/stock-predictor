@@ -42,7 +42,6 @@ type Row struct {
 	AppliedQty    float64  `json:"applied_qty"`
 	AppliedPrice  *float64 `json:"applied_price"`
 	AllottedQty   float64  `json:"allotted_qty"`
-	Subscription  *float64 `json:"subscription"`
 	OpensAt       *string  `json:"opens_at"`
 	ClosesAt      *string  `json:"closes_at"`
 	AllotsAt      *string  `json:"allots_at"`
@@ -257,7 +256,7 @@ func Due(pool *sql.DB, now time.Time) ([]Row, error) {
 
 // OutcomeDue is the amber marker's rule, shared with the page so the two agree.
 func OutcomeDue(r Row, today string) bool {
-	if r.Status != StatusApplied {
+	if r.Status != StatusApplied || r.PickedAt != nil {
 		return false
 	}
 	at := ""
@@ -300,7 +299,7 @@ func yahoo(symbol string) string {
 }
 
 const columns = `id, symbol, name, price_low, price_high, lot, applied_qty, applied_price,
-    allotted_qty, subscription, opens_at, closes_at, allots_at, lists_at, status,
+    allotted_qty, opens_at, closes_at, allots_at, lists_at, status,
     outcome_reason, picked_at, created_at, updated_at`
 
 type scanner interface {
@@ -310,9 +309,9 @@ type scanner interface {
 func scan(s scanner) (Row, error) {
 	var r Row
 	var symbol, opensAt, closesAt, allotsAt, reason, pickedAt sql.NullString
-	var low, high, lot, applied, sub sql.NullFloat64
+	var low, high, lot, applied sql.NullFloat64
 	err := s.Scan(&r.ID, &symbol, &r.Name, &low, &high, &lot, &r.AppliedQty, &applied,
-		&r.AllottedQty, &sub, &opensAt, &closesAt, &allotsAt, &r.ListsAt, &r.Status,
+		&r.AllottedQty, &opensAt, &closesAt, &allotsAt, &r.ListsAt, &r.Status,
 		&reason, &pickedAt, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return Row{}, err
@@ -327,7 +326,6 @@ func scan(s scanner) (Row, error) {
 	r.PriceHigh = nullableFloat(high)
 	r.Lot = nullableFloat(lot)
 	r.AppliedPrice = nullableFloat(applied)
-	r.Subscription = nullableFloat(sub)
 	return r, nil
 }
 

@@ -412,7 +412,6 @@ export interface IpoRow {
   applied_qty: number;
   applied_price: number | null;
   allotted_qty: number;
-  subscription: number | null;
   opens_at: string | null;
   closes_at: string | null;
   allots_at: string | null;

@@ -1,3 +1,34 @@
+## v1.7.5
+
+An issue with nothing applied for still reaches Watching.
+
+### Added
+
+- **A quantity of 0 is a watch.** An issue added with quantity 0 and price 0 is tracked but not
+  applied for, and its listing day moves it into Watching — no model call, no key.
+
+### Changed
+
+- **The listing day decides, not `watch_pick_v1`.** Every issue whose listing date has arrived moves
+  to Watching. A row with 0 quantity is taken out of the tracker; a row that was applied for is kept,
+  so a late _allotted_ click still writes the short-term fill and removes the watch. `watch_pick_v1`
+  and the review it drove are removed.
+- **The issue form opens on zero.** Quantity and price both start at 0, the bid lot no longer
+  prefills the quantity, the band's high no longer prefills the price, and `+` adds a lot from zero.
+
+### Removed
+
+- **The subscription column.** It existed so `watch_pick_v1` could weigh an issue's oversubscription.
+  With the move driven by the date, nothing reads it, so `ipos.subscription` and the `nse_ipos` copy
+  are dropped and the Band cell shows the band alone.
+
+### Fixed
+
+- **A row the listing day settled stops asking for a status.** `OutcomeDue` ignores a row that has
+  already been settled, so the amber _Update status_ marker and the `due` flag no longer persist.
+
+---
+
 ## v1.7.4
 
 NSE is asked once, not twice.
