@@ -1,3 +1,21 @@
+## v1.7.4
+
+NSE is asked once, not twice.
+
+### Fixed
+
+- **The issue sheet is cached for ten minutes.** NSE answers `/api/ipo-detail` in about five seconds
+  (connect and TLS are a fifth of a second; the rest is the exchange). Reopening an issue, or the
+  form probing the same symbol while a name resolves, now reads the cached answer, and the form says
+  _looking up the issue…_ while the first fetch runs.
+- **No NSE call when the cache or the market search already found the symbol.** Only a name that
+  neither knows falls through to the issue detail.
+- **The new-issue fallback waits for the search.** In the search popup, _Add “the query” as an
+  issue_ appears only after both the cache and the market have answered, and only when neither found
+  anything; while the search runs the empty state reads _Searching…_.
+
+---
+
 ## v1.7.3
 
 An issue's symbol can be worked out from its name.
