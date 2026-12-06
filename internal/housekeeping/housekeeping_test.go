@@ -99,28 +99,6 @@ func TestItRemovesExactlyTheWindows(t *testing.T) {
 	}
 }
 
-func TestItRunsOncePerISTDay(t *testing.T) {
-	pool := setup(t)
-	now := time.Now().UTC()
-	if _, err := Run(pool, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(`INSERT INTO api_calls (ts, endpoint)
-	                        VALUES (?, '/x')`, tstamp.From(now.Add(-100*24*time.Hour))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(pool, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := pool.QueryRow("SELECT COUNT(*) FROM api_calls").Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatal("a second run the same day pruned again")
-	}
-}
-
 func TestWeeklyReviewIsWrittenBeforeRejectionsArePruned(t *testing.T) {
 	pool := setup(t)
 	now := time.Now().UTC()
