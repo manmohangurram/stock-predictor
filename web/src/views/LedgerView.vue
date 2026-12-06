@@ -304,8 +304,8 @@ watch(mode, load);
                         <div class="dseg" role="group" aria-label="Which book">
                             <button
                                 type="button"
-                                :class="{ on: !isTrade && !isWatching }"
-                                :aria-pressed="!isTrade && !isWatching"
+                                :class="{ on: !isTrade && !isWatching && !isIpo }"
+                                :aria-pressed="!isTrade && !isWatching && !isIpo"
                                 @click="setMode('long')"
                             >
                                 Long-term

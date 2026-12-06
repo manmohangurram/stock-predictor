@@ -2006,7 +2006,15 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	day := schedule.ISTDay(now)
 	if !force {
 		if !schedule.IPOSlotDue(now) {
-			return skip("skipped: the IPO list is not due")
+			// The slot gates the daily refresh, not the first one: an empty cache leaves search
+			// with nothing to answer from.
+			var cached int
+			if err := deps.Pool.QueryRow("SELECT COUNT(*) FROM nse_ipos").Scan(&cached); err != nil {
+				return false, "", err
+			}
+			if cached > 0 {
+				return skip("skipped: the IPO list is not due")
+			}
 		}
 		last, err := getSetting(deps.Pool, ipo.SyncMarker)
 		if err != nil {
