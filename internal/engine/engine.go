@@ -1377,9 +1377,9 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	if err != nil {
 		unchanged = false
 	}
-	// A headline is only a reason to ask while the exchange is open; a night-time story waits for
-	// the 09:00 run.
-	headlinesChanged := !unchanged && schedule.AnalyseWindow(now)
+	// A headline is only a reason to ask while the exchange is open on a weekday; a night-time or
+	// weekend story waits for the next session.
+	headlinesChanged := !unchanged && schedule.SessionWindow(now)
 	slog.Debug("instrument gathered", "symbol", instrument.Symbol, "bars", len(g.bars),
 		"news", len(g.news), "held", heldQty(g.position), "available", g.available,
 		"candidate", candidate.Action, "entry", candidate.Entry, "qty", candidate.Qty,

@@ -39,9 +39,10 @@ when its own instrument is in the answer.
 
 One pass, `news_analyse_v1`, from the poll loop.
 
-- **When:** weekdays, **09:00–15:30 IST** (`schedule.AnalyseWindow`). The 09:00 run is the catch-up:
-  it reads everything published since the last pass — a Monday morning sees the whole weekend — and
-  every run after it goes beside the news pull. No model is asked once the exchange is shut.
+- **When:** **every day, 09:00–15:30 IST** (`schedule.AnalyseWindow`), weekends and holidays
+  included — the marker, not a calendar, decides what is new. The 09:00 run is the catch-up: it
+  reads everything published since the last pass, and every tick after it reads what arrived since.
+  The loop wakes at 09:00 (`schedule.UntilOpen`) rather than at the end of an off-hours sleep.
 - **What:** the headlines stored since the last pass, oldest first, in batches of 40 and up to four
   batches per run, titles only. Article bodies stay with the daily wire read, which is the expensive
   half. The marker advances to the **last headline actually read**, so a backlog drains over
@@ -100,7 +101,7 @@ intraday tape the prompt reads, which had the same hole.
 | N2  | Does a suggested name become an instrument?                | No. Only approval does that.                                             |
 | N3  | Title or article?                                          | Title. Bodies stay with the daily wire read.                             |
 | N4  | When does the analyser run?                                | Weekdays 09:00–15:30 IST, nothing outside.                                         |
-| N5  | Does the decide gate still fire at night on new headlines? | No — it is confined to the same window.                                  |
+| N5  | Does the decide gate still fire at night or at a weekend?  | No — it is weekday 09:00–15:30 (`SessionWindow`), the hours money moves. |
 | N6  | Who owns `news.instrument_id`?                             | Every link write recomputes it: one link → that id, otherwise null.      |
 | N7  | Can a read delete an owner's link?                         | No. `ReplaceLinks` only removes `match`/`model` rows.                    |
 | N8  | Does a suggestion need a wire read?                        | No. `read_id` is nullable; the id is stored when the day has one.        |

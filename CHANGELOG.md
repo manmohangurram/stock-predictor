@@ -1,6 +1,14 @@
 ## v1.8.2
 
-The 09:00 pass reads everything since yesterday, not the first forty headlines of it.
+The analyser now runs every morning, including the weekend, and reads everything since its
+last pass instead of the first forty headlines of it.
+
+### Changed
+
+- **It runs every day at 09:00**, Saturday, Sunday and holidays included — the marker says what is
+  new, not a calendar — so each day reads its own overnight and Monday no longer faces three days of
+  news. The per-stock decision it can trigger stays weekday-only. The loop wakes at 09:00 rather than
+  at the end of a two-hour sleep.
 
 ### Fixed
 

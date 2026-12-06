@@ -462,6 +462,10 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 				reason = "next plan attempt"
 			}
 		}
+		if d := schedule.UntilOpen(time.Now().UTC()); d > 0 && d < wait {
+			wait = d
+			reason = "next open"
+		}
 		slog.Debug("sleeping", "in", wait.Round(time.Second), "reason", reason)
 		if !sleepOrManual(ctx, manual, &pending, wait) {
 			return

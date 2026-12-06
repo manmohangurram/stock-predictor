@@ -110,7 +110,7 @@ func TestTheAnalyserWindowIsThePreOpenAndTheSession(t *testing.T) {
 		{"2026-12-07T15:30:00", true},
 		{"2026-12-07T15:31:00", false},
 		{"2026-12-07T20:00:00", false},
-		{"2026-12-05T11:00:00", false},
+		{"2026-12-05T11:00:00", true},
 	}
 	for _, c := range cases {
 		at, err := time.ParseInLocation("2006-01-02T15:04:05", c.at, ist)
@@ -120,5 +120,29 @@ func TestTheAnalyserWindowIsThePreOpenAndTheSession(t *testing.T) {
 		if got := AnalyseWindow(at.UTC()); got != c.want {
 			t.Errorf("%s → %v, want %v", c.at, got, c.want)
 		}
+	}
+}
+
+func TestSessionWindowKeepsTheWeekend(t *testing.T) {
+	ist := time.FixedZone("IST", 330*60)
+	sat, _ := time.ParseInLocation("2006-01-02T15:04:05", "2026-12-05T11:00:00", ist)
+	mon, _ := time.ParseInLocation("2006-01-02T15:04:05", "2026-12-07T11:00:00", ist)
+	if SessionWindow(sat.UTC()) {
+		t.Error("a Saturday may not ask for a per-stock decision")
+	}
+	if !SessionWindow(mon.UTC()) {
+		t.Error("a Monday morning may")
+	}
+}
+
+func TestUntilOpenIsTheNextNine(t *testing.T) {
+	ist := time.FixedZone("IST", 330*60)
+	at, _ := time.ParseInLocation("2006-01-02T15:04:05", "2026-12-05T07:30:00", ist)
+	if got := UntilOpen(at.UTC()); got != 90*time.Minute {
+		t.Errorf("07:30 → %v, want 1h30m", got)
+	}
+	after, _ := time.ParseInLocation("2006-01-02T15:04:05", "2026-12-05T16:10:00", ist)
+	if got := UntilOpen(after.UTC()); got <= 0 || got > 17*time.Hour {
+		t.Errorf("16:10 → %v, want tomorrow's open", got)
 	}
 }
