@@ -23,6 +23,7 @@ const (
 	analysePrompt = "news_analyse_v1"
 	analyseMarker = "news_analyse_last"
 	analyseBatch  = 40
+	analyseCalls  = 4
 )
 
 // Suggestion is a name the wire made worth looking at that the book does not track yet.
@@ -71,7 +72,7 @@ func Analyse(pool *sql.DB, transport llm.Transport, model provider.ModelConfig, 
 	if since.IsZero() {
 		since = now.Add(-24 * time.Hour)
 	}
-	rows, err := pending(pool, since)
+	rows, err := pending(pool, tstamp.From(since))
 	if err != nil {
 		return out, err
 	}
@@ -86,63 +87,77 @@ func Analyse(pool *sql.DB, transport llm.Transport, model provider.ModelConfig, 
 	if err != nil {
 		return out, err
 	}
-	text := strings.NewReplacer(
-		"{{now}}", llm.ClockLine(now),
-		"{{book}}", book(pool),
-		"{{headlines}}", lines(rows),
-	).Replace(template)
 	trigger := "schedule"
-	reply, err := llm.Chat(pool, &model, transport, llm.ChatRequest{
-		ConversationID: fmt.Sprintf("news-analyse-%d", now.UnixMilli()),
-		Prompt:         text,
-		PromptTemplate: analysePrompt,
-		PromptHash:     hashOf(analysePrompt),
-		Purpose:        "news analyser",
-		Trigger:        &trigger,
-	})
-	if err != nil {
-		return out, err
-	}
-	var answer answerSet
-	if err := json.Unmarshal([]byte(jsonBlock(reply.Content)), &answer); err != nil {
-		return out, fmt.Errorf("the analyser's answer did not parse: %w", err)
-	}
-	out.Headlines = len(rows)
-	for _, a := range answer.Items {
-		if a.I < 1 || a.I > len(rows) {
-			continue
-		}
-		found, err := resolve(pool, client, a)
+	last := tstamp.From(since)
+	for call := 0; call < analyseCalls; call++ {
+		rows, err := pending(pool, last)
 		if err != nil {
-			slog.Warn("news analyser could not resolve a name", "symbol", a.Symbol, "error", err)
-			continue
+			return out, err
 		}
-		if found.symbol == "" {
-			slog.Warn("news analyser dropped a name", "symbol", a.Symbol, "name", a.Name)
-			continue
+		if len(rows) == 0 {
+			break
 		}
-		links := []string{}
-		if found.instrumentID != "" {
-			links = append(links, found.instrumentID)
-		}
-		if found.instrumentID != "" || strings.ToLower(a.Confidence) != "low" {
-			if err := ReplaceLinks(pool, rows[a.I-1].ID, links); err != nil {
-				return out, err
-			}
-		}
-		if found.instrumentID != "" {
-			out.Linked++
-		}
-		if found.tracked {
-			continue
-		}
-		out.Suggested = append(out.Suggested, Suggestion{
-			Symbol: found.symbol, Name: found.name, Reason: a.Why,
-			Direction: strings.ToLower(a.Direction), Confidence: strings.ToLower(a.Confidence),
+		text := strings.NewReplacer(
+			"{{now}}", llm.ClockLine(now),
+			"{{book}}", book(pool),
+			"{{headlines}}", lines(rows),
+		).Replace(template)
+		reply, err := llm.Chat(pool, &model, transport, llm.ChatRequest{
+			ConversationID: fmt.Sprintf("news-analyse-%d-%d", now.UnixMilli(), call),
+			Prompt:         text,
+			PromptTemplate: analysePrompt,
+			PromptHash:     hashOf(analysePrompt),
+			Purpose:        "news analyser",
+			Trigger:        &trigger,
 		})
-	}
-	if err := putSetting(pool, analyseMarker, tstamp.From(now), now); err != nil {
-		return out, err
+		if err != nil {
+			return out, err
+		}
+		var answer answerSet
+		if err := json.Unmarshal([]byte(jsonBlock(reply.Content)), &answer); err != nil {
+			return out, fmt.Errorf("the analyser's answer did not parse: %w", err)
+		}
+		out.Headlines += len(rows)
+		for _, a := range answer.Items {
+			if a.I < 1 || a.I > len(rows) {
+				continue
+			}
+			found, err := resolve(pool, client, a)
+			if err != nil {
+				slog.Warn("news analyser could not resolve a name", "symbol", a.Symbol, "error", err)
+				continue
+			}
+			if found.symbol == "" {
+				slog.Warn("news analyser dropped a name", "symbol", a.Symbol, "name", a.Name)
+				continue
+			}
+			links := []string{}
+			if found.instrumentID != "" {
+				links = append(links, found.instrumentID)
+			}
+			if found.instrumentID != "" || strings.ToLower(a.Confidence) != "low" {
+				if err := ReplaceLinks(pool, rows[a.I-1].ID, links); err != nil {
+					return out, err
+				}
+			}
+			if found.instrumentID != "" {
+				out.Linked++
+			}
+			if found.tracked {
+				continue
+			}
+			out.Suggested = append(out.Suggested, Suggestion{
+				Symbol: found.symbol, Name: found.name, Reason: a.Why,
+				Direction: strings.ToLower(a.Direction), Confidence: strings.ToLower(a.Confidence),
+			})
+		}
+		last = rows[len(rows)-1].PublishedAt
+		if err := putSetting(pool, analyseMarker, last, now); err != nil {
+			return out, err
+		}
+		if len(rows) < analyseBatch {
+			break
+		}
 	}
 	return out, nil
 }
@@ -195,14 +210,15 @@ func bare(symbol string) string {
 }
 
 type pendingRow struct {
-	ID    string
-	Title string
+	ID          string
+	Title       string
+	PublishedAt string
 }
 
-func pending(pool *sql.DB, since time.Time) ([]pendingRow, error) {
+func pending(pool *sql.DB, since string) ([]pendingRow, error) {
 	rows, err := pool.Query(
-		`SELECT id, title FROM news WHERE published_at > ?
-		  ORDER BY published_at LIMIT ?`, tstamp.From(since), analyseBatch)
+		`SELECT id, title, published_at FROM news WHERE published_at > ?
+		  ORDER BY published_at LIMIT ?`, since, analyseBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +226,7 @@ func pending(pool *sql.DB, since time.Time) ([]pendingRow, error) {
 	out := []pendingRow{}
 	for rows.Next() {
 		var r pendingRow
-		if err := rows.Scan(&r.ID, &r.Title); err != nil {
+		if err := rows.Scan(&r.ID, &r.Title, &r.PublishedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

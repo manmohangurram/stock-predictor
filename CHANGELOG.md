@@ -1,3 +1,15 @@
+## v1.8.2
+
+The 09:00 pass reads everything since yesterday, not the first forty headlines of it.
+
+### Fixed
+
+- **The marker moves to the last headline read, not to the clock.** A run reads up to four batches of
+  40, oldest first; previously it read 40 and then set `news_analyse_last = now`, so everything past
+  the 40th was never analysed. A Monday 09:00 catch-up spans the weekend and would have lost most of it.
+
+---
+
 ## v1.8.1
 
 The analyser's suggestions no longer wait for the daily wire read.

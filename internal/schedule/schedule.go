@@ -121,7 +121,7 @@ func IPOSlotDue(now time.Time) bool {
 
 // NextIPOSlot is the next 08:30 IST weekday strictly after now.
 // AnalyseWindow is the pre-open and the session: no model is asked once the exchange is shut, so a
-// headline that lands at night waits for the 09:00 run.
+// headline that lands at night waits for the 08:30 run.
 func AnalyseWindow(now time.Time) bool {
 	ist := now.UTC().In(istZone)
 	if ist.Weekday() == time.Saturday || ist.Weekday() == time.Sunday {
