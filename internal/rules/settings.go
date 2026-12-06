@@ -70,6 +70,10 @@ type SettingsPatch struct {
 	ScanMaxOffers     *uint32       `json:"scan_max_offers"`
 	EntrySlippagePct  *float64      `json:"entry_slippage_pct"`
 	LimitBandATR      *float64      `json:"limit_band_atr"`
+	STCGTaxPct        *float64      `json:"stcg_tax_pct"`
+	LTCGTaxPct        *float64      `json:"ltcg_tax_pct"`
+	LTCGExempt        *float64      `json:"ltcg_exempt"`
+	LTCGAfterMonths   *float64      `json:"ltcg_after_months"`
 	Proxy             *string       `json:"proxy"`
 	ProxyBypass       *string       `json:"proxy_bypass"`
 	ProxyUser         *string       `json:"proxy_user"`
@@ -262,6 +266,10 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 		{"scan_max_offers", f64FromU32x(patch.ScanMaxOffers)},
 		{"entry_slippage_pct", patch.EntrySlippagePct},
 		{"limit_band_atr", patch.LimitBandATR},
+		{"stcg_tax_pct", patch.STCGTaxPct},
+		{"ltcg_tax_pct", patch.LTCGTaxPct},
+		{"ltcg_exempt", patch.LTCGExempt},
+		{"ltcg_after_months", patch.LTCGAfterMonths},
 	} {
 		if kv.v == nil {
 			continue

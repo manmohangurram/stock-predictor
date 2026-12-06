@@ -90,7 +90,7 @@ files directly when you need exact wording.
   budget, limits, provider and keys, ntfy, polling cadence, the proxy — is a `settings` row,
   edited on the Settings page and applied without a restart.
 - The settings page is six routed tabs (`/settings/:tab`), each stamped on its own.
-- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,trending_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1}.md`.
+- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,trending_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1,watch_pick_v1}.md`.
   Two book calls, two books, two purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy
   carries a stop and target, stored as one `plan_id` group) and `plan_mf_v1` (fund book only, 0–2
   moves sized in rupees, no stops — a fund has no price to stop at). Both daily plans are asked on

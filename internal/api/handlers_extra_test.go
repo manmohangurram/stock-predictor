@@ -65,11 +65,17 @@ func TestTheScheduleComesFromTheScheduler(t *testing.T) {
 	if err := json.Unmarshal(body, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Prompts) != 3 {
+	if len(v.Prompts) != 6 {
 		t.Fatalf("%+v", v.Prompts)
 	}
-	if v.Prompts[2]["prompt"] != "plan_trade" {
-		t.Fatalf("%+v", v.Prompts[2])
+	want := []string{"plan_stock", "plan_fund", "plan_trade", "poll", "wire", "ipo"}
+	for i, p := range want {
+		if v.Prompts[i]["prompt"] != p {
+			t.Fatalf("%d: want %q, got %+v", i, p, v.Prompts[i])
+		}
+		if v.Prompts[i]["next_due_at"] == nil {
+			t.Fatalf("%s has no next due time: %+v", p, v.Prompts[i])
+		}
 	}
 }
 
@@ -92,7 +98,7 @@ func TestTheScheduleNamesTheConfiguredTimes(t *testing.T) {
 	if err := json.Unmarshal(body, &v); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Prompts) != 3 {
+	if len(v.Prompts) != 6 {
 		t.Fatalf("%+v", v.Prompts)
 	}
 	if v.Prompts[0].Rule != "once a day, at the open" {
@@ -104,6 +110,12 @@ func TestTheScheduleNamesTheConfiguredTimes(t *testing.T) {
 	}
 	if v.Prompts[2].Next == nil {
 		t.Fatal("a trade attempt is always ahead inside five weekdays")
+	}
+	if !strings.Contains(v.Prompts[3].Rule, "in session") {
+		t.Fatalf("poll rule: %q", v.Prompts[3].Rule)
+	}
+	if !strings.Contains(v.Prompts[4].Rule, "08:30") {
+		t.Fatalf("wire rule: %q", v.Prompts[4].Rule)
 	}
 }
 

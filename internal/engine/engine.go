@@ -14,6 +14,7 @@ import (
 	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/ipo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
@@ -23,9 +24,11 @@ import (
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/store"
+	"stock-predictor/internal/tape"
 	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/validate"
 	"stock-predictor/internal/watchlist"
+	"stock-predictor/internal/wire"
 )
 
 type EngineDeps struct {
@@ -73,6 +76,9 @@ type resolved struct {
 
 func PollOnce(deps *EngineDeps, now time.Time) (PollReport, error) {
 	report := PollReport{}
+	if err := putSetting(deps.Pool, "poll_last", tstamp.From(now), now); err != nil {
+		slog.Warn("could not stamp the poll", "error", err)
+	}
 	instruments, err := loadInstruments(deps.Pool)
 	if err != nil {
 		return report, err
@@ -403,21 +409,25 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				available, settings.Currency)
 		}
 	case scope.IsTrade():
+		gross := rules.GrossForNet(settings.LimitsTrade.MinProfitPct, deps.Runtime)
 		limits = fmt.Sprintf(
-			"spend at most %.2f %s across the plan; no single buy above %.2f; a take-profit between %.0f%% and %.0f%% — and every move carries an expiry",
+			"spend at most %.2f %s across the plan; no single buy above %.2f; a take-profit of at least %.2f%% gross, which leaves the %.0f%% minimum after a %.0f%% short-term tax, and at most %.0f%% — every move carries an expiry",
 			settings.LimitsTrade.MaxTradeAmount, settings.Currency,
 			settings.LimitsTrade.MaxTradeAmount,
-			settings.LimitsTrade.MinProfitPct, settings.LimitsTrade.MaxProfitPct)
+			gross, settings.LimitsTrade.MinProfitPct, deps.Runtime.STCGTaxPct,
+			settings.LimitsTrade.MaxProfitPct)
 	default:
 		limits = fmt.Sprintf(
-			"spend at most %.2f %s across the plan; no single buy above %.2f; a take-profit between %.0f%% and %.0f%%",
+			"spend at most %.2f %s across the plan; no single buy above %.2f; a take-profit between %.0f%% and %.0f%%; capital-gains tax: %.0f%% within %d months, %.1f%% beyond it on the year's long-term gains above ₹%.0f",
 			settings.LimitsLong.MaxTradeAmount, settings.Currency,
 			settings.LimitsLong.MaxTradeAmount,
-			settings.LimitsLong.MinProfitPct, settings.LimitsLong.MaxProfitPct)
+			settings.LimitsLong.MinProfitPct, settings.LimitsLong.MaxProfitPct,
+			deps.Runtime.STCGTaxPct, deps.Runtime.LTCGAfterMonths,
+			deps.Runtime.LTCGTaxPct, deps.Runtime.LTCGExempt)
 	}
 	rendered, err := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
-		capLine(available, paused, settings.Currency), limits, candidates, fundamentals, available,
-		settings.Currency)
+		capLine(available, paused, settings.Currency), limits, candidates, fundamentals,
+		wireBlock(deps.Pool, now), available, settings.Currency)
 	if err != nil {
 		return false, "", err
 	}
@@ -495,7 +505,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			asked := planHistory(deps, *answer.NeedMore, scope, now, quotes)
 			rendered, rerr := llm.RenderPlan(scope, now, llm.BookBlock(book, settings.Currency),
 				capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
-				available, settings.Currency)
+				wireBlock(deps.Pool, now), available, settings.Currency)
 			if rerr != nil {
 				return false, "", rerr
 			}
@@ -564,6 +574,8 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	limitsFor := settings.LimitsLong
 	if scope.IsTrade() {
 		limitsFor = settings.LimitsTrade
+		// A short-term gain is taxed before it is profit: the floor is the gross move that nets it.
+		limitsFor.MinProfitPct = rules.GrossForNet(limitsFor.MinProfitPct, deps.Runtime)
 	}
 	if err := llm.ValidatePlan(plan, book, cash, limitsFor, settings.Currency, now, funds, scope, quotes, deps.Runtime.LimitBandATR); err != nil {
 		slog.Warn("plan refused by the validator", "error", err)
@@ -959,6 +971,7 @@ type gathered struct {
 	priceWindow        string
 	tape               []models.Bar
 	dailySummary       string
+	marketContext      string
 	positionsText      string
 	recentTrades       string
 	lastDecision       string
@@ -979,16 +992,16 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 		return nil, err
 	}
 	priceWindow := "(intraday tape unavailable)"
-	tape := []models.Bar{}
+	intraday := []models.Bar{}
 	// One day, not five: the prompt only reads the last four hours, and the tape is never stored.
 	if t, err := deps.Market.Intraday(instrument.Symbol, "15m", "1d"); err == nil {
-		tape = t
-		priceWindow = formatWindow(tape, deps.Runtime.PromptWindowHours, now)
+		intraday = t
+		priceWindow = formatWindow(intraday, deps.Runtime.PromptWindowHours, now)
 	} else {
 		slog.Debug("no intraday tape", "symbol", instrument.Symbol, "error", err)
 	}
 	// The daily series is fetched once a day; today's candle is what the tape says it is.
-	bars = mergeTape(bars, tape, now)
+	bars = mergeTape(bars, intraday, now)
 	if err := store.Bars(deps.Pool, instrument.ID, bars); err != nil {
 		return nil, err
 	}
@@ -1045,9 +1058,10 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	return &gathered{
 		bars: bars, news: news, ind: ind, position: position, available: available,
 		limits: limits, requiredProfit: required, pot: pot, instrumentExposure: exposure,
-		priceWindow: priceWindow, tape: tape,
-		dailySummary: formatDaily(bars, 10), positionsText: FormatBook(holdings, instrument.Symbol),
-		recentTrades: recent, lastDecision: lastDecision,
+		priceWindow: priceWindow, tape: intraday,
+		dailySummary: formatDaily(bars, 20), positionsText: FormatBook(holdings, instrument.Symbol),
+		marketContext: marketContext(bars, news, now),
+		recentTrades:  recent, lastDecision: lastDecision,
 		staleDaily: staleDaily, indOK: indOK,
 	}, nil
 }
@@ -1201,7 +1215,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		return nil
 	}
 	report.Polled++
-	if !g.indOK {
+	if !g.indOK || !g.ind.HasLong() {
 		return priceOnlyExit(deps, instrument, g, now, report)
 	}
 
@@ -1429,6 +1443,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		InstrumentExposure: g.instrumentExposure, Pot: g.pot,
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
+		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime), Wire: wireBlock(deps.Pool, now),
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
 		History: history, Features: features,
 	})
@@ -1501,6 +1516,7 @@ func Advise(deps *EngineDeps, instrument models.Instrument, now time.Time) (*str
 		InstrumentExposure: g.instrumentExposure, Pot: g.pot,
 		WindowHours: deps.Runtime.PromptWindowHours, Headlines: g.news,
 		PriceWindow: g.priceWindow, DailySummary: g.dailySummary, Positions: g.positionsText,
+		MarketContext: g.marketContext, Tax: rules.TaxNote(deps.Runtime), Wire: wireBlock(deps.Pool, now),
 		RecentTrades: g.recentTrades, LastDecision: g.lastDecision, Now: now,
 		History: history, Features: features,
 	})
@@ -1924,22 +1940,112 @@ func formatWindow(bars []models.Bar, hours uint32, now time.Time) string {
 }
 
 func formatDaily(bars []models.Bar, days int) string {
-	tail := []string{}
-	start := len(bars) - days
-	if start < 0 {
-		start = 0
+	return tape.FormatDaily(bars, days)
+}
+
+func marketContext(bars []models.Bar, news []models.Headline, now time.Time) string {
+	return tape.MarketContext(bars, news, now)
+}
+
+func wireBlock(pool *sql.DB, now time.Time) string {
+	read, err := wire.LatestRead(pool)
+	if err != nil || read.Day != schedule.ISTDay(now) {
+		return ""
 	}
-	for _, b := range bars[start:] {
-		d := b.Ts
-		if len(d) > 10 {
-			d = d[:10]
+	return read.Summary
+}
+
+// WireRead runs the day's read of the wire when the slot is open, or on demand.
+func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	day := schedule.ISTDay(now)
+	if !force {
+		if !wireSlotDue(now) {
+			return skip("skipped: the wire read is not due")
 		}
-		tail = append(tail, fmt.Sprintf("%s %.2f", d, b.Close))
+		last, err := getSetting(deps.Pool, "wire_read_last")
+		if err != nil {
+			return false, "", err
+		}
+		if last != nil && *last == day {
+			return skip("skipped: the wire was already read today")
+		}
 	}
-	if len(tail) == 0 {
-		return "(none)"
+	model, err := rules.ModelConfigFor(deps.Pool)
+	if err != nil {
+		return false, "", err
 	}
-	return join(tail, ", ")
+	if strings.TrimSpace(model.APIKey) == "" {
+		return skip("skipped: no model key is configured")
+	}
+	window := 18 * time.Hour
+	if now.In(istZone).Weekday() == time.Sunday {
+		window = 7 * 24 * time.Hour
+	}
+	read, err := wire.Run(&wire.Deps{
+		Pool: deps.Pool, Runtime: deps.Runtime, Transport: deps.Transport,
+		Model: model, Now: now, Window: window,
+	})
+	if err != nil {
+		return false, "", err
+	}
+	if err := putSetting(deps.Pool, "wire_read_last", day, now); err != nil {
+		return false, "", err
+	}
+	if err := putSetting(deps.Pool, "wire_read_at", tstamp.From(now), now); err != nil {
+		return false, "", err
+	}
+	_, _ = wire.PruneSuggestions(deps.Pool, now)
+	_, _ = wire.PruneReads(deps.Pool, now)
+	return true, fmt.Sprintf("wire read: %d headlines, %d articles, %s",
+		read.Headlines, read.Articles, read.Risk), nil
+}
+
+// SyncIPOs pulls NSE's issue list when the day's slot is open, or on demand. The list is a cache;
+// the subscription it carries is copied onto the owner's rows in the same transaction.
+func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	day := schedule.ISTDay(now)
+	if !force {
+		if !schedule.IPOSlotDue(now) {
+			return skip("skipped: the IPO list is not due")
+		}
+		last, err := getSetting(deps.Pool, ipo.SyncMarker)
+		if err != nil {
+			return false, "", err
+		}
+		if last != nil && *last == day {
+			return skip("skipped: the IPO list was already pulled today")
+		}
+	}
+	n, err := ipo.Sync(deps.Pool, &deps.Runtime, now)
+	if err != nil {
+		return false, "", err
+	}
+	if err := putSetting(deps.Pool, ipo.SyncMarker, day, now); err != nil {
+		return false, "", err
+	}
+	return true, fmt.Sprintf("ipo list: %d issues", n), nil
+}
+
+// PickIPO runs one missed-allotment review when one is ready. It is called beside the poll, never
+// inside a request: the answer is not something the owner is waiting on.
+func PickIPO(deps *EngineDeps, now time.Time) (bool, string, error) {
+	model, err := rules.ModelConfigFor(deps.Pool)
+	if err != nil {
+		return false, "", err
+	}
+	if strings.TrimSpace(model.APIKey) == "" {
+		return skip("skipped: no model key is configured")
+	}
+	return ipo.PickDue(&ipo.PickDeps{
+		Pool: deps.Pool, Transport: deps.Transport, Model: model, Now: now,
+	})
+}
+
+var istZone = time.FixedZone("IST", 5*3600+1800)
+
+// The first tick at or after 08:30 IST Mon–Fri, or Sunday 18:30, opens the slot.
+func wireSlotDue(now time.Time) bool {
+	return schedule.WireSlotDue(now)
 }
 
 // How many holdings a prompt will enumerate before summarising the rest.

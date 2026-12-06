@@ -17,14 +17,17 @@ import (
 var promptFS embed.FS
 
 var templates = map[string]string{
-	"decide_v1":     mustPrompt("decide_v1.md"),
-	"escalate_v1":   mustPrompt("escalate_v1.md"),
-	"rotate_v1":     mustPrompt("rotate_v1.md"),
-	"trending_v1":   mustPrompt("trending_v1.md"),
-	"plan_stock_v1": mustPrompt("plan_stock_v1.md"),
-	"plan_mf_v1":    mustPrompt("plan_mf_v1.md"),
-	"plan_trade_v1": mustPrompt("plan_trade_v1.md"),
-	"watch_v1":      mustPrompt("watch_v1.md"),
+	"decide_v1":      mustPrompt("decide_v1.md"),
+	"escalate_v1":    mustPrompt("escalate_v1.md"),
+	"rotate_v1":      mustPrompt("rotate_v1.md"),
+	"trending_v1":    mustPrompt("trending_v1.md"),
+	"plan_stock_v1":  mustPrompt("plan_stock_v1.md"),
+	"plan_mf_v1":     mustPrompt("plan_mf_v1.md"),
+	"plan_trade_v1":  mustPrompt("plan_trade_v1.md"),
+	"watch_v1":       mustPrompt("watch_v1.md"),
+	"watch_pick_v1":  mustPrompt("watch_pick_v1.md"),
+	"wire_read_v1":   mustPrompt("wire_read_v1.md"),
+	"wire_triage_v1": mustPrompt("wire_triage_v1.md"),
 }
 
 func mustPrompt(name string) string {
@@ -89,6 +92,9 @@ type PromptContext struct {
 	PriceWindow     string
 	DailyDays       uint32
 	DailySummary    string
+	MarketContext   string
+	Wire            string
+	Tax             string
 	Fundamentals    string
 	ShortContext    string
 	Positions       string
@@ -164,7 +170,7 @@ func ClockLine(now time.Time) string {
 	return clock + " — the exchange is open until 15:30"
 }
 
-func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, fundamentals string, cash float64, currency string) (RenderedPrompt, error) {
+func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, fundamentals, wire string, cash float64, currency string) (RenderedPrompt, error) {
 	name := scope.Template()
 	t, err := Template(name)
 	if err != nil {
@@ -178,6 +184,7 @@ func RenderPlan(scope Scope, now time.Time, book, cap, limits, candidates, funda
 		"{{limits}}", limits,
 		"{{candidates}}", candidates,
 		"{{fundamentals}}", fundamentals,
+		"{{wire}}", wire,
 		"{{now}}", ClockLine(now),
 	).Replace(t)
 	hash, err := TemplateHash(name)
@@ -247,6 +254,37 @@ func RenderWebHits(hits []SearchHit) string {
 
 // Every prompt goes through here: the template, then one substitution per field the prompt
 // names.
+// IndicatorsLine prints what was computed and says so when a mean has no history behind it,
+// rather than printing 0.00 that the model would read as a real value.
+func IndicatorsLine(ind *rules.Indicators) string {
+	if ind == nil {
+		return "(not computed)"
+	}
+	sma50 := fmt.Sprintf("%.2f", ind.SMA50)
+	sma200 := fmt.Sprintf("%.2f", ind.SMA200)
+	note := ""
+	if ind.Bars > 0 && !ind.HasMedium() {
+		sma50 = "—"
+	}
+	if ind.Bars > 0 && !ind.HasLong() {
+		sma200 = "—"
+		note = fmt.Sprintf("  (%d sessions stored; the 200-day mean needs %d)", ind.Bars, rules.LongBars)
+	}
+	rsi := fmt.Sprintf("%.1f", ind.RSI14)
+	atr := fmt.Sprintf("%.2f", ind.ATR14)
+	if ind.Bars > 0 && !ind.HasRsi() {
+		rsi = "—"
+		atr = "—"
+		note = fmt.Sprintf("  (%d sessions stored; too few for RSI and ATR)", ind.Bars)
+	}
+	short := ""
+	if ind.Bars > 0 && !ind.HasMedium() && ind.SMA10 > 0 {
+		short = fmt.Sprintf("  sma10=%.2f", ind.SMA10)
+	}
+	return fmt.Sprintf("sma50=%s%s  sma200=%s  rsi14=%s  atr14=%s  52w low=%.2f  high=%.2f%s",
+		sma50, short, sma200, rsi, atr, ind.Low52, ind.High52, note)
+}
+
 func Render(name string, ctx *PromptContext) (RenderedPrompt, error) {
 	var headlineBlock string
 	if len(ctx.Headlines) == 0 {
@@ -294,17 +332,19 @@ func Render(name string, ctx *PromptContext) (RenderedPrompt, error) {
 	}
 	text := strings.NewReplacer(
 		"{{symbol}}", ctx.Instrument.Symbol,
+		"{{name}}", ctx.Instrument.Name,
 		"{{class}}", string(ctx.Instrument.Class),
 		"{{currency}}", ctx.Instrument.Currency,
 		"{{last_close}}", fmt.Sprintf("%.2f", ctx.LastClose),
 		"{{now}}", ctx.Now.UTC().Format("2006-01-02T15:04:05Z"),
-		"{{indicators}}", fmt.Sprintf(
-			"sma50=%.2f  sma200=%.2f  rsi14=%.1f  atr14=%.2f  52w low=%.2f  high=%.2f",
-			ctx.Ind.SMA50, ctx.Ind.SMA200, ctx.Ind.RSI14, ctx.Ind.ATR14, ctx.Ind.Low52, ctx.Ind.High52),
+		"{{indicators}}", IndicatorsLine(ctx.Ind),
 		"{{window_hours}}", fmt.Sprint(ctx.WindowHours),
 		"{{price_window}}", ctx.PriceWindow,
 		"{{daily_days}}", fmt.Sprint(ctx.DailyDays),
 		"{{daily_summary}}", ctx.DailySummary,
+		"{{market_context}}", ctx.MarketContext,
+		"{{wire}}", ctx.Wire,
+		"{{tax}}", ctx.Tax,
 		"{{fundamentals}}", ctx.Fundamentals,
 		"{{short_context}}", ctx.ShortContext,
 		"{{positions}}", ctx.Positions,

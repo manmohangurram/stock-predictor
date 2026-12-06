@@ -16,8 +16,8 @@ import {
     type WatchRow,
 } from "../api";
 import { clock, histDate, money, units } from "../format";
-import AddInstrument from "../components/AddInstrument.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
+import IpoPanel from "../components/IpoPanel.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -26,13 +26,20 @@ const error = ref("");
 const busy = ref(false);
 const filter = ref<"all" | "stock" | "fund">("all");
 
-type BookMode = "long" | "trade" | "watching";
+type BookMode = "long" | "trade" | "watching" | "ipo";
 const mode = computed<BookMode>(() => {
     const m = route.query.mode;
-    return m === "trade" ? "trade" : m === "watching" ? "watching" : "long";
+    if (m === "trade" || m === "watching" || m === "ipo") return m;
+    return "long";
 });
 const isTrade = computed(() => mode.value === "trade");
 const isWatching = computed(() => mode.value === "watching");
+const isIpo = computed(() => mode.value === "ipo");
+/** The issue the search chose, which opens the form on arrival. */
+const addSymbol = computed(() => {
+    const raw = route.query.add;
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+});
 const dashMode = computed<Mode>(() => (mode.value === "trade" ? "trade" : "long"));
 
 const positions = computed(() => data.value?.positions ?? []);
@@ -230,12 +237,14 @@ function openWatch(row: WatchRow): void {
 async function load(): Promise<void> {
     busy.value = true;
     try {
-        data.value = await api.dashboard(dashMode.value);
+        if (!isIpo.value) {
+            data.value = await api.dashboard(dashMode.value);
+        }
         error.value = "";
         if (isWatching.value) {
             await loadWatch();
-        } else {
-            void loadSparks(data.value.positions);
+        } else if (!isIpo.value) {
+            void loadSparks(data.value!.positions);
             void loadPending(dashMode.value);
         }
     } catch (e) {
@@ -265,16 +274,18 @@ watch(mode, load);
             <button class="d-btn d-btn-xs" type="button" @click="load()">Retry</button>
         </div>
 
-        <template v-else-if="data">
+        <template v-else-if="data || isIpo">
             <header class="pg-top">
                 <div class="pg-main">
                     <div class="pg-eyebrow">
                         {{
                             isWatching
                                 ? "Watchlist · waiting for the turn"
-                                : isTrade
-                                  ? "Short-term book · separate purse"
-                                  : "Personal book · NSE"
+                                : isIpo
+                                  ? "Book · issues"
+                                  : isTrade
+                                    ? "Short-term book · separate purse"
+                                    : "Personal book · NSE"
                         }}
                     </div>
                     <h1 class="pg-title">Book</h1>
@@ -282,9 +293,11 @@ watch(mode, load);
                         {{
                             isWatching
                                 ? `${watchStocks.length} ${watchStocks.length === 1 ? "stock" : "stocks"} and ${watchFunds.length} ${watchFunds.length === 1 ? "fund" : "funds"} watched`
-                                : isTrade
-                                  ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
-                                  : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
+                                : isIpo
+                                  ? "Applications in flight, newest listing first"
+                                  : isTrade
+                                    ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
+                                    : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
                         }}
                     </div>
                     <div class="bk-seg">
@@ -307,6 +320,14 @@ watch(mode, load);
                             </button>
                             <button
                                 type="button"
+                                :class="{ on: isIpo }"
+                                :aria-pressed="isIpo"
+                                @click="setMode('ipo')"
+                            >
+                                IPO
+                            </button>
+                            <button
+                                type="button"
                                 :class="{ on: isWatching }"
                                 :aria-pressed="isWatching"
                                 @click="setMode('watching')"
@@ -320,10 +341,15 @@ watch(mode, load);
                             type="button"
                             :disabled="busy"
                             aria-label="Refresh"
+                            title="Refresh"
                             @click="load()"
                         >
-                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
-                            <span class="acts-label">{{ busy ? "Refreshing…" : "Refresh" }}</span>
+                            <RefreshCw
+                                :size="14"
+                                :stroke-width="1.75"
+                                :class="{ spin: busy }"
+                                aria-hidden="true"
+                            />
                         </button>
                     </div>
                 </div>
@@ -340,23 +366,27 @@ watch(mode, load);
                             {{ f.label }}
                         </button>
                     </div>
-                    <div v-if="!isWatching" class="pg-acts">
+                    <div v-if="!isWatching && !isIpo" class="pg-acts">
                         <button
                             class="d-btn d-btn-xs"
                             type="button"
                             :disabled="busy"
                             aria-label="Refresh"
+                            title="Refresh"
                             @click="load()"
                         >
-                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
-                            <span class="acts-label">{{ busy ? "Refreshing…" : "Refresh" }}</span>
+                            <RefreshCw
+                                :size="14"
+                                :stroke-width="1.75"
+                                :class="{ spin: busy }"
+                                aria-hidden="true"
+                            />
                         </button>
-                        <AddInstrument />
                     </div>
                 </div>
             </header>
 
-            <template v-if="!isWatching">
+            <template v-if="!isWatching && !isIpo">
                 <section class="statement">
                     <div class="slead">
                         <div class="pg-eyebrow">Portfolio value</div>
@@ -387,7 +417,7 @@ watch(mode, load);
                                 <b class="num">{{ money(worth(funds)) }}</b></span
                             >
                             <span class="free-mobile"
-                                >Free <b class="num">{{ money(data.available) }}</b></span
+                                >Free <b class="num">{{ money(data?.available ?? 0) }}</b></span
                             >
                         </div>
                     </div>
@@ -397,7 +427,7 @@ watch(mode, load);
                         </div>
                         <div>
                             <span>Free to deploy</span
-                            ><b class="num">{{ money(data.available) }}</b>
+                            ><b class="num">{{ money(data?.available ?? 0) }}</b>
                         </div>
                         <div>
                             <span>Positions</span><b class="num">{{ positions.length }}</b>
@@ -576,6 +606,10 @@ watch(mode, load);
                         "
                     />
                 </section>
+            </template>
+
+            <template v-else-if="isIpo">
+                <IpoPanel :add="addSymbol" @changed="loadWatch" />
             </template>
 
             <template v-else>
@@ -795,6 +829,19 @@ watch(mode, load);
 </template>
 
 <style scoped>
+.spin {
+    animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .spin {
+        animation: none;
+    }
+}
 .bk-seg {
     display: flex;
     align-items: center;
@@ -1203,9 +1250,6 @@ watch(mode, load);
     .wtab td:nth-child(5) {
         display: none;
     }
-    .bk-refresh .acts-label {
-        display: none;
-    }
     .bk-refresh {
         min-width: 38px;
         justify-content: center;
@@ -1338,9 +1382,6 @@ watch(mode, load);
         justify-content: flex-end;
         margin-bottom: 12px;
     }
-    .pg-acts :deep(.acts-label) {
-        display: none;
-    }
     .pg-acts .d-btn {
         min-width: 38px;
         justify-content: center;
@@ -1407,5 +1448,45 @@ watch(mode, load);
     .bk-name .tag {
         margin-top: 1px;
     }
+}
+.srow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    border-top: 1px solid var(--rule-subtle);
+    font-size: 11.5px;
+}
+.srow:first-of-type {
+    border-top: 0;
+}
+.swho {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.swho b {
+    font-weight: 600;
+}
+.sconf {
+    padding: 1px 7px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-pill);
+    font-size: 9.5px;
+    font-style: normal;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-tertiary);
+}
+.swhy {
+    color: var(--ink-secondary);
+}
+.sacts {
+    display: flex;
+    gap: 6px;
+    flex: none;
 }
 </style>

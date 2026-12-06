@@ -81,19 +81,72 @@ func series(n int, step float64) []models.Bar {
 	return out
 }
 
-func TestComputeIndicatorsNeeds200Bars(t *testing.T) {
-	if _, err := ComputeIndicators(series(199, 1.0)); err == nil {
-		t.Fatal("199 bars accepted")
+func TestIndicatorsArePartialUnderTwoHundredBars(t *testing.T) {
+	one, err := ComputeIndicators(series(1, 1.0))
+	if err != nil {
+		t.Fatalf("a single bar must still give a range: %v", err)
+	}
+	if one.HasShort() || one.HasRsi() || one.HasMedium() || one.HasLong() {
+		t.Fatalf("one bar claimed an average: %+v", one)
+	}
+	if one.High52 != 101 || one.Low52 != 99 {
+		t.Fatalf("the range must come from the bars: %+v", one)
+	}
+	bare, err := ComputeIndicators(series(14, 1.0))
+	if err != nil {
+		t.Fatalf("14 bars must give a 10-day mean: %v", err)
+	}
+	if bare.SMA10 == 0 || bare.HasRsi() || bare.HasMedium() || bare.HasLong() {
+		t.Fatalf("14 bars claimed more than a 10-day mean: %+v", bare)
+	}
+	short, err := ComputeIndicators(series(26, 1.0))
+	if err != nil {
+		t.Fatalf("26 bars must be enough for RSI and ATR: %v", err)
+	}
+	if !short.HasRsi() || short.HasMedium() || short.HasLong() {
+		t.Fatalf("26 bars give RSI and a 10-day mean only: %+v", short)
+	}
+	mid, err := ComputeIndicators(series(60, 1.0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mid.HasMedium() || mid.HasLong() {
+		t.Fatalf("60 bars give the 50-day mean only: %+v", mid)
 	}
 	ind, err := ComputeIndicators(series(250, 1.0))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !ind.HasLong() {
+		t.Fatal("250 bars must give the 200-day mean")
 	}
 	if ind.SMA50 != 324.5 { // mean of closes 300..349 in series(250, 1.0)
 		t.Fatalf("sma50 %v", ind.SMA50)
 	}
 	if ind.SMA200 != 249.5 {
 		t.Fatalf("sma200 %v", ind.SMA200)
+	}
+}
+
+func TestAFreshListingExitsWhenItLosesItsTenDayMean(t *testing.T) {
+	bars := series(20, 1.0)
+	bars[len(bars)-1].Close = 105
+	ind, err := ComputeIndicators(bars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ind.HasMedium() {
+		t.Fatal("20 bars cannot carry a 50-day mean")
+	}
+	pos := &models.Position{Qty: 10, Stop: fptr(90), Target: fptr(200)}
+	instr := &models.Instrument{
+		ID: "01a1f000-0000-7000-8000-000000000010", Symbol: "T.NS", Class: models.ClassStock,
+	}
+	c := Candidate(CandidateInput{
+		Instrument: instr, Bars: bars, Ind: &ind, Position: pos, AvailableCash: 0, Cfg: DefaultRuleConfig(),
+	})
+	if c == nil || c.Action != models.ActionSell {
+		t.Fatalf("expected the listing trend break to sell, got %+v", c)
 	}
 }
 

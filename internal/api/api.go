@@ -190,6 +190,14 @@ func Router(st *AppState) *gin.Engine {
 	r.PATCH("/api/positions/:id", func(c *gin.Context) { patchPosition(c, st) })
 	r.POST("/api/ipo", func(c *gin.Context) { postIPO(c, st) })
 
+	r.GET("/api/ipos", func(c *gin.Context) { listIPOs(c, st) })
+	r.POST("/api/ipos", func(c *gin.Context) { addIPO(c, st) })
+	r.GET("/api/ipos/lookup", func(c *gin.Context) { lookupIPO(c, st) })
+	r.POST("/api/ipos/sheet", func(c *gin.Context) { sheetIPO(c, st) })
+	r.POST("/api/ipos/sync", func(c *gin.Context) { syncIPO(c, st) })
+	r.PATCH("/api/ipos/:name", func(c *gin.Context) { patchIPO(c, st) })
+	r.DELETE("/api/ipos/:name", func(c *gin.Context) { removeIPO(c, st) })
+
 	r.POST("/api/signals/:id/approve", func(c *gin.Context) { approveSignal(c, st) })
 	r.POST("/api/signals/:id/reject", func(c *gin.Context) { rejectSignal(c, st) })
 
@@ -205,6 +213,9 @@ func Router(st *AppState) *gin.Engine {
 	r.GET("/api/calls/:id", func(c *gin.Context) { callDetail(c, st) })
 	r.GET("/api/market", func(c *gin.Context) { marketState(c, st) })
 	r.GET("/api/news", func(c *gin.Context) { newsHandler(c, st) })
+	r.GET("/api/wire", func(c *gin.Context) { wireView(c, st) })
+	r.POST("/api/wire/suggestions/:id/approve", func(c *gin.Context) { approveWireSuggestion(c, st) })
+	r.POST("/api/wire/suggestions/:id/reject", func(c *gin.Context) { rejectWireSuggestion(c, st) })
 	r.GET("/api/watchlist", func(c *gin.Context) { getWatchlist(c, st) })
 	r.POST("/api/watchlist", func(c *gin.Context) { postWatchlist(c, st) })
 	r.DELETE("/api/watchlist/:id", func(c *gin.Context) { removeWatchlist(c, st) })

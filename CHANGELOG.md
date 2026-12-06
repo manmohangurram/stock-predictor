@@ -1,3 +1,75 @@
+## v1.7.0
+
+Prompts now read the event, not just the tape: the newest headline that names the instrument, the
+session it moved, the gap, the volume and the path since. Capital-gains tax is modelled, and the
+instrument page is rebuilt around a sticky card header and an axis-free chart.
+
+### Added
+
+- **The event window.** `decide_v1` now sees the newest stored headline for the name, the session
+  it moved (the first bar after the headline's day), the gap, volume against its 20-day average,
+  the path at +1/+3/+5 sessions, whether the gap was reclaimed, the volume since, and how many
+  sessions have passed. A name with no dated event says so instead of inventing one. The prompt
+  gained the three event classes, the impulse→decay→stabilise→recover lifecycle, and the
+  exhaustion signals to look for.
+- **The weekend effect.** Friday→Monday is measured over every Monday in the history (at least 60,
+  with a 95% interval that must exclude zero) and printed only when it is significant. The
+  instrument page shows the same computation beside the indicators.
+- **Indicators at the edge of history.** A short history no longer suppresses a suggestion: 10
+  bars are the floor, the 50-day mean is replaced by the 10-day, and a fresh listing has its own
+  exit rule. The 200-bar long view is still used when it exists.
+- **Statutory capital-gains tax.** 20% on a gain inside twelve months; 12.5% beyond it, on the
+  year's long-term gains above ₹1.25 lakh. The plan asks for the gross that nets a target, and the
+  four numbers live on Settings → Risk limits.
+- **`cmd/scenario`.** A one-off replay tool: JSON in, JSON out, no database. It renders the real
+  prompts (or calls the model), can fetch an old daily series for a two-year window ending at the
+  scenario date, and scores each answer against what actually happened.
+- **The wire read.** Once a day (08:30 IST on weekdays, Sunday evening) fifty headlines are triaged
+  against the book's money; at most five articles are fetched and read; one compact block records
+  the risk, the symbols and the expected life of the move. Medium/high-confidence names enter
+  Watching with the read's note, low ones wait for approval. The block rides in the decide and plan
+  prompts as advisory text; the News page stays a list of what arrived, and a manual read starts
+  from its card on Audit. The Audit schedule strip lists every runnable prompt — the three plans,
+  a poll and the wire read — each with the time it last ran and when it is next due.
+- **IPO tracking.** The Book page gains an **IPO** segment: a table of the issues the owner applied
+  for, in the same anatomy as the Stocks table — name and symbol, the band with the subscription
+  under it, the bidding window as one cell, the listing date, and what was applied for. The listing
+  date carries the row's state: green **Allotted**, graphite **Not allotted**, amber **Update
+  status** once the allotment date has gone by with nothing set. NSE’s list of issues is pulled once
+  a day at 08:30 IST into a local table, so a search answers instantly and never waits on the
+  exchange; each morning the subscription is copied onto the owner’s row, so it survives the cache
+  being emptied and still feeds the decision after the issue has left NSE’s list. Adding an issue
+  _is_ applying — there is no open state and no skip, and the lot is not a field but the applied
+  quantity's starting value, stepped a lot at a time in the same popup that later edits the row.
+  After the close one outcome routes the name: _Allotted_ writes a fill at the applied price in the
+  **short-term** purse and the name becomes a holding; _Not allotted_ writes only the outcome, and
+  the name is reviewed once, on its listing date, by one model call that sees the subscription and
+  the listing price — a watch becomes a Watching row, a pass leaves nothing and keeps the reason. A
+  model that cannot answer watches the name anyway, and a row whose outcome was never set is never
+  reviewed at all. Nothing is added through a button: the header’s search, now an icon that opens a
+  popup, is the only door — a stock goes to its page, an issue opens the form.
+
+### Changed
+
+- **The instrument page.** A sticky card header carries the back link, the actions, the name and
+  amount, and the symbol with today's change, each on its own aligned row. The chart drops both
+  axes and keeps the SMA200 and average-cost lines, with the hover readout; 1D is the default,
+  candles for stocks and a line for funds, chosen by an icon-only toggle. Position, The plan and
+  Indicators share one row with Headlines full-width below, and both the candle bodies and the
+  volume bars are 25% wider.
+- **Icon-only where the icon is enough.** Refresh on the instrument and Book pages; the candle/line
+  control.
+- **Prompts carry `{{market_context}}`, `{{name}}` and `{{tax}}`.** The per-instrument call gets the
+  event block; the trade plan carries the same lifecycle with volume and event age per candidate.
+
+### Fixed
+
+- A 1D chart on a name with no intraday bars reads as an empty series instead of a 500.
+- The self-funded-window switch no longer creates a second, invisible document scroll on a phone.
+- The SMA200 line and its label are no longer drawn as `0` when the mean is unavailable.
+
+---
+
 ## v1.6.0
 
 The app now has a wire, a waiting room for names that fell, and one daily prune. Settings moved into

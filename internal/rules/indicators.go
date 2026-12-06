@@ -11,7 +11,10 @@ import (
 // ATRBands and the LLM proposal validator so the two can never drift apart.
 const BandMult = 1.0
 
-const MinBars = 200
+const MinBars = 10
+const RsiBars = 15
+const MediumBars = 50
+const LongBars = 200
 
 // The tier sizes live in models, because the writer needs them too; the reader names them here.
 const (
@@ -21,6 +24,8 @@ const (
 )
 
 type Indicators struct {
+	Bars   int     `json:"bars"`
+	SMA10  float64 `json:"sma10"`
 	SMA50  float64 `json:"sma50"`
 	SMA200 float64 `json:"sma200"`
 	RSI14  float64 `json:"rsi14"`
@@ -28,6 +33,18 @@ type Indicators struct {
 	High52 float64 `json:"high52"`
 	Low52  float64 `json:"low52"`
 }
+
+// HasShort reports whether a 10-day mean could be computed from the series.
+func (i Indicators) HasShort() bool { return i.Bars >= MinBars }
+
+// HasRsi reports whether RSI14 and ATR14 could be computed from the series.
+func (i Indicators) HasRsi() bool { return i.Bars >= RsiBars }
+
+// HasMedium reports whether a 50-day mean could be computed from the series.
+func (i Indicators) HasMedium() bool { return i.Bars >= MediumBars }
+
+// HasLong reports whether a 200-day mean could be computed from the series.
+func (i Indicators) HasLong() bool { return i.Bars >= LongBars }
 
 type Bands struct {
 	Min float64
@@ -42,14 +59,22 @@ func (e IndicatorError) Error() string { return e.Msg }
 
 // Every output is finite or the call errors. A NaN signal is worse than no signal.
 func ComputeIndicators(bars []models.Bar) (Indicators, error) {
-	if len(bars) < MinBars {
-		return Indicators{}, IndicatorError{Msg: fmt.Sprintf("insufficient bars: need %d, got %d", MinBars, len(bars))}
+	if len(bars) == 0 {
+		return Indicators{}, IndicatorError{Msg: "no bars"}
 	}
-	ind := Indicators{
-		SMA50:  meanCloses(bars, len(bars)-50, len(bars)),
-		SMA200: meanCloses(bars, len(bars)-200, len(bars)),
-		RSI14:  rsi(bars, 14),
-		ATR14:  atr(bars, 14),
+	ind := Indicators{Bars: len(bars)}
+	if ind.HasShort() {
+		ind.SMA10 = meanCloses(bars, len(bars)-MinBars, len(bars))
+	}
+	if ind.HasRsi() {
+		ind.RSI14 = rsi(bars, 14)
+		ind.ATR14 = atr(bars, 14)
+	}
+	if ind.HasMedium() {
+		ind.SMA50 = meanCloses(bars, len(bars)-MediumBars, len(bars))
+	}
+	if ind.HasLong() {
+		ind.SMA200 = meanCloses(bars, len(bars)-LongBars, len(bars))
 	}
 	ind.High52 = math.Inf(-1)
 	ind.Low52 = math.Inf(1)
@@ -62,8 +87,20 @@ func ComputeIndicators(bars []models.Bar) (Indicators, error) {
 		}
 	}
 
-	if !isFinite(ind.SMA50) || !isFinite(ind.SMA200) || !isFinite(ind.RSI14) ||
-		!isFinite(ind.ATR14) || !isFinite(ind.High52) || !isFinite(ind.Low52) {
+	bad := !isFinite(ind.High52) || !isFinite(ind.Low52)
+	if ind.HasShort() && !isFinite(ind.SMA10) {
+		bad = true
+	}
+	if ind.HasRsi() && (!isFinite(ind.RSI14) || !isFinite(ind.ATR14)) {
+		bad = true
+	}
+	if ind.HasMedium() && !isFinite(ind.SMA50) {
+		bad = true
+	}
+	if ind.HasLong() && !isFinite(ind.SMA200) {
+		bad = true
+	}
+	if bad {
 		return Indicators{}, IndicatorError{Msg: "non-finite indicator value — bad input series"}
 	}
 	return ind, nil

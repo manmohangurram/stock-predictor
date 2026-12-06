@@ -33,6 +33,10 @@ type View struct {
 	ScanMaxOffers       uint32  `json:"scan_max_offers"`
 	EntrySlippagePct    float64 `json:"entry_slippage_pct"`
 	LimitBandATR        float64 `json:"limit_band_atr"`
+	STCGTaxPct          float64 `json:"stcg_tax_pct"`
+	LTCGTaxPct          float64 `json:"ltcg_tax_pct"`
+	LTCGExempt          float64 `json:"ltcg_exempt"`
+	LTCGAfterMonths     uint32  `json:"ltcg_after_months"`
 	ProxyConfigured     bool    `json:"proxy_configured"`
 	ProxyHost           string  `json:"proxy_host"`
 	ProxyUser           *string `json:"proxy_user"`
@@ -53,6 +57,10 @@ type Runtime struct {
 	ScanMaxOffers     uint32
 	EntrySlippagePct  float64
 	LimitBandATR      float64
+	STCGTaxPct        float64
+	LTCGTaxPct        float64
+	LTCGExempt        float64
+	LTCGAfterMonths   uint32
 	Proxy             *string
 	ProxyUser         *string
 	ProxyPass         *string
@@ -73,6 +81,10 @@ func DefaultRuntime() Runtime {
 		ScanMaxOffers:     10,
 		EntrySlippagePct:  0.1,
 		LimitBandATR:      2.0,
+		STCGTaxPct:        20,
+		LTCGTaxPct:        12.5,
+		LTCGExempt:        125_000,
+		LTCGAfterMonths:   12,
 	}
 }
 
@@ -98,6 +110,12 @@ var Knobs = []struct {
 	{"scan_max_offers", 10.0, 3.0, 30.0},
 	{"entry_slippage_pct", 0.1, 0.0, 1.0},
 	{"limit_band_atr", 2.0, 0.5, 10.0},
+	// The statutory capital-gains model: 20% short of twelve months, 12.5% beyond it, on the part
+	// of the year's long-term gains above the allowance.
+	{"stcg_tax_pct", 20.0, 0.0, 60.0},
+	{"ltcg_tax_pct", 12.5, 0.0, 60.0},
+	{"ltcg_exempt", 125_000.0, 0.0, 10_000_000.0},
+	{"ltcg_after_months", 12.0, 1.0, 60.0},
 }
 
 func knob(key string) *struct {
@@ -154,6 +172,10 @@ func RuntimeFromMap(m map[string]string) Runtime {
 		ScanMaxOffers:     uint32(num("scan_max_offers", float64(d.ScanMaxOffers))),
 		EntrySlippagePct:  num("entry_slippage_pct", d.EntrySlippagePct),
 		LimitBandATR:      num("limit_band_atr", d.LimitBandATR),
+		STCGTaxPct:        num("stcg_tax_pct", d.STCGTaxPct),
+		LTCGTaxPct:        num("ltcg_tax_pct", d.LTCGTaxPct),
+		LTCGExempt:        num("ltcg_exempt", d.LTCGExempt),
+		LTCGAfterMonths:   uint32(num("ltcg_after_months", float64(d.LTCGAfterMonths))),
 	}
 	if proxy := text("proxy"); proxy != nil {
 		clean, user, _ := SplitLegacyProxy(*proxy)
@@ -187,6 +209,10 @@ func (r Runtime) View() View {
 		ScanMaxOffers:       r.ScanMaxOffers,
 		EntrySlippagePct:    r.EntrySlippagePct,
 		LimitBandATR:        r.LimitBandATR,
+		STCGTaxPct:          r.STCGTaxPct,
+		LTCGTaxPct:          r.LTCGTaxPct,
+		LTCGExempt:          r.LTCGExempt,
+		LTCGAfterMonths:     r.LTCGAfterMonths,
 		ProxyConfigured:     r.Proxy != nil,
 		ProxyHost:           ProxyHost,
 		ProxyUser:           r.ProxyUser,

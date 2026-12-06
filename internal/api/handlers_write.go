@@ -954,6 +954,10 @@ func startRun(c *gin.Context, st *AppState) {
 		prompt, manualKind = runs.PlanTrade, runs.ManualPlanTrade
 	case "decide":
 		prompt, manualKind = runs.Decide, runs.ManualDecide
+	case "wire":
+		prompt, manualKind = runs.Wire, runs.ManualWire
+	case "ipo":
+		prompt, manualKind = runs.IPO, runs.ManualIPO
 	default:
 		respondErr(c, badRequest(fmt.Sprintf("%q is not something that can be run", body.Prompt)))
 		return

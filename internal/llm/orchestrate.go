@@ -40,6 +40,9 @@ type RunInput struct {
 	Headlines          []models.Headline
 	PriceWindow        string
 	DailySummary       string
+	MarketContext      string
+	Wire               string
+	Tax                string
 	Fundamentals       string
 	ShortContext       string
 	Mode               models.Mode
@@ -107,8 +110,11 @@ func Run(deps *LlmDeps, input RunInput) (Decision, error) {
 		Headlines:       headlines,
 		WindowHours:     input.WindowHours,
 		PriceWindow:     input.PriceWindow,
-		DailyDays:       10,
+		DailyDays:       20,
 		DailySummary:    input.DailySummary,
+		MarketContext:   input.MarketContext,
+		Wire:            input.Wire,
+		Tax:             input.Tax,
 		Fundamentals:    input.Fundamentals,
 		ShortContext:    input.ShortContext,
 		Positions:       input.Positions,

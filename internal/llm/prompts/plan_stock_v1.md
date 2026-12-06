@@ -69,6 +69,10 @@ rather than supply one. Judge the business on these; the chart only says what th
 
 {{fundamentals}}
 
+## The day's wire
+
+{{wire}}
+
 ## Today's candidates
 
 Two offers. The first group moved over the last five sessions — it is where a chase would come from.

@@ -181,6 +181,10 @@ export interface Runtime {
   scan_max_offers: number;
   entry_slippage_pct: number;
   limit_band_atr: number;
+  stcg_tax_pct: number;
+  ltcg_tax_pct: number;
+  ltcg_exempt: number;
+  ltcg_after_months: number;
   proxy_configured: boolean;
   proxy_host: string;
   proxy_user: string | null;
@@ -319,11 +323,14 @@ export interface Analysis {
   };
   /** The trailing year on the stored series; null when history does not reach back that far. */
   trailing_1y: number | null;
+  /** The wire read's reason for watching this name, when it gave one. */
+  wire_note: string;
   /** The last 120 closes, for the chart. */
   bars: BarPoint[];
   /** Every bar the rules read — more than `bars` once history passes 120. */
   bar_count: number;
   indicators: {
+    bars?: number;
     sma50: number;
     sma200: number;
     rsi14: number;
@@ -342,6 +349,13 @@ export interface Analysis {
   }[];
   signals: SignalRow[];
   trades: Trade[];
+  weekend: {
+    n: number;
+    mean: number;
+    up: number;
+    worst: number;
+    significant: boolean;
+  } | null;
 }
 
 export interface InstrumentDetail {
@@ -383,6 +397,67 @@ export interface NewsRow {
   url: string;
   body: string;
   links: NewsLink[];
+}
+
+export type IpoStatus = "applied" | "allotted" | "not_allotted";
+export type IpoOutcome = "allotted" | "not_allotted";
+
+export interface IpoRow {
+  id: string;
+  symbol: string | null;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  lot: number | null;
+  applied_qty: number;
+  applied_price: number | null;
+  allotted_qty: number;
+  subscription: number | null;
+  opens_at: string | null;
+  closes_at: string | null;
+  allots_at: string | null;
+  lists_at: string;
+  status: IpoStatus;
+  outcome_reason: string | null;
+  picked_at: string | null;
+  /** The allotment day has gone by with no outcome recorded. */
+  due: boolean;
+}
+
+/** One candidate from the local NSE list; the form is prefilled from it. */
+export interface IpoHit {
+  symbol: string;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  board: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  status: string;
+  synced_at: string;
+}
+
+/** The bid lot, which only the issue's own page carries. */
+export interface IpoDetail {
+  symbol: string;
+  name: string;
+  lot: number | null;
+  min_order: number | null;
+  face_value: string;
+}
+
+export interface IpoInput {
+  symbol: string;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  lot: number | null;
+  applied_qty: number;
+  applied_price: number | null;
+  opens_at: string;
+  closes_at: string;
+  allots_at: string;
+  lists_at: string;
 }
 
 export interface WatchRow {
@@ -537,6 +612,32 @@ export interface ApiKey {
   revoked_at: string | null;
 }
 
+export interface WireItem {
+  symbol: string;
+  direction: string;
+  effect_sessions: number;
+  move_pct: number;
+  why: string;
+}
+
+export interface WireRead {
+  day: string;
+  risk: string;
+  summary: string;
+  headlines: number;
+  articles: number;
+  items: WireItem[] | null;
+}
+
+export interface WireSuggestion {
+  id: string;
+  symbol: string;
+  name: string;
+  reason: string;
+  confidence: string;
+  expires_at: string;
+}
+
 export const api = {
   /** Removes the instrument and every record against it; the cash its fills moved returns to the pot. */
   deleteInstrument: (symbol: string) =>
@@ -620,6 +721,18 @@ export const api = {
   schedule: () => req<{ now: string; prompts: ScheduledPrompt[] }>("/api/schedule"),
   runNow: (prompt: string, symbol?: string) =>
     req<{ id: string; status: string }>("/api/runs", json({ prompt, symbol })),
+  /** The latest read of the wire and the low-confidence names waiting for an answer. */
+  wire: () => req<{ read: WireRead | null; suggestions: WireSuggestion[] }>("/api/wire"),
+  approveSuggestion: (id: string) =>
+    req<{ read: WireRead | null; suggestions: WireSuggestion[] }>(
+      `/api/wire/suggestions/${encodeURIComponent(id)}/approve`,
+      { method: "POST" },
+    ),
+  rejectSuggestion: (id: string) =>
+    req<{ read: WireRead | null; suggestions: WireSuggestion[] }>(
+      `/api/wire/suggestions/${encodeURIComponent(id)}/reject`,
+      { method: "POST" },
+    ),
   /** The values the audit filters offer, straight from the record. */
   callFacets: () =>
     req<{ prompts: string[]; calls: string[]; models: string[] }>("/api/calls/facets"),
@@ -657,6 +770,22 @@ export const api = {
     return { rows, total };
   },
   watchlist: () => req<WatchRow[]>("/api/watchlist"),
+  ipos: () => req<{ rows: IpoRow[]; today: string; synced_at: string }>("/api/ipos"),
+  addIpo: (body: IpoInput) => req<IpoRow>("/api/ipos", json(body)),
+  patchIpo: (
+    name: string,
+    body: Partial<IpoInput> & { allotted_qty?: number; outcome?: IpoOutcome },
+  ) =>
+    req<IpoRow>(`/api/ipos/${encodeURIComponent(name)}`, {
+      ...json(body),
+      method: "PATCH",
+    }),
+  removeIpo: (name: string) =>
+    req<void>(`/api/ipos/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  lookupIpo: (q: string) =>
+    req<{ hits: IpoHit[] }>(`/api/ipos/lookup?q=${encodeURIComponent(q)}`, { method: "GET" }),
+  ipoSheet: (symbol: string) => req<IpoDetail>("/api/ipos/sheet", json({ symbol })),
+  syncIpos: () => req<{ id: string; status: string }>("/api/ipos/sync", { method: "POST" }),
   addWatch: (symbol: string, name?: string, cls?: string) =>
     req<WatchRow>("/api/watchlist", {
       method: "POST",
@@ -778,6 +907,10 @@ export const api = {
       scan_max_offers?: number;
       entry_slippage_pct?: number;
       limit_band_atr?: number;
+      stcg_tax_pct?: number;
+      ltcg_tax_pct?: number;
+      ltcg_exempt?: number;
+      ltcg_after_months?: number;
       daily_cap?: number;
       proxy?: string;
       proxy_user?: string;

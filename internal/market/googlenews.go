@@ -30,6 +30,19 @@ func FetchGoogleNews(client *http.Client, company string, days int) ([]models.He
 	query := fmt.Sprintf(
 		`"%s" (stock OR shares OR results OR earnings OR guidance OR order OR profit OR downgrade OR upgrade) India when:%dd`,
 		company, days)
+	return fetchNews(client, query, company)
+}
+
+// FetchGoogleNewsBetween is the same feed with the window given as dates, which the index applies
+// itself. A rolling replay needs "the seven days before this date", and when: cannot say that.
+func FetchGoogleNewsBetween(client *http.Client, company string, from, to time.Time) ([]models.Headline, error) {
+	query := fmt.Sprintf(
+		`"%s" (stock OR shares OR results OR earnings OR guidance OR order OR profit OR downgrade OR upgrade) India after:%s before:%s`,
+		company, from.Format("2006-01-02"), to.Format("2006-01-02"))
+	return fetchNews(client, query, company)
+}
+
+func fetchNews(client *http.Client, query, company string) ([]models.Headline, error) {
 	q := url.Values{}
 	q.Set("q", query)
 	q.Set("hl", "en-IN")
@@ -48,7 +61,7 @@ func FetchGoogleNews(client *http.Client, company string, days int) ([]models.He
 		return nil, fmt.Errorf("google news: read body: %w", err)
 	}
 	items := ParseGoogleNews(string(body))
-	slog.Debug("google news", "company", company, "days", days, "items", len(items))
+	slog.Debug("google news", "company", company, "days", len(items), "items", len(items))
 	return items, nil
 }
 

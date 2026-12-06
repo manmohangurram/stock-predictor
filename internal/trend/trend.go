@@ -23,6 +23,7 @@ import (
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/store"
+	tapelib "stock-predictor/internal/tape"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -263,6 +264,9 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 		printed++
 		out += fmt.Sprintf("%d. %s · %.2f live at %s, %+.2f%% today · %s\n", printed, g.symbol, last,
 			now.UTC().In(time.FixedZone("IST", 330*60)).Format("15:04"), derefPct(g.changePct), scanNote(g.why))
+		if note := tapelib.VolumeNote(bars); note != "" {
+			out += "   " + note + "\n"
+		}
 		if printed > evidence {
 			continue
 		}
@@ -287,6 +291,9 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 		news, _ := recentHeadlines(pool, id)
 		if len(news) > 0 {
 			out += fmt.Sprintf("   headlines: %s\n", strings.ReplaceAll(renderHeadlines(news), "\n", " | "))
+			if age := tapelib.EventAgeText(bars, news[0][1], now); age != "" {
+				out += "   " + age + "\n"
+			}
 		}
 		if model, err := rules.ModelConfigFor(pool); err == nil {
 			query := datedQuery(newsQuery(g.shortName(), knownName), now)

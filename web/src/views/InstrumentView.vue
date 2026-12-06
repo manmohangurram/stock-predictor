@@ -8,7 +8,9 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
     BookmarkCheck,
     BookmarkPlus,
+    CandlestickChart,
     ClipboardList,
+    LineChart,
     Newspaper,
     Plus,
     ReceiptText,
@@ -38,11 +40,11 @@ const detail = ref<InstrumentDetail | null>(null);
 const trades = ref<Trade[]>([]);
 const error = ref("");
 
-const range = ref("3m");
+const range = ref("1d");
 const chartMode = ref<"candles" | "line">("candles");
 const CHART_MODES = [
-    { value: "candles", label: "Candles" },
-    { value: "line", label: "Line" },
+    { value: "candles", label: "Candles", icon: CandlestickChart },
+    { value: "line", label: "Line", icon: LineChart },
 ];
 const chart = ref<BarPoint[] | null>(null);
 const chartResolution = ref("");
@@ -65,7 +67,8 @@ async function load(): Promise<void> {
         detail.value = a as unknown as InstrumentDetail;
         trades.value = a.trades ?? [];
         error.value = "";
-        if (!ranges.value.some((o) => o.value === range.value)) range.value = "3m";
+        if (!ranges.value.some((o) => o.value === range.value))
+            range.value = ranges.value[0]?.value ?? "3m";
         await loadChart();
         void loadWatch();
     } catch (e) {
@@ -90,6 +93,7 @@ const showSymbol = computed(() => !!inst.value?.name && inst.value.name !== inst
 const position = computed(() => a.value?.position ?? null);
 const klass = computed(() => inst.value?.class ?? "stock");
 const isFund = computed(() => klass.value === "mutual_fund");
+const effectiveMode = computed(() => (isFund.value ? "line" : chartMode.value));
 const archived = computed(() => !!inst.value?.archived);
 const inBook = computed(() => !!inst.value?.active);
 const watchRow = ref<WatchRow | null>(null);
@@ -233,15 +237,18 @@ const ruleNote = computed(() =>
 const facts = computed(() => {
     const ind = a.value?.indicators;
     if (!ind) return [];
+    const bars = ind.bars ?? 0;
     return [
-        ["SMA50", money(ind.sma50)],
-        ["SMA200", money(ind.sma200)],
+        ["SMA50", bars >= 50 ? money(ind.sma50) : "—"],
+        ["SMA200", bars >= 200 ? money(ind.sma200) : "—"],
         ["RSI14", ind.rsi14.toFixed(1)],
         ["ATR14", money(ind.atr14)],
         ["52w low", money(ind.low52)],
         ["52w high", money(ind.high52)],
     ];
 });
+
+const weekend = computed(() => a.value?.weekend ?? null);
 
 /* ---- recording a fill ---------------------------------------------------- */
 const recording = ref(false);
@@ -417,115 +424,105 @@ const gone = (): void => void router.push("/archived");
     </div>
 
     <div v-else-if="a && inst" class="pg dossier">
-        <RouterLink :to="archived ? '/archived' : '/'" class="back"
-            >← {{ archived ? "Archived" : "Book" }}</RouterLink
-        >
+        <div class="pg-sticky">
+            <RouterLink :to="archived ? '/archived' : '/'" class="back"
+                >← {{ archived ? "Archived" : "Book" }}</RouterLink
+            >
 
-        <header class="pg-top">
-            <div class="pg-main">
-                <div class="pg-eyebrow">
-                    {{ isFund ? "Fund · AMFI" : "Stock · NSE"
-                    }}{{
-                        archived
-                            ? " · archived"
-                            : watchRow
-                              ? " · watching"
-                              : inBook
-                                ? ""
-                                : " · outside the book"
-                    }}
-                </div>
-                <h1 class="pg-title">{{ inst.name || inst.symbol }}</h1>
-                <div class="pg-sub">
-                    <span v-if="showSymbol" class="sym">{{ inst.symbol }}</span>
-                    <template v-if="position">
-                        <span v-if="showSymbol"> · </span>{{ units(position.qty) }}
-                        {{ isFund ? "units" : "shares" }} · average
-                        {{ money(position.avg_cost) }}</template
-                    >
-                    <template v-if="priceTime">
-                        <span v-if="showSymbol || position"> · </span
-                        >{{ isFund ? "last NAV" : "last price" }} {{ priceTime }} IST</template
-                    >
-                </div>
-            </div>
-            <div class="pg-side">
-                <div class="price">
-                    <b class="num">{{ ltp === null ? "—" : money(ltp) }}</b>
-                    <span class="delta">
-                        <span v-if="change !== null" class="num" :class="tone(change)">
-                            {{ signed(change) }} <em>today</em>
-                        </span>
-                        <span v-if="costPct !== null" class="num hint"
-                            >{{ pct(costPct) }} on cost</span
+            <header class="pg-top">
+                <div class="pg-main">
+                    <div class="pg-eyebrow">
+                        {{ isFund ? "Fund · AMFI" : "Stock · NSE"
+                        }}{{
+                            archived
+                                ? " · archived"
+                                : watchRow
+                                  ? " · watching"
+                                  : inBook
+                                    ? ""
+                                    : " · outside the book"
+                        }}
+                    </div>
+                    <h1 class="pg-title">{{ inst.name || inst.symbol }}</h1>
+                    <div class="pg-sub">
+                        <span v-if="showSymbol" class="sym">{{ inst.symbol }}</span>
+                        <template v-if="priceTime">
+                            <span v-if="showSymbol"> · </span
+                            >{{ isFund ? "last NAV" : "last price" }} {{ priceTime }} IST</template
                         >
-                    </span>
+                    </div>
                 </div>
-                <div class="pg-acts">
-                    <button
-                        v-if="watchRow || !inBook"
-                        class="d-btn d-btn-xs"
-                        type="button"
-                        :disabled="watchBusy"
-                        :aria-pressed="!!watchRow"
-                        :aria-label="watchRow ? 'Remove from watching' : 'Add to watching'"
-                        @click="toggleWatch"
-                    >
-                        <BookmarkCheck
-                            v-if="watchRow"
-                            :size="14"
-                            :stroke-width="1.75"
-                            aria-hidden="true"
-                        />
-                        <BookmarkPlus v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
-                        <span class="acts-label">{{ watchRow ? "Watching" : "Watch" }}</span>
-                    </button>
-                    <button
-                        v-else
-                        class="d-btn d-btn-xs"
-                        type="button"
-                        disabled
-                        title="An active instrument is already in the book; watching is for names you do not hold."
-                    >
-                        <BookmarkPlus :size="14" :stroke-width="1.75" aria-hidden="true" />
-                        <span class="acts-label">In the book</span>
-                    </button>
-                    <button
-                        class="d-btn d-btn-xs"
-                        type="button"
-                        :disabled="!inBook"
-                        aria-label="Refresh this instrument"
-                        @click="refreshNow"
-                    >
-                        <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
-                        <span class="acts-label">Refresh</span>
-                    </button>
-                    <button
-                        class="d-btn d-btn-xs d-btn-primary record"
-                        type="button"
-                        :disabled="!inBook"
-                        :aria-expanded="recording"
-                        @click="recording = !recording"
-                    >
-                        <Plus :size="14" :stroke-width="1.75" aria-hidden="true" />
-                        <span class="acts-label">Record a fill</span>
-                    </button>
+                <div class="pg-side">
+                    <div class="price">
+                        <b class="num">{{ ltp === null ? "—" : money(ltp) }}</b>
+                        <span class="delta">
+                            <span v-if="change !== null" class="num" :class="tone(change)">
+                                {{ signed(change) }} <em>today</em>
+                            </span>
+                        </span>
+                    </div>
+                    <div class="pg-acts">
+                        <button
+                            v-if="watchRow || !inBook"
+                            class="d-btn d-btn-xs"
+                            type="button"
+                            :disabled="watchBusy"
+                            :aria-pressed="!!watchRow"
+                            :aria-label="watchRow ? 'Remove from watching' : 'Add to watching'"
+                            @click="toggleWatch"
+                        >
+                            <BookmarkCheck
+                                v-if="watchRow"
+                                :size="14"
+                                :stroke-width="1.75"
+                                aria-hidden="true"
+                            />
+                            <BookmarkPlus
+                                v-else
+                                :size="14"
+                                :stroke-width="1.75"
+                                aria-hidden="true"
+                            />
+                            <span class="acts-label">{{ watchRow ? "Watching" : "Watch" }}</span>
+                        </button>
+                        <button
+                            class="d-btn d-btn-xs"
+                            type="button"
+                            :disabled="!inBook"
+                            aria-label="Refresh this instrument"
+                            title="Refresh this instrument"
+                            @click="refreshNow"
+                        >
+                            <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
+                        </button>
+                        <button
+                            class="d-btn d-btn-xs d-btn-primary record"
+                            type="button"
+                            :disabled="!inBook"
+                            :aria-expanded="recording"
+                            @click="recording = !recording"
+                        >
+                            <Plus :size="14" :stroke-width="1.75" aria-hidden="true" />
+                            <span class="acts-label">Record a fill</span>
+                        </button>
+                    </div>
+                    <p v-if="refreshStatus" class="hint" role="status">
+                        {{ refreshStatus }}
+                    </p>
+                    <p v-if="watchError" class="hint" role="status">{{ watchError }}</p>
                 </div>
-                <p v-if="refreshStatus" class="hint" role="status">
-                    {{ refreshStatus }}
-                </p>
-                <p v-if="watchError" class="hint" role="status">{{ watchError }}</p>
-            </div>
-        </header>
+            </header>
+        </div>
 
         <section class="panel hero">
+            <p v-if="a.wire_note" class="wire-note">{{ a.wire_note }}</p>
             <div class="panel-head">
                 <div class="head-l">
                     <h2>{{ isFund ? "NAV" : "Price" }}</h2>
                     <span class="r">{{ seriesNote }}</span>
                 </div>
                 <AppSegment
-                    v-if="!compact"
+                    v-if="!isFund"
                     v-model="chartMode"
                     :options="CHART_MODES"
                     label="Chart style"
@@ -536,7 +533,7 @@ const gone = (): void => void router.push("/archived");
                 :analysis="a"
                 :bars="chart ?? undefined"
                 :compact="compact"
-                :mode="chartMode"
+                :mode="effectiveMode"
                 :resolution="chartResolution || 'daily'"
                 :empty="chart ? 'No bars for this range — the exchange returned none.' : undefined"
             />
@@ -550,14 +547,9 @@ const gone = (): void => void router.push("/archived");
             <p v-if="chartNote" class="ranges-note" role="status">
                 {{ chartNote }}
             </p>
-            <div v-if="facts.length && !isFund" class="facts">
-                <span v-for="[k, v] in facts" :key="k"
-                    ><em>{{ k }}</em> <b class="num">{{ v }}</b></span
-                >
-            </div>
         </section>
 
-        <section class="band">
+        <section class="band" :class="{ wide: !isFund }">
             <div>
                 <h3>Position</h3>
                 <div class="kv2">
@@ -587,6 +579,24 @@ const gone = (): void => void router.push("/archived");
                         costPct === null ? "—" : pct(costPct)
                     }}</b>
                 </div>
+            </div>
+
+            <div>
+                <h3>The plan</h3>
+                <div class="kv2">
+                    <span>Stop</span
+                    ><b class="num">{{ position?.stop == null ? "—" : money(position.stop) }}</b>
+                </div>
+                <div class="kv2">
+                    <span>Target</span
+                    ><b class="num">{{
+                        position?.target == null ? "—" : money(position.target)
+                    }}</b>
+                </div>
+                <div class="kv2">
+                    <span>Reward : risk</span>
+                    <b class="num">{{ rr === null ? "—" : `${rr.toFixed(1)} : 1` }}</b>
+                </div>
                 <div class="kv2 split">
                     <span>Profit expected</span>
                     <b class="num" :class="tone(expected)">{{
@@ -612,24 +622,6 @@ const gone = (): void => void router.push("/archived");
                     <button class="d-btn d-btn-xs" type="submit">Save</button>
                 </form>
                 <p class="hint">Blank uses the pot's minimum; the band's maximum always wins.</p>
-            </div>
-
-            <div>
-                <h3>The plan</h3>
-                <div class="kv2">
-                    <span>Stop</span
-                    ><b class="num">{{ position?.stop == null ? "—" : money(position.stop) }}</b>
-                </div>
-                <div class="kv2">
-                    <span>Target</span
-                    ><b class="num">{{
-                        position?.target == null ? "—" : money(position.target)
-                    }}</b>
-                </div>
-                <div class="kv2">
-                    <span>Reward : risk</span>
-                    <b class="num">{{ rr === null ? "—" : `${rr.toFixed(1)} : 1` }}</b>
-                </div>
                 <div class="kv2">
                     <span>Price data</span><b class="num">{{ a.bar_count }} / 200 bars</b>
                 </div>
@@ -642,7 +634,35 @@ const gone = (): void => void router.push("/archived");
                 </p>
             </div>
 
-            <div>
+            <div v-if="!isFund">
+                <h3>Indicators</h3>
+                <div v-for="[k, v] in facts" :key="k" class="kv2">
+                    <span>{{ k }}</span><b class="num">{{ v }}</b>
+                </div>
+                <template v-if="weekend?.significant">
+                    <div class="kv2 split">
+                        <span>Fri→Mon</span><b class="num">{{ weekend.n }} Mondays</b>
+                    </div>
+                    <div class="kv2">
+                        <span>Mean</span>
+                        <b class="num" :class="tone(weekend.mean)">{{ pct(weekend.mean) }}</b>
+                    </div>
+                    <div class="kv2">
+                        <span>Up</span>
+                        <b class="num">{{ (weekend.up * 100).toFixed(0) }}%</b>
+                    </div>
+                    <div class="kv2">
+                        <span>Worst</span>
+                        <b class="num" :class="tone(weekend.worst)">{{ pct(weekend.worst) }}</b>
+                    </div>
+                </template>
+                <div v-else-if="weekend" class="kv2">
+                    <span>Fri→Mon</span>
+                    <b>{{ weekend.n }} Mondays · not significant</b>
+                </div>
+            </div>
+
+            <div class="headlines">
                 <h3>Headlines</h3>
                 <template v-if="(detail?.headlines ?? []).length">
                     <a
@@ -1084,8 +1104,15 @@ const gone = (): void => void router.push("/archived");
                 <BookmarkPlus v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
                 {{ watchRow ? "Watching" : "Watch" }}
             </button>
-            <button v-else class="d-btn d-btn-xs" type="button" @click="refreshNow">
-                <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />Refresh
+            <button
+                v-else
+                class="d-btn d-btn-xs"
+                type="button"
+                aria-label="Refresh this instrument"
+                title="Refresh this instrument"
+                @click="refreshNow"
+            >
+                <RefreshCw :size="14" :stroke-width="1.75" aria-hidden="true" />
             </button>
             <button
                 class="d-btn d-btn-xs d-btn-primary grow"
@@ -1112,6 +1139,62 @@ const gone = (): void => void router.push("/archived");
 }
 .back:hover {
     color: var(--brand);
+}
+.pg-sticky {
+    position: sticky;
+    top: -24px;
+    z-index: 10;
+    background: var(--paper-raised);
+    border: 1px solid var(--rule-subtle);
+    border-radius: var(--radius-card);
+    box-shadow:
+        0 0 0 6px var(--paper),
+        0 10px 18px rgb(16 23 21 / 0.06);
+    padding: 12px 18px 14px;
+    margin-bottom: 14px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    column-gap: 24px;
+    row-gap: 2px;
+}
+.pg-sticky .pg-top,
+.pg-sticky .pg-main,
+.pg-sticky .pg-side,
+.pg-sticky .price {
+    display: contents;
+}
+.pg-sticky .back {
+    grid-column: 1;
+    grid-row: 1;
+    margin-bottom: 0;
+}
+.pg-sticky .pg-acts {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+}
+.pg-sticky .pg-eyebrow {
+    grid-column: 1;
+    grid-row: 2;
+}
+.pg-sticky .pg-title {
+    grid-column: 1;
+    grid-row: 3;
+}
+.pg-sticky .price b {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+}
+.pg-sticky .pg-sub {
+    grid-column: 1;
+    grid-row: 4;
+}
+.pg-sticky .price .delta {
+    grid-column: 2;
+    grid-row: 4;
+    justify-self: end;
 }
 .price {
     display: grid;
@@ -1143,11 +1226,19 @@ const gone = (): void => void router.push("/archived");
     color: var(--ink-tertiary);
 }
 .record {
-    min-width: 168px;
-    justify-content: center;
+    min-width: 0;
 }
 .hero {
     margin-top: 4px;
+}
+.wire-note {
+    margin: 0;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--rule-subtle);
+    background: var(--paper-inset);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
+    font-size: 11.5px;
+    color: var(--ink-secondary);
 }
 .head-l {
     display: flex;
@@ -1183,34 +1274,20 @@ const gone = (): void => void router.push("/archived");
     height: auto;
     display: block;
 }
-.facts {
-    display: flex;
-    gap: 18px;
-    flex-wrap: wrap;
-    padding: 8px 16px 12px;
-    border-top: 1px solid var(--rule-subtle);
-    font-size: 10.5px;
-    color: var(--ink-tertiary);
-}
-.facts em {
-    font-style: normal;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    font-weight: 700;
-    font-size: 9px;
-    margin-right: 3px;
-}
-.facts b {
-    color: var(--ink-secondary);
-    font-weight: 500;
-}
 
-/* position / plan / headlines */
+/* position / plan / indicators / headlines */
 .band {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
     gap: 14px;
     margin-bottom: 14px;
+}
+.band.wide {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.band .headlines {
+    grid-column: 1 / -1;
 }
 .band > div {
     background: var(--paper-raised);
@@ -1243,6 +1320,12 @@ const gone = (): void => void router.push("/archived");
     margin-top: 8px;
     border-top: 1px solid var(--rule-subtle);
     padding-top: 8px;
+}
+@media (min-width: 901px) {
+    .band .kv2 ~ .kv2 {
+        border-top: 1px solid var(--rule-subtle);
+        padding-top: 6px;
+    }
 }
 .file {
     display: block;
@@ -1642,25 +1725,20 @@ const gone = (): void => void router.push("/archived");
         margin: 0;
     }
     .price b {
-        font-size: 30px;
-    }
-    .pg-top {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 6px;
-    }
-    .pg-side {
-        justify-items: start;
-        gap: 8px;
-    }
-    .price {
-        justify-content: flex-start;
+        font-size: 26px;
     }
     .pg-acts {
         display: none;
     }
+    .pg-sticky {
+        top: -16px;
+        padding: 10px 14px 12px;
+    }
     .hero :deep(.spark) {
         padding: 4px 16px 0;
+    }
+    .head-l .r {
+        display: none;
     }
     .ranges {
         padding: 8px 16px 12px;
@@ -1675,6 +1753,9 @@ const gone = (): void => void router.push("/archived");
         grid-template-columns: minmax(0, 1fr);
         gap: 14px;
         margin-bottom: 10px;
+    }
+    .band.wide {
+        grid-template-columns: minmax(0, 1fr);
     }
     .band > div {
         padding: 12px 14px;
@@ -1744,7 +1825,7 @@ const gone = (): void => void router.push("/archived");
         z-index: 15;
     }
     .actbar .d-btn {
-        min-height: 38px;
+        min-height: 44px;
         font-size: 12px;
     }
     .actbar .grow {

@@ -53,6 +53,16 @@ func TestAMissingResultIsAnError(t *testing.T) {
 	}
 }
 
+func TestAResultWithoutTimestampsIsAnEmptySeries(t *testing.T) {
+	bars, err := ParseChart(`{"chart":{"result":[{"meta":{"symbol":"INFY.NS"},"indicators":{"quote":[{}]}}]}}`)
+	if err != nil {
+		t.Fatalf("no data for the range is an empty series: %v", err)
+	}
+	if len(bars) != 0 {
+		t.Fatalf("%+v", bars)
+	}
+}
+
 func TestTheChartWindowIsTheRangeAsEpochSeconds(t *testing.T) {
 	now := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	q := chartQuery("1m", "5d", now)

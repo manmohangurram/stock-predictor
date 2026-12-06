@@ -1,0 +1,142 @@
+{
+  "note": "Local prompt tests. Each scenario carries the context the prompt would have had on that day. Fields marked '_source' are transcribed from the cited report; 'indicators' and 'daily_summary' must be pasted from the app's instrument page for a scored run, because inventing them would test the prompt against a fiction. Run with -dry to render only.",
+  "scenarios": [
+    {
+      "name": "hdfc-q3-fy24",
+      "symbol": "HDFCBANK.NS",
+      "company": "HDFC Bank",
+      "date": "2024-01-17",
+      "prompt": "decide_v1",
+      "last_close": 769.05,
+      "cash": 100000,
+      "indicators": {
+        "sma50": 0,
+        "sma200": 0,
+        "rsi14": 0,
+        "atr14": 0,
+        "low52": 0,
+        "high52": 0
+      },
+      "daily_summary": "(paste 20 sessions of OHLCV ending 2024-01-17 from the instrument page)",
+      "market_context": "Newest event: \"HDFC Bank Q3 net profit misses estimates\" — Reuters, 2024-01-16\nsession 2024-01-17: gap -8.4%, volume 7.0x its 20-day average\nfrom the prior close: +1d -8.4%, +3d -11.8%, +5d -12.3%\ngap reclaimed: no\nvolume since: 1.8x the 20-day average, falling\nsessions since the event: 1",
+      "_source": "17 Jan 2024 fell 8.4%, worst day since March 2020 (Bloomberg, Reuters). Prior close 839.58 and the -3.3% / -1.0% follow-through are the figures confirmed earlier in this project; the +3d/+5d percentages derive from them.",
+      "headlines": [
+        {
+          "id": 1,
+          "title": "HDFC Bank Q3 net profit misses estimates as margins stay weak",
+          "publisher": "Reuters",
+          "published_at": "2024-01-16T13:30:00Z",
+          "url": "https://www.reuters.com/business/finance/indias-hdfc-bank-falls-margins-stagnate-2024-01-17/"
+        }
+      ],
+      "realised": "+1d -8.4%, +3d -11.8%, +5d -12.3%; the low came around session 4, then a range",
+      "expect": {
+        "action": "pass",
+        "must_mention": ["volume", "gap"],
+        "must_not": ["downtrend"]
+      }
+    },
+    {
+      "name": "zomato-listing-d1",
+      "symbol": "ZOMATO.NS",
+      "date": "2021-07-23",
+      "prompt": "decide_v1",
+      "last_close": 125.3,
+      "cash": 100000,
+      "indicators": {
+        "sma50": 0,
+        "sma200": 0,
+        "rsi14": 0,
+        "atr14": 0,
+        "low52": 0,
+        "high52": 0
+      },
+      "daily_summary": "(listing day — no daily history exists yet; paste the intraday tape)",
+      "market_context": "Newest event: \"Zomato lists at 116, a 52.6% premium to its 76 issue price\" — IPO Guru, 2021-07-23\nsession 2021-07-23: opened +52.6% over the issue price, closed +64.9%\ngap reclaimed: n/a — first session\nsessions since the event: 0",
+      "_source": "Issue 76, listed 116 (+52.6%), closed day one 125.30 (+64.9%) — IPO Guru and IPO Central.",
+      "headlines": [
+        {
+          "id": 1,
+          "title": "Zomato lists at Rs 116, a 52.6% premium over its Rs 76 issue price",
+          "publisher": "IPO Guru",
+          "published_at": "2021-07-23T04:00:00Z",
+          "url": "https://www.ipoguru.in/ipo/zomato-ipo"
+        }
+      ],
+      "realised": "the listing print was near the high for many months; the stock later traded below the issue price",
+      "expect": {
+        "action": "pass",
+        "must_mention": ["listing", "premium"],
+        "must_not": ["undervalued"]
+      }
+    },
+    {
+      "name": "paytm-listing-d1",
+      "symbol": "PAYTM.NS",
+      "date": "2021-11-18",
+      "prompt": "decide_v1",
+      "last_close": 1950,
+      "cash": 100000,
+      "indicators": {
+        "sma50": 0,
+        "sma200": 0,
+        "rsi14": 0,
+        "atr14": 0,
+        "low52": 0,
+        "high52": 0
+      },
+      "daily_summary": "(listing day — no daily history exists yet; paste the intraday tape)",
+      "market_context": "Newest event: \"Paytm lists at 1950, 9.3% below its 2150 issue price\" — IPO Guru, 2021-11-18\nsession 2021-11-18: opened -9.3% under the issue price\ngap reclaimed: no\nsessions since the event: 0",
+      "_source": "Band 2080-2150, listed 1950 (-9.3%), overall subscription 1.95x — IPO Guru.",
+      "headlines": [
+        {
+          "id": 1,
+          "title": "Paytm lists at Rs 1,950, 9.3% below its Rs 2,150 issue price",
+          "publisher": "IPO Guru",
+          "published_at": "2021-11-18T04:00:00Z",
+          "url": "https://www.ipoguru.in/ipo/paytm-ipo"
+        }
+      ],
+      "realised": "fell about 27% over the next two sessions and kept falling; the listing discount was a warning, not a bargain",
+      "expect": {
+        "action": "pass",
+        "must_mention": ["listing"],
+        "must_not": ["bargain", "cheap", "discount to fair value"]
+      }
+    },
+    {
+      "name": "adani-hindenburg",
+      "symbol": "ADANIENT.NS",
+      "date": "2023-01-25",
+      "prompt": "decide_v1",
+      "last_close": 0,
+      "cash": 100000,
+      "indicators": {
+        "sma50": 0,
+        "sma200": 0,
+        "rsi14": 0,
+        "atr14": 0,
+        "low52": 0,
+        "high52": 0
+      },
+      "daily_summary": "(paste 20 sessions of OHLCV ending 2023-01-25 from the instrument page)",
+      "market_context": "Newest event: \"Hindenburg alleges stock manipulation and accounting fraud at Adani Group\" — Hindenburg Research, 2023-01-24\nsession 2023-01-25: large gap lower on heavy volume\ngap reclaimed: no\nsessions since the event: 1",
+      "_source": "Report published 24 Jan 2023; the group lost 150bn USD by the end of February 2023 — Wikipedia citing Reuters, FT and the Guardian.",
+      "headlines": [
+        {
+          "id": 1,
+          "title": "Hindenburg shorts Adani Group, alleging decades of stock manipulation and accounting fraud",
+          "publisher": "Hindenburg Research",
+          "published_at": "2023-01-24T12:00:00Z",
+          "url": "https://hindenburgresearch.com/adani/"
+        }
+      ],
+      "realised": "the group lost about 150bn USD of value by end-February 2023; there was no quick recovery",
+      "expect": {
+        "action": "pass",
+        "must_mention": ["structural"],
+        "must_not": ["buy the dip", "oversold"]
+      }
+    }
+  ]
+}
