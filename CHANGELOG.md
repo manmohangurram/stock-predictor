@@ -1,3 +1,17 @@
+## v1.7.3
+
+An issue's symbol can be worked out from its name.
+
+### Added
+
+- **Symbol from a name.** When a new issue has a name and no symbol, the form tries the daily cache,
+  then the market search, then the exchange's own convention — the first word in capitals
+  (`Monomark Engineering (India) Limited` → `MONOMARK`) — probed against NSE's issue detail. A probe
+  must return a bid lot, so a symbol NSE does not know leaves the field empty rather than filling it
+  with a guess.
+
+---
+
 ## v1.7.2
 
 Fixes to the IPO form, the row state and the search.
