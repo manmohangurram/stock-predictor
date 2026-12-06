@@ -399,6 +399,67 @@ export interface NewsRow {
   links: NewsLink[];
 }
 
+export type IpoStatus = "applied" | "allotted" | "not_allotted";
+export type IpoOutcome = "allotted" | "not_allotted";
+
+export interface IpoRow {
+  id: string;
+  symbol: string | null;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  lot: number | null;
+  applied_qty: number;
+  applied_price: number | null;
+  allotted_qty: number;
+  subscription: number | null;
+  opens_at: string | null;
+  closes_at: string | null;
+  allots_at: string | null;
+  lists_at: string;
+  status: IpoStatus;
+  outcome_reason: string | null;
+  picked_at: string | null;
+  /** The allotment day has gone by with no outcome recorded. */
+  due: boolean;
+}
+
+/** One candidate from the local NSE list; the form is prefilled from it. */
+export interface IpoHit {
+  symbol: string;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  board: string;
+  opens_at: string | null;
+  closes_at: string | null;
+  status: string;
+  synced_at: string;
+}
+
+/** The bid lot, which only the issue's own page carries. */
+export interface IpoDetail {
+  symbol: string;
+  name: string;
+  lot: number | null;
+  min_order: number | null;
+  face_value: string;
+}
+
+export interface IpoInput {
+  symbol: string;
+  name: string;
+  price_low: number | null;
+  price_high: number | null;
+  lot: number | null;
+  applied_qty: number;
+  applied_price: number | null;
+  opens_at: string;
+  closes_at: string;
+  allots_at: string;
+  lists_at: string;
+}
+
 export interface WatchRow {
   id: string;
   symbol: string;
@@ -709,6 +770,22 @@ export const api = {
     return { rows, total };
   },
   watchlist: () => req<WatchRow[]>("/api/watchlist"),
+  ipos: () => req<{ rows: IpoRow[]; today: string; synced_at: string }>("/api/ipos"),
+  addIpo: (body: IpoInput) => req<IpoRow>("/api/ipos", json(body)),
+  patchIpo: (
+    name: string,
+    body: Partial<IpoInput> & { allotted_qty?: number; outcome?: IpoOutcome },
+  ) =>
+    req<IpoRow>(`/api/ipos/${encodeURIComponent(name)}`, {
+      ...json(body),
+      method: "PATCH",
+    }),
+  removeIpo: (name: string) =>
+    req<void>(`/api/ipos/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  lookupIpo: (q: string) =>
+    req<{ hits: IpoHit[] }>(`/api/ipos/lookup?q=${encodeURIComponent(q)}`, { method: "GET" }),
+  ipoSheet: (symbol: string) => req<IpoDetail>("/api/ipos/sheet", json({ symbol })),
+  syncIpos: () => req<{ id: string; status: string }>("/api/ipos/sync", { method: "POST" }),
   addWatch: (symbol: string, name?: string, cls?: string) =>
     req<WatchRow>("/api/watchlist", {
       method: "POST",

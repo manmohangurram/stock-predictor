@@ -8,7 +8,7 @@
  * whatever the tab says.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { api, type DecisionPage, type Mode, type SignalRow } from "../api";
+import { api, type DecisionPage, type Mode, type SignalRow, type WireSuggestion } from "../api";
 import { money, histDate } from "../format";
 import { ClipboardList } from "lucide-vue-next";
 import DecisionCard from "../components/DecisionCard.vue";
@@ -71,6 +71,32 @@ const shown = computed(() => group(rows.value));
 const counts = computed<Record<Status, number>>(
     () => page.value?.counts ?? { pending: 0, approved: 0, rejected: 0 },
 );
+
+/** The wire's pending watches are suggestions too, and this is where a pending thing is decided. */
+const suggestions = ref<WireSuggestion[]>([]);
+const suggestionBusy = ref(false);
+
+async function loadSuggestions(): Promise<void> {
+    try {
+        suggestions.value = (await api.wire()).suggestions;
+    } catch {
+        suggestions.value = [];
+    }
+}
+
+async function decideSuggestion(s: WireSuggestion, approve: boolean): Promise<void> {
+    if (suggestionBusy.value) return;
+    suggestionBusy.value = true;
+    try {
+        if (approve) await api.approveSuggestion(s.id);
+        else await api.rejectSuggestion(s.id);
+        await loadSuggestions();
+    } catch (e) {
+        error.value = String(e);
+    } finally {
+        suggestionBusy.value = false;
+    }
+}
 
 const total = computed(() => counts.value[status.value]);
 
@@ -206,6 +232,7 @@ watch([horizon, status], reset);
 let timer: number | undefined;
 onMounted(async () => {
     await load(0);
+    await loadSuggestions();
     timer = window.setInterval(() => void refresh(), 60_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
@@ -268,6 +295,38 @@ onBeforeUnmount(() => window.clearInterval(timer));
             <span class="filters-note">A plan is one suggestion; every leg posts together</span>
         </div>
 
+        <section v-if="suggestions.length" class="panel">
+            <div class="panel-head">
+                <h2>Watches</h2>
+                <span class="r">{{ suggestions.length }} pending · from the wire read</span>
+            </div>
+            <div v-for="s in suggestions" :key="s.id" class="srow">
+                <div class="swho">
+                    <b>{{ s.name }}</b>
+                    <em class="sconf">{{ s.confidence }}</em>
+                    <span class="swhy">{{ s.reason }}</span>
+                </div>
+                <div class="sacts">
+                    <button
+                        class="d-btn d-btn-xs"
+                        type="button"
+                        :disabled="suggestionBusy"
+                        @click="decideSuggestion(s, false)"
+                    >
+                        Reject
+                    </button>
+                    <button
+                        class="d-btn d-btn-xs d-btn-primary"
+                        type="button"
+                        :disabled="suggestionBusy"
+                        @click="decideSuggestion(s, true)"
+                    >
+                        Approve
+                    </button>
+                </div>
+            </div>
+        </section>
+
         <DecisionCard
             v-for="d in shown"
             :key="d.key"
@@ -318,6 +377,46 @@ onBeforeUnmount(() => window.clearInterval(timer));
 </template>
 
 <style scoped>
+.srow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 16px;
+    border-top: 1px solid var(--rule-subtle);
+    font-size: 11.5px;
+}
+.srow:first-of-type {
+    border-top: 0;
+}
+.swho {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+.swho b {
+    font-weight: 600;
+}
+.sconf {
+    padding: 1px 7px;
+    border: 1px solid var(--rule);
+    border-radius: var(--radius-pill);
+    font-size: 9.5px;
+    font-style: normal;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-tertiary);
+}
+.swhy {
+    color: var(--ink-secondary);
+}
+.sacts {
+    display: flex;
+    gap: 6px;
+    flex: none;
+}
 .filters {
     display: flex;
     align-items: center;

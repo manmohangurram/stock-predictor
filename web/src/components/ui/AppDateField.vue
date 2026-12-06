@@ -12,6 +12,7 @@ const props = withDefaults(
         id?: string;
         max?: string;
         hint?: string;
+        note?: string;
         placeholder?: string;
         disabled?: boolean;
     }>(),
@@ -21,6 +22,7 @@ const props = withDefaults(
         id: undefined,
         max: "",
         hint: "Use 22 Nov 2026",
+        note: "",
         placeholder: "22 Nov 2026",
         disabled: false,
     },
@@ -108,6 +110,7 @@ function onPick(event: Event): void {
             />
         </div>
         <em v-if="invalid && touched" class="appdate-hint">{{ hint }}</em>
+        <em v-else-if="note" class="appdate-note">{{ note }}</em>
     </label>
 </template>
 
@@ -162,5 +165,10 @@ function onPick(event: Event): void {
     font-size: 10px;
     font-style: normal;
     color: var(--stamp-oxide);
+}
+.appdate-note {
+    font-size: 10px;
+    font-style: normal;
+    color: var(--ink-tertiary);
 }
 </style>

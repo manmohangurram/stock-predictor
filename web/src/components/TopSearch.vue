@@ -1,17 +1,21 @@
 <script setup lang="ts">
 /**
- * The search that lives in the top bar. Choosing a result opens that stock's page; a name that is
- * not in the book is added to Watching on the way, which is the one place a new name enters.
+ * The app's only door. An icon in the top bar opens one dialog; a query answers from two places —
+ * the market for instruments, the local copy of NSE's list for issues — and each result knows where
+ * it leads: a stock goes to its page, an issue to the form.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Search } from "lucide-vue-next";
 import { useRouter } from "vue-router";
-import { api, type Hit } from "../api";
+import { api, type Hit, type IpoHit } from "../api";
+
+type Option = { kind: "instrument"; hit: Hit } | { kind: "issue"; hit: IpoHit };
 
 const router = useRouter();
 const open = ref(false);
 const query = ref("");
-const hits = ref<Hit[]>([]);
+const instruments = ref<Hit[]>([]);
+const issues = ref<IpoHit[]>([]);
 const active = ref(0);
 const busy = ref(false);
 const failure = ref("");
@@ -30,20 +34,42 @@ const indian = (h: Hit): boolean =>
     /\.(NS|BO)$/.test(h.code);
 
 const groups = computed(() => {
-    const local = hits.value.filter(indian);
+    const local = instruments.value.filter(indian);
     return [
-        { label: "Stocks", items: local.filter((h) => h.class !== "mutual_fund") },
-        { label: "Mutual funds", items: local.filter((h) => h.class === "mutual_fund") },
-    ].filter((g) => g.items.length);
+        {
+            label: "Stocks",
+            options: local
+                .filter((h) => h.class !== "mutual_fund")
+                .map<Option>((hit) => ({ kind: "instrument", hit })),
+        },
+        {
+            label: "Mutual funds",
+            options: local
+                .filter((h) => h.class === "mutual_fund")
+                .map<Option>((hit) => ({ kind: "instrument", hit })),
+        },
+        {
+            label: "Issues",
+            options: issues.value.map<Option>((hit) => ({ kind: "issue", hit })),
+        },
+    ].filter((g) => g.options.length);
 });
 
-const flat = computed(() => groups.value.flatMap((g) => g.items).slice(0, SHOWN));
-const label = (h: Hit): string => (watched.value.has(h.code) ? "Watching" : "Watch");
+const flat = computed(() => groups.value.flatMap((g) => g.options).slice(0, SHOWN));
+const selected = (o: Option): boolean => {
+    const at = flat.value[active.value];
+    if (!at || at.kind !== o.kind) return false;
+    return at.kind === "instrument"
+        ? at.hit.code === (o.hit as Hit).code
+        : at.hit.symbol === (o.hit as IpoHit).symbol;
+};
+const watchLabel = (h: Hit): string => (watched.value.has(h.code) ? "Watching" : "Watch");
 
 async function show(): Promise<void> {
     open.value = true;
     query.value = "";
-    hits.value = [];
+    instruments.value = [];
+    issues.value = [];
     active.value = 0;
     failure.value = "";
     dialog.value?.showModal();
@@ -64,19 +90,22 @@ function close(): void {
 async function search(): Promise<void> {
     const q = query.value.trim();
     if (q.length < 2) {
-        hits.value = [];
+        instruments.value = [];
+        issues.value = [];
         return;
     }
     const mine = ++seq;
-    try {
-        const found = await api.search(q);
-        if (mine === seq) {
-            hits.value = found;
-            active.value = 0;
-        }
-    } catch {
-        if (mine === seq) hits.value = [];
-    }
+    const [found, local] = await Promise.all([
+        api.search(q).catch(() => [] as Hit[]),
+        api
+            .lookupIpo(q)
+            .then((r) => r.hits)
+            .catch(() => [] as IpoHit[]),
+    ]);
+    if (mine !== seq) return;
+    instruments.value = found;
+    issues.value = local;
+    active.value = 0;
 }
 
 function onInput(): void {
@@ -84,11 +113,17 @@ function onInput(): void {
     timer = window.setTimeout(() => void search(), 220);
 }
 
-async function openHit(hit: Hit | undefined): Promise<void> {
-    if (!hit || busy.value) return;
+async function choose(option: Option | undefined): Promise<void> {
+    if (!option || busy.value) return;
     busy.value = true;
     failure.value = "";
     try {
+        if (option.kind === "issue") {
+            close();
+            await router.push({ path: "/", query: { mode: "ipo", add: option.hit.symbol } });
+            return;
+        }
+        const hit = option.hit;
         if (!watched.value.has(hit.code)) {
             try {
                 await api.addWatch(hit.code, hit.name, hit.class);
@@ -119,7 +154,7 @@ function key(ev: KeyboardEvent): void {
         active.value = Math.max(active.value - 1, 0);
     } else if (ev.key === "Enter") {
         ev.preventDefault();
-        void openHit(flat.value[active.value]);
+        void choose(flat.value[active.value]);
     }
 }
 
@@ -140,15 +175,10 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </script>
 
 <template>
-    <button class="topsearch" type="button" aria-haspopup="dialog" @click="show">
-        <Search :size="14" :stroke-width="1.75" aria-hidden="true" />
-        <span>Search a stock…</span>
-        <kbd>⌘K</kbd>
-    </button>
     <button
         class="topsearch-btn icon-btn"
         type="button"
-        aria-label="Search a stock"
+        aria-label="Search stocks, funds and issues"
         aria-haspopup="dialog"
         @click="show"
     >
@@ -162,8 +192,8 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                     ref="input"
                     type="search"
                     autocomplete="off"
-                    aria-label="Search stocks and mutual funds"
-                    placeholder="Infosys, INFY, 120503, Motilal Oswal Midcap…"
+                    aria-label="Search stocks, funds and issues"
+                    placeholder="Infosys, INFY, or an IPO name…"
                     role="combobox"
                     aria-expanded="true"
                     aria-controls="results"
@@ -186,20 +216,27 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                     <template v-for="g in groups" :key="g.label">
                         <div class="dlg-group">{{ g.label }}</div>
                         <div
-                            v-for="h in g.items"
-                            :key="h.code"
+                            v-for="o in g.options"
+                            :key="o.kind === 'instrument' ? o.hit.code : o.hit.symbol"
                             class="dlg-opt watch-opt"
-                            :class="{ sel: flat[active]?.code === h.code }"
+                            :class="{ sel: selected(o) }"
                             role="option"
-                            :aria-selected="flat[active]?.code === h.code"
+                            :aria-selected="selected(o)"
                             tabindex="-1"
-                            @click="openHit(h)"
+                            @click="choose(o)"
                         >
-                            <b>{{ h.name }}</b>
-                            <span class="meta">{{ h.code }}</span>
-                            <span class="state" :class="{ on: watched.has(h.code) }">{{
-                                label(h)
-                            }}</span>
+                            <template v-if="o.kind === 'instrument'">
+                                <b>{{ o.hit.name }}</b>
+                                <span class="meta">{{ o.hit.code }}</span>
+                                <span class="state" :class="{ on: watched.has(o.hit.code) }">{{
+                                    watchLabel(o.hit)
+                                }}</span>
+                            </template>
+                            <template v-else>
+                                <b>{{ o.hit.name }}</b>
+                                <span class="meta">{{ o.hit.symbol }}</span>
+                                <span class="state on">{{ o.hit.board || "issue" }}</span>
+                            </template>
                         </div>
                     </template>
                 </template>
@@ -207,7 +244,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                     {{
                         query.trim().length >= 2
                             ? "Nothing matches that."
-                            : "Type a name, a ticker, or an AMFI code."
+                            : "Type a name, a ticker, an AMFI code, or an issue."
                     }}
                 </p>
             </div>
@@ -220,6 +257,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 </template>
 
 <style scoped>
+.topsearch-btn {
+    display: inline-grid;
+}
 .watch-opt {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;

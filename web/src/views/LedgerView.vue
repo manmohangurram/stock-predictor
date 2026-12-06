@@ -14,11 +14,10 @@ import {
     type PositionRow,
     type Trade,
     type WatchRow,
-    type WireSuggestion,
 } from "../api";
 import { clock, histDate, money, units } from "../format";
-import AddInstrument from "../components/AddInstrument.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
+import IpoPanel from "../components/IpoPanel.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -27,13 +26,20 @@ const error = ref("");
 const busy = ref(false);
 const filter = ref<"all" | "stock" | "fund">("all");
 
-type BookMode = "long" | "trade" | "watching";
+type BookMode = "long" | "trade" | "watching" | "ipo";
 const mode = computed<BookMode>(() => {
     const m = route.query.mode;
-    return m === "trade" ? "trade" : m === "watching" ? "watching" : "long";
+    if (m === "trade" || m === "watching" || m === "ipo") return m;
+    return "long";
 });
 const isTrade = computed(() => mode.value === "trade");
 const isWatching = computed(() => mode.value === "watching");
+const isIpo = computed(() => mode.value === "ipo");
+/** The issue the search chose, which opens the form on arrival. */
+const addSymbol = computed(() => {
+    const raw = route.query.add;
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+});
 const dashMode = computed<Mode>(() => (mode.value === "trade" ? "trade" : "long"));
 
 const positions = computed(() => data.value?.positions ?? []);
@@ -193,31 +199,6 @@ const watchShown = computed(() =>
 const watchStocks = computed(() => watchShown.value.filter((r) => r.class === "stock"));
 const watchFunds = computed(() => watchShown.value.filter((r) => r.class !== "stock"));
 
-const suggestions = ref<WireSuggestion[]>([]);
-
-async function loadSuggestions(): Promise<void> {
-    try {
-        suggestions.value = (await api.wire()).suggestions;
-    } catch {
-        suggestions.value = [];
-    }
-}
-
-async function decideSuggestion(s: WireSuggestion, approve: boolean): Promise<void> {
-    if (busy.value) return;
-    busy.value = true;
-    try {
-        if (approve) await api.approveSuggestion(s.id);
-        else await api.rejectSuggestion(s.id);
-        await loadSuggestions();
-        await loadWatch();
-    } catch (e) {
-        error.value = String(e);
-    } finally {
-        busy.value = false;
-    }
-}
-
 async function loadWatch(): Promise<void> {
     watchRows.value = await api.watchlist();
 }
@@ -256,13 +237,14 @@ function openWatch(row: WatchRow): void {
 async function load(): Promise<void> {
     busy.value = true;
     try {
-        data.value = await api.dashboard(dashMode.value);
+        if (!isIpo.value) {
+            data.value = await api.dashboard(dashMode.value);
+        }
         error.value = "";
         if (isWatching.value) {
             await loadWatch();
-            await loadSuggestions();
-        } else {
-            void loadSparks(data.value.positions);
+        } else if (!isIpo.value) {
+            void loadSparks(data.value!.positions);
             void loadPending(dashMode.value);
         }
     } catch (e) {
@@ -292,16 +274,18 @@ watch(mode, load);
             <button class="d-btn d-btn-xs" type="button" @click="load()">Retry</button>
         </div>
 
-        <template v-else-if="data">
+        <template v-else-if="data || isIpo">
             <header class="pg-top">
                 <div class="pg-main">
                     <div class="pg-eyebrow">
                         {{
                             isWatching
                                 ? "Watchlist · waiting for the turn"
-                                : isTrade
-                                  ? "Short-term book · separate purse"
-                                  : "Personal book · NSE"
+                                : isIpo
+                                  ? "Book · issues"
+                                  : isTrade
+                                    ? "Short-term book · separate purse"
+                                    : "Personal book · NSE"
                         }}
                     </div>
                     <h1 class="pg-title">Book</h1>
@@ -309,9 +293,11 @@ watch(mode, load);
                         {{
                             isWatching
                                 ? `${watchStocks.length} ${watchStocks.length === 1 ? "stock" : "stocks"} and ${watchFunds.length} ${watchFunds.length === 1 ? "fund" : "funds"} watched`
-                                : isTrade
-                                  ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
-                                  : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
+                                : isIpo
+                                  ? "Applications in flight, newest listing first"
+                                  : isTrade
+                                    ? `${positions.length} ${positions.length === 1 ? "position" : "positions"} · as of the last poll`
+                                    : `${stocks.length} ${stocks.length === 1 ? "stock" : "stocks"} and ${funds.length} ${funds.length === 1 ? "fund" : "funds"} · as of the last poll`
                         }}
                     </div>
                     <div class="bk-seg">
@@ -331,6 +317,14 @@ watch(mode, load);
                                 @click="setMode('trade')"
                             >
                                 Short-term
+                            </button>
+                            <button
+                                type="button"
+                                :class="{ on: isIpo }"
+                                :aria-pressed="isIpo"
+                                @click="setMode('ipo')"
+                            >
+                                IPO
                             </button>
                             <button
                                 type="button"
@@ -372,7 +366,7 @@ watch(mode, load);
                             {{ f.label }}
                         </button>
                     </div>
-                    <div v-if="!isWatching" class="pg-acts">
+                    <div v-if="!isWatching && !isIpo" class="pg-acts">
                         <button
                             class="d-btn d-btn-xs"
                             type="button"
@@ -388,12 +382,11 @@ watch(mode, load);
                                 aria-hidden="true"
                             />
                         </button>
-                        <AddInstrument />
                     </div>
                 </div>
             </header>
 
-            <template v-if="!isWatching">
+            <template v-if="!isWatching && !isIpo">
                 <section class="statement">
                     <div class="slead">
                         <div class="pg-eyebrow">Portfolio value</div>
@@ -424,7 +417,7 @@ watch(mode, load);
                                 <b class="num">{{ money(worth(funds)) }}</b></span
                             >
                             <span class="free-mobile"
-                                >Free <b class="num">{{ money(data.available) }}</b></span
+                                >Free <b class="num">{{ money(data?.available ?? 0) }}</b></span
                             >
                         </div>
                     </div>
@@ -434,7 +427,7 @@ watch(mode, load);
                         </div>
                         <div>
                             <span>Free to deploy</span
-                            ><b class="num">{{ money(data.available) }}</b>
+                            ><b class="num">{{ money(data?.available ?? 0) }}</b>
                         </div>
                         <div>
                             <span>Positions</span><b class="num">{{ positions.length }}</b>
@@ -615,38 +608,11 @@ watch(mode, load);
                 </section>
             </template>
 
+            <template v-else-if="isIpo">
+                <IpoPanel :add="addSymbol" @changed="loadWatch" />
+            </template>
+
             <template v-else>
-                <section v-if="suggestions.length" class="panel watch-panel">
-                    <div class="panel-head">
-                        <h2>Suggested watches</h2>
-                        <span class="r">{{ suggestions.length }} pending</span>
-                    </div>
-                    <div v-for="s in suggestions" :key="s.id" class="srow">
-                        <div class="swho">
-                            <b>{{ s.name }}</b>
-                            <em class="sconf">{{ s.confidence }}</em>
-                            <span class="swhy">{{ s.reason }}</span>
-                        </div>
-                        <div class="sacts">
-                            <button
-                                class="d-btn d-btn-xs"
-                                type="button"
-                                :disabled="busy"
-                                @click="decideSuggestion(s, false)"
-                            >
-                                Reject
-                            </button>
-                            <button
-                                class="d-btn d-btn-xs d-btn-primary"
-                                type="button"
-                                :disabled="busy"
-                                @click="decideSuggestion(s, true)"
-                            >
-                                Approve
-                            </button>
-                        </div>
-                    </div>
-                </section>
                 <section class="panel watch-panel">
                     <div class="panel-head">
                         <h2>Stocks</h2>
