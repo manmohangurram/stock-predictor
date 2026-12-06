@@ -20,12 +20,12 @@ of being created behind his back.
 `news.Match` keeps three ways to recognise a company and gains a fourth rule that governs all of
 them.
 
-| Rule | Evidence |
-| --- | --- |
-| full name | the name, lowercased, appears in the title (≥ 4 chars) |
-| bare name | the name with its company suffix dropped ("Indigo Paints" from "Indigo Paints Limited") |
-| first word | ≥ 5 chars, not a stop word, **and matched as a whole word** — no longer a substring |
-| ticker | the bare ticker as its own word, ≥ 3 chars |
+| Rule       | Evidence                                                                                |
+| ---------- | --------------------------------------------------------------------------------------- |
+| full name  | the name, lowercased, appears in the title (≥ 4 chars)                                  |
+| bare name  | the name with its company suffix dropped ("Indigo Paints" from "Indigo Paints Limited") |
+| first word | ≥ 5 chars, not a stop word, **and matched as a whole word** — no longer a substring     |
+| ticker     | the bare ticker as its own word, ≥ 3 chars                                              |
 
 A word claimed by **two** tracked names — as a first word or as a ticker — is evidence for neither.
 That is what stops the airline matching a paints story, and it also means "IndiGo grounds thirty
@@ -49,15 +49,16 @@ One pass, `news_analyse_v1`, from the poll loop.
   market search before it is believed, so an invented ticker is dropped.
 - **Routing:**
 
-| The answer names | What happens |
-| --- | --- |
-| an instrument that exists | the automated links are replaced; the fingerprint moves, so the decide gate fires |
+| The answer names               | What happens                                                                                                          |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| an instrument that exists      | the automated links are replaced; the fingerprint moves, so the decide gate fires                                     |
 | a listed company nobody tracks | **no instrument is created**; the automated links are cleared (unless confidence is `low`) and a suggestion is stored |
-| nothing usable | the story keeps whatever it had |
+| nothing usable                 | the story keeps whatever it had                                                                                       |
 
-- **Suggestions** go into the existing `watch_suggestions` row set, attached to the day's wire read,
-  with `confidence` of `medium` or `high`. `Approve` puts the name on the watchlist; reject leaves
-  the audit. A `low` one is stored on the story but does not become a suggestion.
+- **Suggestions** go into the existing `watch_suggestions` row set with `confidence` of `medium` or
+  `high`, and carry the day's read id only when there is one — the row is not tied to a wire read,
+  so a day whose read failed still produces suggestions. `Approve` puts the name on the watchlist;
+  reject leaves the audit. A `low` one is stored on the story but does not become a suggestion.
 - **Notification:** one push per suggestion, `DedupeKey` on the symbol, body `good news — <why>` or
   `bad news — <why>`. Tapping it opens the app on that symbol.
 
@@ -84,20 +85,25 @@ intraday tape the prompt reads, which had the same hole.
 ## 6. Data
 
 - Migration `0039`: `news_links.added_by TEXT NOT NULL DEFAULT 'match'`.
+- Migration `0040`: `watch_suggestions.read_id` becomes nullable, so a suggestion no longer depends on
+  the day's wire read having run.
 - Markers: `news_analyse_last` (this pass). `news_poll_last` is unchanged.
 - No new table: suggestions reuse `watch_suggestions`.
 
 ## 7. Decisions
 
-| # | Question | Answer |
-| --- | --- | --- |
-| N1 | Does a model replace the word rules? | No. It runs beside them, on the automatic links. |
-| N2 | Does a suggested name become an instrument? | No. Only approval does that. |
-| N3 | Title or article? | Title. Bodies stay with the daily wire read. |
-| N4 | When does the analyser run? | Weekdays 09:00–15:30 IST, nothing outside. |
-| N5 | Does the decide gate still fire at night on new headlines? | No — it is confined to the same window. |
-| N6 | Who owns `news.instrument_id`? | Every link write recomputes it: one link → that id, otherwise null. |
-| N7 | Can a read delete an owner's link? | No. `ReplaceLinks` only removes `match`/`model` rows. |
+| #   | Question                                                   | Answer                                                                   |
+| --- | ---------------------------------------------------------- | ------------------------------------------------------------------------ |
+| N1  | Does a model replace the word rules?                       | No. It runs beside them, on the automatic links.                         |
+| N2  | Does a suggested name become an instrument?                | No. Only approval does that.                                             |
+| N3  | Title or article?                                          | Title. Bodies stay with the daily wire read.                             |
+| N4  | When does the analyser run?                                | Weekdays 09:00–15:30 IST, nothing outside.                               |
+| N5  | Does the decide gate still fire at night on new headlines? | No — it is confined to the same window.                                  |
+| N6  | Who owns `news.instrument_id`?                             | Every link write recomputes it: one link → that id, otherwise null.      |
+| N7  | Can a read delete an owner's link?                         | No. `ReplaceLinks` only removes `match`/`model` rows.                    |
+| N8  | Does a suggestion need a wire read?                        | No. `read_id` is nullable; the id is stored when the day has one.        |
+| N9  | What happens to a name that cannot be resolved?            | It is logged with its symbol and dropped; the run note keeps its counts. |
+| N10 | Which company does an answer name?                         | The one the headline is about, never a peer that moves more.             |
 
 ## 8. Out of scope
 

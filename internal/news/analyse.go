@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -112,7 +113,12 @@ func Analyse(pool *sql.DB, transport llm.Transport, model provider.ModelConfig, 
 			continue
 		}
 		found, err := resolve(pool, client, a)
-		if err != nil || found.symbol == "" {
+		if err != nil {
+			slog.Warn("news analyser could not resolve a name", "symbol", a.Symbol, "error", err)
+			continue
+		}
+		if found.symbol == "" {
+			slog.Warn("news analyser dropped a name", "symbol", a.Symbol, "name", a.Name)
 			continue
 		}
 		links := []string{}

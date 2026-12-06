@@ -68,8 +68,8 @@ func LatestRead(pool *sql.DB) (Read, error) {
 // PendingSuggestions are the low-confidence names waiting for an answer, oldest first.
 func PendingSuggestions(pool *sql.DB) ([]Suggestion, error) {
 	rows, err := pool.Query(
-		`SELECT id, symbol, name, reason, confidence, COALESCE(headline_id, ''), read_id, status,
-                created_at, expires_at
+		`SELECT id, symbol, name, reason, confidence, COALESCE(headline_id, ''),
+                COALESCE(read_id, ''), status, created_at, expires_at
            FROM watch_suggestions WHERE status = 'pending' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func AddSuggestion(pool *sql.DB, s Suggestion, now time.Time) error {
 		`INSERT INTO watch_suggestions
          (id, symbol, name, reason, confidence, headline_id, read_id, status, created_at, expires_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-		s.ID, s.Symbol, s.Name, s.Reason, s.Confidence, nullable(s.HeadlineID), s.ReadID,
+		s.ID, s.Symbol, s.Name, s.Reason, s.Confidence, nullable(s.HeadlineID), nullable(s.ReadID),
 		tstamp.From(now), tstamp.From(now.Add(SuggestionTTL)))
 	return err
 }

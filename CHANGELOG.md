@@ -1,3 +1,22 @@
+## v1.8.1
+
+The analyser's suggestions no longer wait for the daily wire read.
+
+### Fixed
+
+- **A suggestion needs no wire read.** `watch_suggestions.read_id` was `NOT NULL`, so a name the
+  analyser found was dropped — with only a log line — whenever that day's read had not run or had
+  failed. Migration `0040` makes it nullable; the read's id is stored when the day has one.
+- **A name the analyser cannot resolve is logged** with its symbol and name instead of vanishing.
+
+### Changed
+
+- **The analyser names the subject, not a peer.** A headline that names a listed company now answers
+  with that company: run live, "Indigo Paints falls 4%" came back as a paint peer because it
+  "moved more".
+
+---
+
 ## v1.8.0
 
 Headlines are read by a model during the session, and a link can be corrected by hand.

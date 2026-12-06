@@ -2108,13 +2108,14 @@ func AnalyseNews(deps *EngineDeps, now time.Time) (bool, string, error) {
 // suggestName stores the name for approval and pushes it. A suggestion is not an instrument: the
 // owner's approval is what puts it on the watchlist.
 func suggestName(deps *EngineDeps, s news.Suggestion, now time.Time) error {
-	read, err := wire.LatestRead(deps.Pool)
-	if err != nil || read.Day != schedule.ISTDay(now) {
-		return fmt.Errorf("no wire read today to attach a suggestion to")
+	read, _ := wire.LatestRead(deps.Pool)
+	readID := ""
+	if read.Day == schedule.ISTDay(now) {
+		readID = read.ID
 	}
 	if err := wire.AddSuggestion(deps.Pool, wire.Suggestion{
 		Symbol: s.Symbol, Name: s.Name, Reason: s.Reason,
-		Confidence: s.Confidence, ReadID: read.ID,
+		Confidence: s.Confidence, ReadID: readID,
 	}, now); err != nil {
 		return err
 	}
@@ -2122,7 +2123,7 @@ func suggestName(deps *EngineDeps, s news.Suggestion, now time.Time) error {
 	if s.Direction == "up" {
 		verb = "good news"
 	}
-	_, err = notify.Dispatch(deps.Pool, deps.Notifier, notify.Notification{
+	_, err := notify.Dispatch(deps.Pool, deps.Notifier, notify.Notification{
 		Title:     fmt.Sprintf("Wire suggests %s", s.Name),
 		Body:      fmt.Sprintf("%s — %s", verb, s.Reason),
 		Priority:  notify.PriorityDefault,
