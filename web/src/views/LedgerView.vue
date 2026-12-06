@@ -24,6 +24,7 @@ const router = useRouter();
 const data = ref<Dashboard | null>(null);
 const error = ref("");
 const busy = ref(false);
+const ipoPanel = ref<{ sync: () => Promise<void> } | null>(null);
 const filter = ref<"all" | "stock" | "fund">("all");
 
 type BookMode = "long" | "trade" | "watching" | "ipo";
@@ -38,6 +39,11 @@ const isIpo = computed(() => mode.value === "ipo");
 /** The issue the search chose, which opens the form on arrival. */
 const addSymbol = computed(() => {
     const raw = route.query.add;
+    return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+});
+/** A name typed into the search that is not in NSE's list — a closed issue, added by hand. */
+const addName = computed(() => {
+    const raw = route.query.name;
     return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 });
 const dashMode = computed<Mode>(() => (mode.value === "trade" ? "trade" : "long"));
@@ -254,6 +260,19 @@ async function load(): Promise<void> {
     }
 }
 
+async function refreshCurrent(): Promise<void> {
+    if (isIpo.value) {
+        busy.value = true;
+        try {
+            await ipoPanel.value?.sync();
+        } finally {
+            busy.value = false;
+        }
+        return;
+    }
+    await load();
+}
+
 function setMode(next: BookMode): void {
     void router.push({ path: "/", query: next === "long" ? {} : { mode: next } });
 }
@@ -366,14 +385,14 @@ watch(mode, load);
                             {{ f.label }}
                         </button>
                     </div>
-                    <div v-if="!isWatching && !isIpo" class="pg-acts">
+                    <div v-if="!isWatching" class="pg-acts">
                         <button
                             class="d-btn d-btn-xs"
                             type="button"
                             :disabled="busy"
                             aria-label="Refresh"
                             title="Refresh"
-                            @click="load()"
+                            @click="refreshCurrent()"
                         >
                             <RefreshCw
                                 :size="14"
@@ -609,7 +628,7 @@ watch(mode, load);
             </template>
 
             <template v-else-if="isIpo">
-                <IpoPanel :add="addSymbol" @changed="loadWatch" />
+                <IpoPanel ref="ipoPanel" :add="addSymbol" :manual="addName" @changed="loadWatch" />
             </template>
 
             <template v-else>

@@ -15,7 +15,8 @@ const emit = defineEmits<{ close: []; saved: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const busy = ref("");
 const failure = ref("");
-const lot = ref<number | null>(null);
+const submitted = ref(false);
+const lot = ref<number | null>(props.row?.lot ?? null);
 
 const form = reactive({
     name: props.row?.name ?? props.prefill?.name ?? "",
@@ -38,7 +39,21 @@ const closed = computed(() => {
     return props.row.closes_at < today();
 });
 const costs = computed(() => money((Number(form.qty) || 0) * (Number(form.price) || 0)));
-const step = computed(() => lot.value ?? (Number(form.qty) || 1));
+const step = computed(() => {
+    const size = lot.value;
+    return size && size > 0 ? size : 1;
+});
+const atFloor = computed(() => (Number(form.qty) || 0) <= step.value);
+const bandProblem = computed(() => {
+    if (form.low && form.high && Number(form.low) > Number(form.high)) {
+        return "The band's low price is above its high.";
+    }
+    if (form.opens && form.closes && form.opens > form.closes) {
+        return "The bidding window closes before it opens.";
+    }
+    return "";
+});
+const ready = computed(() => !!form.name.trim() && !!form.lists && !bandProblem.value);
 
 function numberText(v: number | null | undefined): string {
     if (v === null || v === undefined) return "";
@@ -53,8 +68,12 @@ function today(): string {
 
 function stepBy(sign: 1 | -1): void {
     const current = Number(form.qty) || 0;
-    const next = current + sign * step.value;
-    form.qty = String(next > 0 ? next : step.value);
+    if (sign > 0) {
+        form.qty = String(current + step.value);
+        return;
+    }
+    const next = current - step.value;
+    form.qty = String(next >= step.value ? next : step.value);
 }
 
 async function loadLot(): Promise<void> {
@@ -93,8 +112,10 @@ function numberOrNull(raw: string): number | null {
 
 async function save(): Promise<void> {
     if (busy.value) return;
+    submitted.value = true;
+    failure.value = bandProblem.value;
+    if (!ready.value) return;
     busy.value = "saving";
-    failure.value = "";
     try {
         if (editing.value && props.row) {
             await api.patchIpo(props.row.name, payload());
@@ -170,8 +191,11 @@ onMounted(() => {
             <div class="ipodlg-body">
                 <label class="fld">
                     <span>Name</span>
-                    <input v-model="form.name" required autocomplete="off" />
-                    <em v-if="!editing">type a name; the NSE list fills the rest</em>
+                    <input v-model="form.name" autocomplete="off" />
+                    <em v-if="submitted && !form.name.trim()" class="field-error">
+                        A name is required
+                    </em>
+                    <em v-else-if="!editing">type a name; the NSE list fills the rest</em>
                 </label>
                 <label class="fld">
                     <span>Symbol</span>
@@ -201,13 +225,19 @@ onMounted(() => {
                     label="Lists"
                     name="lists"
                     note="required — the day the money moves"
+                    :error="submitted && !form.lists ? 'A listing date is required' : ''"
                 />
 
                 <div class="ipodlg-bid">
                     <label class="fld">
                         <span>Applied qty</span>
                         <div class="qty-pick">
-                            <button type="button" aria-label="One lot fewer" @click="stepBy(-1)">
+                            <button
+                                type="button"
+                                aria-label="One lot fewer"
+                                :disabled="atFloor"
+                                @click="stepBy(-1)"
+                            >
                                 −
                             </button>
                             <input v-model="form.qty" class="num" inputmode="numeric" />
@@ -260,24 +290,16 @@ onMounted(() => {
             </div>
 
             <footer class="ipodlg-foot">
-                <span class="note">
-                    {{
-                        busy ||
-                        (editing
-                            ? "Editable until the close; after it, only the outcome."
-                            : "Nothing is saved until you add it.")
-                    }}
-                </span>
+                <button
+                    v-if="editing"
+                    class="d-btn d-btn-sm quiet"
+                    type="button"
+                    :disabled="Boolean(busy)"
+                    @click="remove"
+                >
+                    Remove
+                </button>
                 <div class="btns">
-                    <button
-                        v-if="editing"
-                        class="d-btn d-btn-sm quiet"
-                        type="button"
-                        :disabled="Boolean(busy)"
-                        @click="remove"
-                    >
-                        Remove
-                    </button>
                     <button class="d-btn d-btn-sm" type="button" @click="close">Cancel</button>
                     <button
                         class="d-btn d-btn-sm d-btn-primary"
@@ -358,7 +380,7 @@ onMounted(() => {
 .qty-pick input {
     flex: 1;
     min-width: 0;
-    text-align: right;
+    text-align: center;
 }
 .qty-pick button {
     flex: none;
@@ -376,9 +398,14 @@ onMounted(() => {
     line-height: 1;
     cursor: pointer;
 }
-.qty-pick button:hover {
+.qty-pick button:not(:disabled):hover {
     border-color: var(--brand);
     color: var(--brand);
+}
+.qty-pick button:disabled {
+    border-color: var(--rule);
+    color: var(--ink-muted);
+    cursor: not-allowed;
 }
 .cost b {
     display: flex;
@@ -424,13 +451,15 @@ onMounted(() => {
     border-top: 1px solid var(--rule-subtle);
     background: var(--paper-soft);
 }
-.ipodlg-foot .note {
-    font-size: 11px;
-    color: var(--ink-tertiary);
-}
 .ipodlg-foot .btns {
     display: flex;
     gap: 8px;
+    margin-left: auto;
+}
+.field-error {
+    font-style: normal;
+    font-size: 10px;
+    color: var(--stamp-oxide);
 }
 .quiet {
     color: var(--stamp-oxide);
@@ -455,12 +484,9 @@ onMounted(() => {
         grid-column: 1 / -1;
     }
     .ipodlg-foot {
-        flex-direction: column;
-        align-items: stretch;
+        flex-direction: row;
+        align-items: center;
         padding: 12px 16px;
-    }
-    .ipodlg-foot .note {
-        text-align: center;
     }
     .ipodlg-foot .btns {
         justify-content: flex-end;

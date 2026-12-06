@@ -191,17 +191,17 @@ The IPO segment is a **table with the same anatomy as the Stocks and Funds table
   boundary. Two columns for two dates that are always read together was two columns too many.
 - **Lists** is the listing date with the **status** under it, in the app's tinted word — green
   **Allotted**, graphite **Not allotted**, amber **Update status** once the allotment date has passed
-  with nothing set, nothing at all while the row is still waiting. The countdown that used to sit
-  there is gone: a date and its state answer more than a date and a number of days.
+  with nothing set. While the row is still waiting there is no status, so the date carries the
+  countdown instead (`in 2 days`, `tomorrow`).
 - **There is no lot column and no status column.** The lot is not a fact the owner keeps — it is the
   smallest application, so it is the applied quantity's starting value (§5.4). `Applied` repeats the
   lot on a one-lot application, and the outcome lives under the listing date.
 - **Applied** is the quantity with the price under it: `87` / `at ₹172.00`.
 - **Only applications are listed.** An issue nobody applied for is not tracked, so the tab never
   holds a row the owner cannot act on.
-- The panel head carries the sync's age (_list synced 2 h ago_) and a **Refresh** that runs the
-  sync by hand, because a weekday of new issues should not wait for tomorrow morning. **There is no
-  add button** — an issue enters through the search (§5.5), the same door a stock uses.
+- The panel head carries the sync's age (_list synced 2 h ago_). The **Refresh** that runs the sync
+  by hand sits in the page header, beside the same control on every other book. **There is no add
+  button** — an issue enters through the search (§5.5), the same door a stock uses.
 - **A row opens the popup** (§5.4). There are no per-row buttons and no web link: the whole row is
   the control, the way a holding row already is.
 - The empty state is one sentence naming the way in — _No issue tracked. Search for one, ⌘K_ — not
@@ -378,7 +378,7 @@ Questions this revision added:
 | N15 | Is the lot a field or a column?                | Neither. It is the applied quantity's starting value and the stepper's step, read once from `/api/ipo-detail`.                   |
 | N16 | When does the review run?                      | The first poll after the listing day's first bar, once per row (`picked_at`). A row with no outcome is never reviewed.           |
 | N17 | One date column or two?                        | One. `Opens` and `Closes` always read together, so they share a **Bidding** cell: `01 – 03 Dec`.                                 |
-| N18 | What happened to the countdown?                | It is gone. The listing date carries its status instead; a date plus its state says more than a date plus a number of days.      |
+| N18 | What does the listing date carry?              | Its status when one is set; while waiting, the countdown (`in 2 days`), so a row with no chip still says when it lists.          |
 
 ---
 

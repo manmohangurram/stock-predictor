@@ -8,11 +8,12 @@ import { api, type IpoHit, type IpoRow } from "../api";
 import { day, money } from "../format";
 import IpoDialog from "./IpoDialog.vue";
 
-const props = defineProps<{ add?: string | null }>();
+const props = defineProps<{ add?: string | null; manual?: string | null }>();
 const emit = defineEmits<{ changed: [] }>();
 
 const rows = ref<IpoRow[]>([]);
 const syncedAt = ref("");
+const today = ref("");
 const error = ref("");
 const busy = ref(false);
 const editing = ref<IpoRow | null>(null);
@@ -59,6 +60,18 @@ function chip(row: IpoRow): { label: string; tone: string } | null {
     return null;
 }
 
+function countdown(row: IpoRow): string {
+    if (chip(row) || !today.value) return "";
+    const at = Date.parse(row.lists_at + "T00:00:00Z");
+    const from = Date.parse(today.value + "T00:00:00Z");
+    if (Number.isNaN(at) || Number.isNaN(from)) return "";
+    const days = Math.round((at - from) / 86400000);
+    if (days < 0) return "";
+    if (days === 0) return "today";
+    if (days === 1) return "tomorrow";
+    return `in ${days} days`;
+}
+
 function whenSynced(): string {
     if (!syncedAt.value) return "";
     const at = new Date(syncedAt.value);
@@ -77,6 +90,7 @@ async function load(): Promise<void> {
         const page = await api.ipos();
         rows.value = page.rows;
         syncedAt.value = page.synced_at;
+        today.value = page.today;
         error.value = "";
     } catch (e) {
         error.value = String(e);
@@ -126,9 +140,13 @@ async function openFromSearch(symbol: string): Promise<void> {
     } catch {
         /* an empty cache still lets the symbol through */
     }
-    adding.value = {
+    adding.value = blankHit(symbol, "");
+}
+
+function blankHit(symbol: string, name: string): IpoHit {
+    return {
         symbol,
-        name: "",
+        name,
         price_low: null,
         price_high: null,
         board: "",
@@ -147,7 +165,16 @@ watch(
     { immediate: true },
 );
 
+watch(
+    () => props.manual,
+    (name) => {
+        if (name) adding.value = blankHit("", name);
+    },
+    { immediate: true },
+);
+
 onMounted(load);
+defineExpose({ sync });
 </script>
 
 <template>
@@ -161,15 +188,6 @@ onMounted(load);
                         · NSE list, {{ whenSynced() }}</span
                     >
                 </span>
-                <button
-                    class="d-btn d-btn-xs"
-                    type="button"
-                    :disabled="busy"
-                    title="Pull NSE's issue list now"
-                    @click="sync"
-                >
-                    {{ busy ? "Pulling…" : "Refresh" }}
-                </button>
             </div>
         </div>
 
@@ -223,6 +241,7 @@ onMounted(load);
                                     chip(r)?.label
                                 }}</span>
                             </span>
+                            <span v-else-if="countdown(r)" class="sub">{{ countdown(r) }}</span>
                         </td>
                         <td class="num">
                             {{ r.applied_qty }}
