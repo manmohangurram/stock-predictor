@@ -64,3 +64,17 @@ Run against a real key, three things showed up that no test could have:
   now says the item is the company the headline is about, never a peer.
 
 `CHANGELOG.md`: `v1.8.1`.
+
+## Slice 8 — the schedule you actually wanted
+
+- The window is **every day 09:00–15:30**, so Saturday and Sunday each read their own overnight
+  and Monday never faces a three-day backlog. The per-stock decide stays weekday-only (`SessionWindow`).
+- The loop wakes at 09:00 (`schedule.UntilOpen`) instead of at the end of a two-hour sleep, so the
+  first run is on the hour.
+- A run reads up to **four batches of 40**, oldest first, and the marker moves to the last headline
+  read rather than to the clock — otherwise everything past the 40th would never be analysed. A
+  Monday 09:00 catch-up spans the weekend and would have lost most of it.
+- Tests: a 45-headline backlog is fully read over two calls and the marker lands on the 45th;
+  nothing is asked or marked before 09:00.
+
+`CHANGELOG.md`: `v1.8.2`.

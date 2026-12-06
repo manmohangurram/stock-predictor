@@ -39,11 +39,14 @@ when its own instrument is in the answer.
 
 One pass, `news_analyse_v1`, from the poll loop.
 
-- **When:** weekdays, 09:00–15:30 IST (`schedule.AnalyseWindow`, the pre-open and the session). No
-  model is asked once the exchange is shut; a story that lands at night is analysed once at 09:00,
-  with the price gap already known.
-- **What:** the headlines stored since the previous run, at most 40, titles only. Article bodies
-  stay with the daily wire read, which is the expensive half.
+- **When:** **every day, 09:00–15:30 IST** (`schedule.AnalyseWindow`), weekends and holidays
+  included — the marker, not a calendar, decides what is new. The 09:00 run is the catch-up: it
+  reads everything published since the last pass, and every tick after it reads what arrived since.
+  The loop wakes at 09:00 (`schedule.UntilOpen`) rather than at the end of an off-hours sleep.
+- **What:** the headlines stored since the last pass, oldest first, in batches of 40 and up to four
+  batches per run, titles only. Article bodies stay with the daily wire read, which is the expensive
+  half. The marker advances to the **last headline actually read**, so a backlog drains over
+  consecutive runs instead of being skipped.
 - **Answer:** one item per headline — `i`, `symbol`, `name`, `direction`, `confidence`, `why`.
 - **Resolution:** a symbol the book already knows is used as-is. A new one must be found by the
   market search before it is believed, so an invented ticker is dropped.
@@ -97,13 +100,14 @@ intraday tape the prompt reads, which had the same hole.
 | N1  | Does a model replace the word rules?                       | No. It runs beside them, on the automatic links.                         |
 | N2  | Does a suggested name become an instrument?                | No. Only approval does that.                                             |
 | N3  | Title or article?                                          | Title. Bodies stay with the daily wire read.                             |
-| N4  | When does the analyser run?                                | Weekdays 09:00–15:30 IST, nothing outside.                               |
-| N5  | Does the decide gate still fire at night on new headlines? | No — it is confined to the same window.                                  |
+| N4  | When does the analyser run?                                | Weekdays 09:00–15:30 IST, nothing outside.                                         |
+| N5  | Does the decide gate still fire at night or at a weekend?  | No — it is weekday 09:00–15:30 (`SessionWindow`), the hours money moves. |
 | N6  | Who owns `news.instrument_id`?                             | Every link write recomputes it: one link → that id, otherwise null.      |
 | N7  | Can a read delete an owner's link?                         | No. `ReplaceLinks` only removes `match`/`model` rows.                    |
 | N8  | Does a suggestion need a wire read?                        | No. `read_id` is nullable; the id is stored when the day has one.        |
 | N9  | What happens to a name that cannot be resolved?            | It is logged with its symbol and dropped; the run note keeps its counts. |
 | N10 | Which company does an answer name?                         | The one the headline is about, never a peer that moves more.             |
+| N11 | Does one run clear a weekend?                              | Up to four batches of 40, and the marker moves to the last headline read — never to the clock. |
 
 ## 8. Out of scope
 

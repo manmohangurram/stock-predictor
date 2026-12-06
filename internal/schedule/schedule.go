@@ -120,15 +120,31 @@ func IPOSlotDue(now time.Time) bool {
 }
 
 // NextIPOSlot is the next 08:30 IST weekday strictly after now.
-// AnalyseWindow is the pre-open and the session: no model is asked once the exchange is shut, so a
-// headline that lands at night waits for the 09:00 run.
-func AnalyseWindow(now time.Time) bool {
+// AnalyseWindow is the analyser's: every day, the pre-open and the session. A weekend or a holiday
+// still reads what arrived since the last pass, so Monday starts from Sunday evening.
+func AnalyseWindow(now time.Time) bool { return newsHours(now, true) }
+
+// SessionWindow is when a new headline may ask for a per-stock decision: the exchange's weekdays.
+func SessionWindow(now time.Time) bool { return newsHours(now, false) }
+
+func newsHours(now time.Time, anyDay bool) bool {
 	ist := now.UTC().In(istZone)
-	if ist.Weekday() == time.Saturday || ist.Weekday() == time.Sunday {
+	if !anyDay && (ist.Weekday() == time.Saturday || ist.Weekday() == time.Sunday) {
 		return false
 	}
 	secs := ist.Hour()*3600 + ist.Minute()*60 + ist.Second()
 	return secs >= 9*3600 && secs <= 15*3600+1800
+}
+
+// UntilOpen is how long until the next 09:00 IST, so the first run of a day lands on the hour
+// rather than at the end of an off-hours sleep.
+func UntilOpen(now time.Time) time.Duration {
+	ist := now.UTC().In(istZone)
+	open := time.Date(ist.Year(), ist.Month(), ist.Day(), 9, 0, 0, 0, istZone)
+	if !open.After(ist) {
+		open = open.AddDate(0, 0, 1)
+	}
+	return open.Sub(ist)
 }
 
 func NextIPOSlot(now time.Time) time.Time {

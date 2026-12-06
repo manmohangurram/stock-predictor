@@ -1,3 +1,23 @@
+## v1.8.2
+
+The analyser now runs every morning, including the weekend, and reads everything since its
+last pass instead of the first forty headlines of it.
+
+### Changed
+
+- **It runs every day at 09:00**, Saturday, Sunday and holidays included — the marker says what is
+  new, not a calendar — so each day reads its own overnight and Monday no longer faces three days of
+  news. The per-stock decision it can trigger stays weekday-only. The loop wakes at 09:00 rather than
+  at the end of a two-hour sleep.
+
+### Fixed
+
+- **The marker moves to the last headline read, not to the clock.** A run reads up to four batches of
+  40, oldest first; previously it read 40 and then set `news_analyse_last = now`, so everything past
+  the 40th was never analysed. A Monday 09:00 catch-up spans the weekend and would have lost most of it.
+
+---
+
 ## v1.8.1
 
 The analyser's suggestions no longer wait for the daily wire read.
