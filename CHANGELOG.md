@@ -31,6 +31,15 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
   prompts as advisory text; the News page stays a list of what arrived, and a manual read starts
   from its card on Audit. The Audit schedule strip lists every runnable prompt — the three plans,
   a poll and the wire read — each with the time it last ran and when it is next due.
+- **IPO tracking.** The Book page gains an **IPO** segment: a table of the issues the owner applied
+  for, in the same anatomy as the Stocks table — band, lot and subscription in one cell, the open,
+  close and listing dates, and an IST countdown. The issue is found by *name* through NSE’s own
+  listing endpoint, which prefills the band, the lot and the two opening dates; the listing date is
+  not in any NSE payload, so it is typed and required. Applied quantity and price stay editable
+  until the close. After it, one status routes the name by itself: *Allotted* writes a fill at the
+  applied price in the **short-term** purse and the name becomes a holding, *Not allotted* admits a
+  Watching row so the scan may suggest the listing pop, *Skip* routes nowhere. The global search
+  becomes a popup that answers instruments and issues from one query.
 
 ### Changed
 

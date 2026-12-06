@@ -189,7 +189,35 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Audit | Schedule cards stack; the toolbar wraps; the table scrolls inside itself |
 | Archived / Settings | Readable, save reachable |
 
----
+## 12. IPO (`/?mode=ipo`)
+
+| Control | Must do |
+|---|---|
+| The segment | Fourth tab of the Book page: Long-term · Short-term · IPO · Watching |
+| The table | Same anatomy as Stocks: Issue, Symbol, Information (band · lot · subscription), Opens, Closes, Lists, Status, Actions |
+| Contents | Applications only — an issue nobody applied for is not tracked |
+| Countdown | IST, computed by the server; *lists today*, *lists in 4 days*, *listed 2 days ago* |
+| Add an issue | Opens the form; **Look up** searches NSE by name and prefills band, lot, open and close |
+| Prefilled fields | Name, symbol, band, lot, opens, closes — never the allotment or listing date, which NSE does not have |
+| Listing date | Required; the form refuses to save without it |
+| Not found | Every field is typed by hand, in the same form |
+| Editing | Applied quantity and applied price editable until the close |
+| Allotted | After the close: one fill at the applied price in the **short-term** purse; the name enters the short-term book and its Watching row goes |
+| Not allotted | After the close: a Watching row appears by itself, so the scan may promote it |
+| Skipped | Routes nowhere — no fill, no watch row |
+| Marking twice | `409`; a refused fill leaves the row exactly as it was |
+| Remove | Deletes the tracker row only; a fill already recorded stays in the ledger |
+
+## 13. Search popup (every page)
+
+| Control | Must do |
+|---|---|
+| The icon | Opens a dialog; the header no longer holds an input |
+| One query, two groups | **Instruments** (Yahoo) and **Issues** (NSE), each with its own heading |
+| Choosing an instrument | Navigates to its page, where a fill is recorded |
+| Choosing an issue | Opens the application form, prefilled, listing date empty |
+| Keyboard | Arrows move within a group, Enter chooses, Escape closes, focus is trapped while open |
+| No results | *Nothing matches* in each group, never an empty box |
 
 ## Known limits (accepted, not bugs)
 
