@@ -142,7 +142,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 | Control | Must do |
 |---|---|
-| Schedule cards | Five rectangles — three to a row on a desktop, one per line on a phone: an icon and the name with *Run again* centred on the right edge, and one line under it, _Last 09:05 · Next 12:40_ |
+| Schedule cards | Six rectangles — three to a row on a desktop, one per line on a phone: Stock plan, Fund plan, Trade plan, A poll, Wire read, IPO list — an icon and the name with *Run again* centred on the right edge, and one line under it, _Last 09:05 · Next 12:40_ |
 | Run again | Starts that prompt: the button reads *Starting…*, then *Working…*, then the card shows the new last run |
 | Filters (prompt, call, model, review) | Server-side; the page navigates with the filter in the URL |
 | Filter that matches nothing | *No calls match these filters — clear them.* (never "No calls yet") |
@@ -207,6 +207,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Skipped | Routes nowhere — no fill, no watch row |
 | Marking twice | `409`; a refused fill leaves the row exactly as it was |
 | Remove | Deletes the tracker row only; a fill already recorded stays in the ledger |
+| List sync | The head says when the NSE list was last pulled; **Refresh** pulls it now, and the daily card on Audit says the same |
 
 ## 13. Search popup (every page)
 

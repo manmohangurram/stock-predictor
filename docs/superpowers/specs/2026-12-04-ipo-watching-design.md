@@ -46,6 +46,16 @@ feed is **best-effort**: it prefills a form, and a form that gets nothing prefil
 No aggregator is scraped. InvestorGain's GMP table and Google News' RSS both answer, and neither is
 a source of record: GMP is an unregulated market, and a listing date read out of a headline is prose.
 
+### The daily sync
+
+The two list endpoints are pulled once a day, at 08:30 IST, into `nse_ipos`. The table is replaced
+wholesale, in one transaction, so yesterday's rows never survive into today — a closed issue leaves
+the cache exactly as it left NSE's list. Two requests a day is the whole cost, and no model call.
+
+Search reads that table and never waits on NSE. The **lot** is in neither list endpoint, so it comes
+from `/api/ipo-detail` on the one call that matters: when the owner picks a candidate. One request
+per issue added, never per search.
+
 ---
 
 ## 3. The two facts, and the two routes
@@ -100,6 +110,22 @@ CREATE INDEX IF NOT EXISTS ipos_by_symbol ON ipos (symbol);
 CREATE UNIQUE INDEX IF NOT EXISTS ipos_by_name ON ipos (name COLLATE NOCASE);
 ```
 
+```sql
+CREATE TABLE IF NOT EXISTS nse_ipos (
+    symbol       TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    price_low    REAL,
+    price_high   REAL,
+    board        TEXT,              -- Equity | SME
+    opens_at     TEXT,
+    closes_at    TEXT,
+    status       TEXT,              -- Forthcoming | Active
+    subscription REAL,              -- combined NSE+BSE, while open
+    synced_at    TEXT NOT NULL
+);
+```
+
+`nse_ipos` is a cache, not a record: it holds no owner intent and is emptied by the next sync.
 Migration `0037` has not shipped, so it is rewritten rather than amended.
 
 `symbol` is nullable on purpose: the owner usually has a name, not a symbol, and refusing the row
@@ -125,6 +151,8 @@ The IPO segment is a **table with the same anatomy as the Stocks and Funds table
 - **Only applications are listed.** An issue nobody applied for is not tracked, so the tab never
   holds a row the owner cannot act on.
 - The countdown is computed on the server in IST and shipped with the row, like the schedule strip.
+- The panel head carries the sync's age (*list synced 2 h ago*) and a **Refresh** that runs the
+  sync by hand, because a weekday of new issues should not wait for tomorrow morning.
 - Editing: `applied_qty` and `applied_price` are inline editable until `closes_at`; after it, the row
   offers **Allotted** (with a quantity, defaulting to the applied) and **Not allotted**.
 
@@ -132,8 +160,9 @@ The IPO segment is a **table with the same anatomy as the Stocks and Funds table
 
 `Add an issue` and the global search lead to the same place, in this order:
 
-1. **Lookup by name.** `GET /api/ipos/lookup?q=…` searches NSE's upcoming and current lists by
-   company name (and by symbol when one is typed) and returns candidates with every field it holds.
+1. **Lookup by name.** `GET /api/ipos/lookup?q=…` searches the local copy of NSE's lists — the
+   table the daily sync replaces — by company name and by symbol, and returns every field it holds,
+   instantly and without a network call.
 2. **Prefill.** Choosing a candidate fills name, symbol, band, lot, open and close. The listing date
    and the allotment date are left empty, because NSE does not have them, and the form will not save
    without a listing date.
@@ -165,7 +194,8 @@ pending decision is how one of them gets ignored.
 
 ## 6. Out of scope
 
-- A scheduler job polling NSE. The feed is called when the owner searches.
+- Polling NSE more than once a day. The list is pulled at 08:30 IST, replaced, and read locally;
+  an issue that has dropped off NSE's list is typed by hand.
 - Scraping InvestorGain, Chittorgarh or any aggregator; storing GMP.
 - Parsing a subscription multiple out of prose.
 - Auto-buying on listing day; a fill the owner did not record.
@@ -201,6 +231,8 @@ Questions this revision added:
 | N3  | Are the allotment and listing dates prefilled? | No — NSE has neither. Both are typed; the listing date is required. |
 | N4  | Is the panel a table?                          | Yes, the same anatomy as the Stocks table.                          |
 | N5  | Are the pending suggestions duplicated?        | No. They move to the Suggestions tab.                               |
+| N6  | Where does the search read from?               | The local `nse_ipos` cache, replaced daily at 08:30 IST; no search touches NSE. |
+| N7  | When is the lot fetched?                       | `/api/ipo-detail`, once, when a candidate is chosen — neither list endpoint carries it. |
 
 ---
 
@@ -218,5 +250,8 @@ Questions this revision added:
 - Marking twice is refused (`409`), and a refused fill leaves the row untouched.
 - The global search popup returns instruments and issues from one query, and selecting an issue
   opens the form prefilled.
+- The daily sync replaces `nse_ipos` in one transaction; a failed sync leaves the previous rows
+  and reports the error on its schedule card.
+- A search answers from the cache with no network call.
 - A duplicated name updates the row rather than inserting twice.
 - No test touches the network; the NSE feed is exercised through the fixture transport.

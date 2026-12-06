@@ -33,9 +33,10 @@ instrument page is rebuilt around a sticky card header and an axis-free chart.
   a poll and the wire read — each with the time it last ran and when it is next due.
 - **IPO tracking.** The Book page gains an **IPO** segment: a table of the issues the owner applied
   for, in the same anatomy as the Stocks table — band, lot and subscription in one cell, the open,
-  close and listing dates, and an IST countdown. The issue is found by *name* through NSE’s own
-  listing endpoint, which prefills the band, the lot and the two opening dates; the listing date is
-  not in any NSE payload, so it is typed and required. Applied quantity and price stay editable
+  close and listing dates, and an IST countdown. NSE’s list of issues is pulled once a day into a
+  local table, so a search answers instantly and never waits on the exchange; the search finds the
+  issue by *name* and prefills the band and the two opening dates, while the listing date — absent
+  from every NSE payload — is typed and required. Applied quantity and price stay editable
   until the close. After it, one status routes the name by itself: *Allotted* writes a fill at the
   applied price in the **short-term** purse and the name becomes a holding, *Not allotted* admits a
   Watching row so the scan may suggest the listing pop, *Skip* routes nowhere. The global search
