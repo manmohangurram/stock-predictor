@@ -5,7 +5,14 @@
  * other fact is prefilled from NSE or typed because NSE does not publish it.
  */
 import { computed, onMounted, reactive, ref } from "vue";
-import { api, type IpoHit, type IpoInput, type IpoOutcome, type IpoRow } from "../api";
+import {
+    api,
+    type IpoDetail,
+    type IpoHit,
+    type IpoInput,
+    type IpoOutcome,
+    type IpoRow,
+} from "../api";
 import { money } from "../format";
 import AppDateField from "./ui/AppDateField.vue";
 
@@ -89,6 +96,70 @@ async function loadLot(): Promise<void> {
     }
 }
 
+function firstWord(name: string): string {
+    const word = name.trim().split(/[^A-Za-z0-9]+/)[0] ?? "";
+    return word.toUpperCase();
+}
+
+function applyHit(hit: IpoHit): void {
+    form.symbol = hit.symbol;
+    if (hit.price_low !== null) form.low = String(hit.price_low);
+    if (hit.price_high !== null) form.high = String(hit.price_high);
+    if (hit.opens_at) form.opens = hit.opens_at;
+    if (hit.closes_at) form.closes = hit.closes_at;
+}
+
+function applyDetail(detail: IpoDetail, symbol: string): boolean {
+    if (!detail.lot) return false;
+    form.symbol = symbol;
+    lot.value = detail.lot;
+    if (!form.qty) form.qty = String(detail.lot);
+    return true;
+}
+
+// The cache first, then the market, then the exchange's own convention: the issue symbol is the
+// company's first word in capitals (Monomark Engineering → MONOMARK).
+let nameTimer: number | undefined;
+async function resolveByName(): Promise<void> {
+    if (editing.value || form.symbol.trim()) return;
+    const name = form.name.trim();
+    if (name.length < 4) return;
+    try {
+        const { hits } = await api.lookupIpo(name);
+        const cached = hits[0];
+        if (cached?.symbol) {
+            applyHit(cached);
+            void loadLot();
+            return;
+        }
+    } catch {
+        /* the cache never blocks the path */
+    }
+    try {
+        const hits = await api.search(name);
+        const hit = hits.find((h) => h.class === "stock" && /\.NS$/.test(h.code));
+        if (hit) {
+            form.symbol = hit.code.replace(/\.NS$/, "");
+            await loadLot();
+            return;
+        }
+    } catch {
+        /* Yahoo can be down; the guess still runs */
+    }
+    const guess = firstWord(name);
+    if (!guess) return;
+    try {
+        applyDetail(await api.ipoSheet(guess), guess);
+    } catch {
+        /* no such symbol; the field stays empty */
+    }
+}
+
+function onNameInput(): void {
+    window.clearTimeout(nameTimer);
+    nameTimer = window.setTimeout(() => void resolveByName(), 600);
+}
+
 function payload(): IpoInput {
     return {
         name: form.name.trim(),
@@ -169,6 +240,7 @@ function close(): void {
 onMounted(() => {
     dialog.value?.showModal();
     void loadLot();
+    void resolveByName();
 });
 </script>
 
@@ -191,7 +263,7 @@ onMounted(() => {
             <div class="ipodlg-body">
                 <label class="fld">
                     <span>Name</span>
-                    <input v-model="form.name" autocomplete="off" />
+                    <input v-model="form.name" autocomplete="off" @input="onNameInput" />
                     <em v-if="submitted && !form.name.trim()" class="field-error">
                         A name is required
                     </em>
