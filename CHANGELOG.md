@@ -11,6 +11,11 @@ package. The second half is a refactor with no intended behaviour change; the fi
   uuid into `confidence`. The pair still came back with ids, which is why nothing looked broken —
   the plan it produced was nonsense. Both legs now bind in order, with a test that fails if a
   rotation row's `id`, `qty`, `entry`, `confidence` or `pair_id` lands anywhere but its own column.
+- **Deleting a fill left its decision approved.** The delete path reopens the signal named in the
+  fill's note, but it parsed that note as a number (`decision 123`) while signals have had uuid ids
+  for several releases, so the parse always failed and the decision stayed approved with no trade
+  behind it. The id is now read as the text it is, with a test that deletes a fill and checks its
+  decision is pending again with `filled_qty` cleared.
 
 ### Changed
 

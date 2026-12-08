@@ -146,3 +146,39 @@ func TestParseWhenStampsABareDateAtTheClose(t *testing.T) {
 		t.Fatal("a future fill accepted")
 	}
 }
+
+// A deleted fill puts its decision back in the queue. The note carries the signal's uuid, so a
+// numeric parse would silently never fire.
+func TestDeletingAFillReopensItsDecision(t *testing.T) {
+	pool, id := setup(t)
+	signalID := ids.New()
+	if _, err := pool.Exec(
+		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
+            created_at, mode, kind, status, filled_qty, filled_price)
+         VALUES (?, ?, 'BUY', 5, 100, '2026-12-20T15:30:00+05:30', '{}',
+                 '2026-12-09T04:00:00Z', 'long', 'plan', 'approved', 5, 100)`,
+		signalID, id); err != nil {
+		t.Fatal(err)
+	}
+	note := "decision " + signalID
+	when := time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC)
+	if err := Record(pool, id, SideBuy, 5, 100, &note, &when, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	var fillID string
+	if err := pool.QueryRow("SELECT id FROM trades WHERE note = ?", note).Scan(&fillID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Delete(pool, fillID); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	var filledQty sql.NullFloat64
+	if err := pool.QueryRow("SELECT status, filled_qty FROM signals WHERE id = ?", signalID).
+		Scan(&status, &filledQty); err != nil {
+		t.Fatal(err)
+	}
+	if status != "pending" || filledQty.Valid {
+		t.Fatalf("decision after the delete: status %q, filled_qty %v", status, filledQty)
+	}
+}

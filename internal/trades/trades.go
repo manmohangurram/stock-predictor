@@ -426,7 +426,7 @@ func DeleteOn(tx *sql.Tx, id string) error {
 	// A fill that satisfied a decision no longer exists, so the decision is pending again.
 	if fill.Note.Valid {
 		if rest, ok := strings.CutPrefix(fill.Note.String, "decision "); ok {
-			if decision, err := parseInt64(strings.TrimSpace(rest)); err == nil {
+			if decision := strings.TrimSpace(rest); decision != "" {
 				if err := q.ReopenSignal(decision); err != nil {
 					return err
 				}
@@ -491,10 +491,4 @@ func floatColumn(v *float64) sql.NullFloat64 {
 
 func finite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
-}
-
-func parseInt64(s string) (int64, error) {
-	var n int64
-	_, err := fmt.Sscanf(s, "%d", &n)
-	return n, err
 }

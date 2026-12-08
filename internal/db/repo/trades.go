@@ -201,7 +201,7 @@ func (t *FillTx) DeleteFill(id string) error {
 	return err
 }
 
-func (t *FillTx) ReopenSignal(id int64) error {
+func (t *FillTx) ReopenSignal(id string) error {
 	_, err := t.tx.Exec(
 		`UPDATE signals SET status = 'pending', status_at = NULL, filled_qty = NULL,
                         filled_price = NULL WHERE id = ?`, id,
