@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"net/http"
 	"strconv"
 
@@ -12,15 +11,6 @@ import (
 // newest 500 and the prune below deletes the rest, so it cannot grow without bound.
 
 const mcpCallKeep = 500
-
-// pruneMcpCalls keeps the newest 500 rows. Called after each insert: when there are fewer than 500
-// the subquery is NULL and `id < NULL` deletes nothing.
-func pruneMcpCalls(pool *sql.DB) error {
-	_, err := pool.Exec(
-		`DELETE FROM mcp_calls
-          WHERE id < (SELECT id FROM mcp_calls ORDER BY id DESC LIMIT 1 OFFSET ?)`, mcpCallKeep-1)
-	return err
-}
 
 type mcpCallRow struct {
 	ID       string  `json:"id"`
@@ -48,39 +38,27 @@ func mcpCalls(c *gin.Context, st *AppState) {
 	if limit > mcpCallKeep {
 		limit = mcpCallKeep
 	}
-	if err := pruneMcpCalls(st.Pool); err != nil {
+	calls := st.Repo.McpCalls
+	if err := calls.Prune(mcpCallKeep - 1); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	rows, err := st.Pool.Query(
-		`SELECT c.id, c.ts, c.key_id, COALESCE(k.name, ''), COALESCE(k.prefix, ''),
-                c.tool, c.args_json, c.status, c.error, c.ms
-           FROM mcp_calls c
-           LEFT JOIN api_keys k ON k.id = c.key_id
-          ORDER BY c.ts DESC
-          LIMIT ?`, limit)
+	stored, err := calls.List(limit)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	defer rows.Close()
 	out := []mcpCallRow{}
-	for rows.Next() {
-		var r mcpCallRow
-		var errText sql.NullString
-		if err := rows.Scan(&r.ID, &r.TS, &r.KeyID, &r.KeyName, &r.Prefix, &r.Tool,
-			&r.ArgsJSON, &r.Status, &errText, &r.Millis); err != nil {
-			respondErr(c, internalErr(err))
-			return
+	for _, r := range stored {
+		row := mcpCallRow{
+			ID: r.ID, TS: r.TS, KeyID: r.KeyID, KeyName: r.KeyName, Prefix: r.Prefix,
+			Tool: r.Tool, ArgsJSON: r.ArgsJSON, Status: r.Status, Millis: r.Millis,
 		}
-		if errText.Valid {
-			r.Error = &errText.String
+		if r.Error.Valid {
+			text := r.Error.String
+			row.Error = &text
 		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
-		respondErr(c, internalErr(err))
-		return
+		out = append(out, row)
 	}
 	c.JSON(http.StatusOK, gin.H{"calls": out})
 }

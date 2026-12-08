@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/schedule"
 )
 
@@ -164,6 +165,5 @@ func orEmpty(p *string) string {
 }
 
 func deleteSetting(pool *sql.DB, key string) error {
-	_, err := pool.Exec("DELETE FROM settings WHERE key = ?", key)
-	return err
+	return repo.For(pool).Settings.Delete(key)
 }

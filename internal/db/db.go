@@ -45,6 +45,11 @@ func PathOf(path string) string {
 	return strings.TrimPrefix(path, "sqlite:")
 }
 
+// Checkpoint folds the write-ahead log back into the database file.
+func Checkpoint(pool *sql.DB) {
+	_, _ = pool.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+}
+
 // The path the database had before the rename, if this one is the renamed one:
 // /data/stock-predictor.db -> /data/stock-predicter.db.
 func LegacySibling(path string) string {

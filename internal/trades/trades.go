@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"stock-predictor/internal/ids"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/tstamp"
@@ -74,17 +74,15 @@ func ParseWhen(input string, now time.Time) (time.Time, error) {
 }
 
 func Record(pool *sql.DB, instrumentID string, side Side, qty, price float64, note *string, at *time.Time, mode models.Mode) error {
-	tx, err := pool.Begin()
+	err := repo.For(pool).Fills.Record(func(tx *sql.Tx) error {
+		if err := RecordOn(tx, instrumentID, side, qty, price, note, at, mode); err != nil {
+			slog.Warn("fill refused", "instrument", instrumentID, "side", side, "qty", qty,
+				"price", price, "mode", mode, "error", err)
+			return err
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := RecordOn(tx, instrumentID, side, qty, price, note, at, mode); err != nil {
-		slog.Warn("fill refused", "instrument", instrumentID, "side", side, "qty", qty,
-			"price", price, "mode", mode, "error", err)
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	slog.Info("fill recorded", "instrument", instrumentID, "side", side, "qty", qty,
@@ -93,6 +91,7 @@ func Record(pool *sql.DB, instrumentID string, side Side, qty, price float64, no
 }
 
 func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, note *string, at *time.Time, mode models.Mode) error {
+	q := repo.NewFillTx(tx)
 	if !finite(qty) || qty <= 0 {
 		return fmt.Errorf("qty must be positive")
 	}
@@ -101,8 +100,8 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 	}
 
 	// A mutual fund has no intraday exit, so it cannot be a trading-pot fill.
-	var classRaw string
-	if err := tx.QueryRow("SELECT class FROM instruments WHERE id = ?", instrumentID).Scan(&classRaw); err != nil {
+	classRaw, err := q.Class(instrumentID)
+	if err != nil {
 		return err
 	}
 	class, err := models.ParseAssetClass(classRaw)
@@ -119,19 +118,12 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 	}
 	stamp := tstamp.From(when)
 
-	var posID string
-	var held, cost sql.NullFloat64
-	var openedAt sql.NullString
-	err = tx.QueryRow(
-		`SELECT id, qty, avg_cost, opened_at FROM positions
-		 WHERE instrument_id = ? AND state = 'open' AND mode = ?
-		 ORDER BY id DESC LIMIT 1`, instrumentID, string(mode),
-	).Scan(&posID, &held, &cost, &openedAt)
-	hasOpen := err == nil
-	if err != nil && err != sql.ErrNoRows {
+	pos, hasOpen, err := q.OpenPosition(instrumentID, string(mode))
+	if err != nil {
 		return err
 	}
 
+	// The position, the trade row and the cash row are written in that order; all or nothing.
 	switch side {
 	case SideBuy:
 		value := qty * price
@@ -145,11 +137,11 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 		}
 
 		if hasOpen {
-			newQty := held.Float64 + qty
-			newCost := (held.Float64*cost.Float64 + value) / newQty
+			newQty := pos.Qty.Float64 + qty
+			newCost := (pos.Qty.Float64*pos.Cost.Float64 + value) / newQty
 			opened := when
-			if openedAt.Valid {
-				if parsed, err := time.Parse(time.RFC3339, openedAt.String); err == nil {
+			if pos.OpenedAt.Valid {
+				if parsed, err := time.Parse(time.RFC3339, pos.OpenedAt.String); err == nil {
 					opened = parsed.UTC()
 				}
 			}
@@ -157,32 +149,23 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 			if when.Before(started) {
 				started = when
 			}
-			if _, err := tx.Exec(
-				"UPDATE positions SET qty = ?, avg_cost = ?, opened_at = ? WHERE id = ?",
-				newQty, newCost, tstamp.From(started), posID,
-			); err != nil {
+			if err := q.AddToPosition(pos.ID, newQty, newCost, started); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tx.Exec(
-				`INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, state, mode)
-				 VALUES (?, ?, ?, ?, ?, 'open', ?)`,
-				ids.New(), instrumentID, qty, price, stamp, string(mode),
-			); err != nil {
+			if err := q.CreatePosition(instrumentID, qty, price, when, string(mode)); err != nil {
 				return err
 			}
 		}
 
 		// A fill is a holding: discovery writes active = 0 for a symbol it has only met, and the
 		// ledger shows active instruments only.
-		if _, err := tx.Exec(
-			"UPDATE instruments SET active = 1, archived_at = NULL WHERE id = ? AND active = 0",
-			instrumentID,
-		); err != nil {
+		if err := q.ActivateInstrument(instrumentID); err != nil {
 			return err
 		}
 
-		if err := insertTrade(tx, instrumentID, side, qty, price, nil, stamp, note, mode); err != nil {
+		if err := q.InsertFill(instrumentID, string(side), qty, price, sql.NullFloat64{}, when,
+			noteColumn(note), string(mode)); err != nil {
 			return err
 		}
 		ref := fmt.Sprintf("buy %v @ %v", qty, price)
@@ -194,30 +177,31 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 		if !hasOpen {
 			return fmt.Errorf("nothing is held to sell")
 		}
-		if qty > held.Float64+1e-9 {
-			return fmt.Errorf("cannot sell %v, only %v held", qty, held.Float64)
+		if qty > pos.Qty.Float64+1e-9 {
+			return fmt.Errorf("cannot sell %v, only %v held", qty, pos.Qty.Float64)
 		}
-		if openedAt.Valid {
-			if opened, err := time.Parse(time.RFC3339, openedAt.String); err == nil && when.Before(opened.UTC()) {
-				return fmt.Errorf("sell date is before the position was opened (%s)", openedAt.String)
+		if pos.OpenedAt.Valid {
+			if opened, err := time.Parse(time.RFC3339, pos.OpenedAt.String); err == nil && when.Before(opened.UTC()) {
+				return fmt.Errorf("sell date is before the position was opened (%s)", pos.OpenedAt.String)
 			}
 		}
 
-		realised := qty * (price - cost.Float64)
-		remaining := held.Float64 - qty
+		realised := qty * (price - pos.Cost.Float64)
+		remaining := pos.Qty.Float64 - qty
 		if remaining <= 1e-9 {
 			// A full exit keeps the row at 0 units and flips the state: the ledger still
 			// shows that this holding existed, and the trade history stays whole.
-			if _, err := tx.Exec("UPDATE positions SET qty = 0, state = 'closed' WHERE id = ?", posID); err != nil {
+			if err := q.ClosePosition(pos.ID); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tx.Exec("UPDATE positions SET qty = ? WHERE id = ?", remaining, posID); err != nil {
+			if err := q.SetPositionQty(pos.ID, remaining); err != nil {
 				return err
 			}
 		}
 
-		if err := insertTrade(tx, instrumentID, side, qty, price, &realised, stamp, note, mode); err != nil {
+		if err := q.InsertFill(instrumentID, string(side), qty, price,
+			sql.NullFloat64{Float64: realised, Valid: true}, when, noteColumn(note), string(mode)); err != nil {
 			return err
 		}
 		ref := fmt.Sprintf("sell %v @ %v", qty, price)
@@ -237,16 +221,14 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 // An edit on an archived instrument brings it back into the book: correcting a fill is working
 // the name again, and leaving it archived would hide the very row that was just corrected.
 func Edit(pool *sql.DB, id string, qty, price *float64, at *time.Time) error {
-	tx, err := pool.Begin()
+	err := repo.For(pool).Fills.Edit(func(tx *sql.Tx) error {
+		if err := EditOn(tx, id, qty, price, at); err != nil {
+			slog.Warn("fill edit refused", "id", id, "error", err)
+			return err
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := EditOn(tx, id, qty, price, at); err != nil {
-		slog.Warn("fill edit refused", "id", id, "error", err)
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	slog.Info("fill edited", "id", id)
@@ -254,27 +236,23 @@ func Edit(pool *sql.DB, id string, qty, price *float64, at *time.Time) error {
 }
 
 func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
-	var instrumentID string
-	var sideRaw, tradedAt, modeRaw string
-	var oldQty, oldPrice float64
-	err := tx.QueryRow(
-		"SELECT instrument_id, side, qty, price, traded_at, mode FROM trades WHERE id = ?", id,
-	).Scan(&instrumentID, &sideRaw, &oldQty, &oldPrice, &tradedAt, &modeRaw)
+	q := repo.NewFillTx(tx)
+	fill, err := q.FillForEdit(id)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("no fill %s", id)
 	}
 	if err != nil {
 		return err
 	}
-	mode, err := models.ParseMode(modeRaw)
+	mode, err := models.ParseMode(fill.Mode)
 	if err != nil {
 		return err
 	}
-	side, err := ParseSide(sideRaw)
+	side, err := ParseSide(fill.Side)
 	if err != nil {
 		return err
 	}
-	newQty, newPrice := oldQty, oldPrice
+	newQty, newPrice := fill.Qty, fill.Price
 	if qty != nil {
 		newQty = *qty
 	}
@@ -290,43 +268,37 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 	when := time.Now().UTC()
 	if at != nil {
 		when = *at
-	} else if parsed, err := time.Parse(time.RFC3339, tradedAt); err == nil {
+	} else if parsed, err := time.Parse(time.RFC3339, fill.TradedAt); err == nil {
 		when = parsed.UTC()
 	}
 
-	var posID string
-	var held, cost sql.NullFloat64
-	err = tx.QueryRow(
-		`SELECT id, qty, avg_cost FROM positions
-		 WHERE instrument_id = ? AND mode = ? ORDER BY state = 'open' DESC, id DESC LIMIT 1`,
-		instrumentID, string(mode),
-	).Scan(&posID, &held, &cost)
-	if err != nil && err != sql.ErrNoRows {
+	pos, err := q.PositionForFill(fill.InstrumentID, string(mode))
+	if err != nil {
 		return err
 	}
 
-	oldValue := oldQty * oldPrice
+	oldValue := fill.Qty * fill.Price
 	newValue := newQty * newPrice
 	// A fill is a movement of units and of money; an edit moves the difference.
 	var deltaUnits, deltaCash float64
 	if side == SideBuy {
-		deltaUnits = newQty - oldQty
+		deltaUnits = newQty - fill.Qty
 		deltaCash = oldValue - newValue
 	} else {
-		deltaUnits = oldQty - newQty
+		deltaUnits = fill.Qty - newQty
 		deltaCash = newValue - oldValue
 	}
-	if held.Float64+deltaUnits < -1e-9 {
-		return fmt.Errorf("that edit would leave %.3f units held, which is less than nothing", held.Float64+deltaUnits)
+	if pos.Qty.Float64+deltaUnits < -1e-9 {
+		return fmt.Errorf("that edit would leave %.3f units held, which is less than nothing", pos.Qty.Float64+deltaUnits)
 	}
 
-	if posID != "" {
-		newHeld := held.Float64 + deltaUnits
-		basis := held.Float64 * cost.Float64
+	if pos.ID != "" {
+		newHeld := pos.Qty.Float64 + deltaUnits
+		basis := pos.Qty.Float64 * pos.Cost.Float64
 		if side == SideBuy {
 			basis += newValue - oldValue
 		}
-		newCost := cost.Float64
+		newCost := pos.Cost.Float64
 		if newHeld > 1e-9 {
 			newCost = basis / newHeld
 		}
@@ -334,23 +306,17 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 		if newHeld > 1e-9 {
 			state = "open"
 		}
-		if _, err := tx.Exec(
-			"UPDATE positions SET qty = ?, avg_cost = ?, state = ? WHERE id = ?",
-			newHeld, newCost, state, posID,
-		); err != nil {
+		if err := q.SetPositionTotals(pos.ID, newHeld, newCost, state); err != nil {
 			return err
 		}
 	}
 
 	var realised *float64
 	if side == SideSell {
-		r := newQty * (newPrice - cost.Float64)
+		r := newQty * (newPrice - pos.Cost.Float64)
 		realised = &r
 	}
-	if _, err := tx.Exec(
-		"UPDATE trades SET qty = ?, price = ?, realised = ?, traded_at = ? WHERE id = ?",
-		newQty, newPrice, realised, tstamp.From(when), id,
-	); err != nil {
+	if err := q.CorrectFill(id, newQty, newPrice, floatColumn(realised), when); err != nil {
 		return err
 	}
 
@@ -364,10 +330,7 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 	}
 
 	// Correcting a fill means the book is being worked again, so the instrument comes back.
-	if _, err := tx.Exec(
-		"UPDATE instruments SET active = 1, archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL",
-		instrumentID,
-	); err != nil {
+	if err := q.RestoreInstrument(fill.InstrumentID); err != nil {
 		return err
 	}
 	return nil
@@ -377,16 +340,14 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 // the money difference is posted as its own adjust entry, and a decision the fill satisfied
 // returns to pending.
 func Delete(pool *sql.DB, id string) error {
-	tx, err := pool.Begin()
+	err := repo.For(pool).Fills.Delete(func(tx *sql.Tx) error {
+		if err := DeleteOn(tx, id); err != nil {
+			slog.Warn("fill delete refused", "id", id, "error", err)
+			return err
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := DeleteOn(tx, id); err != nil {
-		slog.Warn("fill delete refused", "id", id, "error", err)
-		return err
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	slog.Info("fill deleted", "id", id)
@@ -394,56 +355,45 @@ func Delete(pool *sql.DB, id string) error {
 }
 
 func DeleteOn(tx *sql.Tx, id string) error {
-	var instrumentID string
-	var sideRaw, modeRaw string
-	var qty, price float64
-	var note *string
-	err := tx.QueryRow(
-		"SELECT instrument_id, side, qty, price, note, mode FROM trades WHERE id = ?", id,
-	).Scan(&instrumentID, &sideRaw, &qty, &price, &note, &modeRaw)
+	q := repo.NewFillTx(tx)
+	fill, err := q.FillForDelete(id)
 	if err == sql.ErrNoRows {
 		return fmt.Errorf("no fill %s", id)
 	}
 	if err != nil {
 		return err
 	}
-	mode, err := models.ParseMode(modeRaw)
+	mode, err := models.ParseMode(fill.Mode)
 	if err != nil {
 		return err
 	}
-	side, err := ParseSide(sideRaw)
+	side, err := ParseSide(fill.Side)
 	if err != nil {
 		return err
 	}
-	value := qty * price
+	value := fill.Qty * fill.Price
 
-	var posID string
-	var held, cost sql.NullFloat64
-	err = tx.QueryRow(
-		`SELECT id, qty, avg_cost FROM positions
-		 WHERE instrument_id = ? AND mode = ? ORDER BY state = 'open' DESC, id DESC LIMIT 1`,
-		instrumentID, string(mode),
-	).Scan(&posID, &held, &cost)
-	if err != nil && err != sql.ErrNoRows {
+	pos, err := q.PositionForFill(fill.InstrumentID, string(mode))
+	if err != nil {
 		return err
 	}
 
 	// Undo: a buy gives its units back, a sell returns the units it took.
-	deltaUnits := -qty
+	deltaUnits := -fill.Qty
 	if side == SideSell {
-		deltaUnits = qty
+		deltaUnits = fill.Qty
 	}
-	if held.Float64+deltaUnits < -1e-9 {
-		return fmt.Errorf("deleting this fill would leave %.3f units held — sell or correct the later fills first", held.Float64+deltaUnits)
+	if pos.Qty.Float64+deltaUnits < -1e-9 {
+		return fmt.Errorf("deleting this fill would leave %.3f units held — sell or correct the later fills first", pos.Qty.Float64+deltaUnits)
 	}
 
-	if posID != "" {
-		newHeld := held.Float64 + deltaUnits
-		basis := held.Float64 * cost.Float64
+	if pos.ID != "" {
+		newHeld := pos.Qty.Float64 + deltaUnits
+		basis := pos.Qty.Float64 * pos.Cost.Float64
 		if side == SideBuy {
 			basis -= value
 		}
-		newCost := cost.Float64
+		newCost := pos.Cost.Float64
 		if newHeld > 1e-9 {
 			newCost = math.Max(basis/newHeld, 0)
 		}
@@ -451,10 +401,7 @@ func DeleteOn(tx *sql.Tx, id string) error {
 		if newHeld > 1e-9 {
 			state = "open"
 		}
-		if _, err := tx.Exec(
-			"UPDATE positions SET qty = ?, avg_cost = ?, state = ? WHERE id = ?",
-			newHeld, newCost, state, posID,
-		); err != nil {
+		if err := q.SetPositionTotals(pos.ID, newHeld, newCost, state); err != nil {
 			return err
 		}
 	}
@@ -472,18 +419,15 @@ func DeleteOn(tx *sql.Tx, id string) error {
 		}
 	}
 
-	if _, err := tx.Exec("DELETE FROM trades WHERE id = ?", id); err != nil {
+	if err := q.DeleteFill(id); err != nil {
 		return err
 	}
 
 	// A fill that satisfied a decision no longer exists, so the decision is pending again.
-	if note != nil {
-		if rest, ok := strings.CutPrefix(*note, "decision "); ok {
-			if decision, err := parseInt64(strings.TrimSpace(rest)); err == nil {
-				if _, err := tx.Exec(
-					`UPDATE signals SET status = 'pending', status_at = NULL, filled_qty = NULL,
-                        filled_price = NULL WHERE id = ?`, decision,
-				); err != nil {
+	if fill.Note.Valid {
+		if rest, ok := strings.CutPrefix(fill.Note.String, "decision "); ok {
+			if decision := strings.TrimSpace(rest); decision != "" {
+				if err := q.ReopenSignal(decision); err != nil {
 					return err
 				}
 			}
@@ -492,88 +436,59 @@ func DeleteOn(tx *sql.Tx, id string) error {
 	return nil
 }
 
-func insertTrade(tx *sql.Tx, instrumentID string, side Side, qty, price float64, realised *float64, at string, note *string, mode models.Mode) error {
-	_, err := tx.Exec(
-		`INSERT INTO trades (id, instrument_id, side, qty, price, realised, traded_at, note, mode)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ids.New(), instrumentID, string(side), qty, price, realised, at, note, string(mode),
-	)
-	return err
-}
-
 // History is the ledger list. A mode of nil means every book; the dashboard asks for one book, so
 // its recent fills are already the ones the reader is looking at.
 func History(pool *sql.DB, instrumentID *string, mode *models.Mode, limit int64) ([]Trade, error) {
-	const selectSQL = `SELECT t.id AS id, i.symbol AS symbol, i.name AS name, t.side AS side,
-            t.qty AS qty, t.price AS price, t.realised AS realised, t.traded_at AS traded_at,
-            t.note AS note, t.mode AS mode,
-            (SELECT b.close FROM bars b
-             WHERE b.instrument_id = t.instrument_id
-               AND substr(b.ts, 1, 10) = substr(t.traded_at, 1, 10)
-             ORDER BY b.ts DESC LIMIT 1) AS market_close
-        FROM trades t JOIN instruments i ON i.id = t.instrument_id`
-
-	where := []string{}
-	args := []any{}
-	if instrumentID != nil {
-		where = append(where, "t.instrument_id = ?")
-		args = append(args, *instrumentID)
-	}
+	var modeArg *string
 	if mode != nil {
-		where = append(where, "t.mode = ?")
-		args = append(args, string(*mode))
+		m := string(*mode)
+		modeArg = &m
 	}
-	query := selectSQL
-	if len(where) > 0 {
-		query += " WHERE " + strings.Join(where, " AND ")
-	}
-	args = append(args, limit)
-	rows, err := pool.Query(query+" ORDER BY t.traded_at DESC LIMIT ?", args...)
+	stored, err := repo.For(pool).Fills.History(instrumentID, modeArg, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
 	out := []Trade{}
-	for rows.Next() {
-		var t Trade
-		var realised, marketClose sql.NullFloat64
-		var note sql.NullString
-		if err := rows.Scan(&t.ID, &t.Symbol, &t.Name, &t.Side, &t.Qty, &t.Price, &realised,
-			&t.TradedAt, &note, &t.Mode, &marketClose); err != nil {
-			return nil, err
+	for _, row := range stored {
+		t := Trade{
+			ID: row.ID, Symbol: row.Symbol, Name: row.Name, Side: row.Side, Qty: row.Qty,
+			Price: row.Price, TradedAt: row.TradedAt, Mode: row.Mode,
 		}
-		if realised.Valid {
-			t.Realised = &realised.Float64
+		if row.Realised.Valid {
+			v := row.Realised.Float64
+			t.Realised = &v
 		}
-		if note.Valid {
-			t.Note = &note.String
+		if row.Note.Valid {
+			v := row.Note.String
+			t.Note = &v
 		}
-		if marketClose.Valid {
-			t.MarketClose = &marketClose.Float64
+		if row.MarketClose.Valid {
+			v := row.MarketClose.Float64
+			t.MarketClose = &v
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func RealisedIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	var sum sql.NullFloat64
-	err := pool.QueryRow(
-		"SELECT SUM(realised) FROM trades WHERE side = 'sell' AND mode = ?", string(mode),
-	).Scan(&sum)
-	if err != nil {
-		return 0, err
+	return repo.For(pool).Fills.RealisedTotal(string(mode))
+}
+
+func noteColumn(note *string) sql.NullString {
+	if note == nil {
+		return sql.NullString{}
 	}
-	return sum.Float64, nil
+	return sql.NullString{String: *note, Valid: true}
+}
+
+func floatColumn(v *float64) sql.NullFloat64 {
+	if v == nil {
+		return sql.NullFloat64{}
+	}
+	return sql.NullFloat64{Float64: *v, Valid: true}
 }
 
 func finite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
-}
-
-func parseInt64(s string) (int64, error) {
-	var n int64
-	_, err := fmt.Sscanf(s, "%d", &n)
-	return n, err
 }

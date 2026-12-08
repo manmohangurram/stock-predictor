@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -37,7 +38,7 @@ func TestTheReadWindowIsAWeekAndNoMore(t *testing.T) {
 	mustExec(t, p,
 		`INSERT INTO news_links (news_id, instrument_id, added_by)
          VALUES ('01a1f000-0000-7000-8000-000000000001', '01a1f000-0000-7000-8000-000000000010', 'match')`)
-	kept, err := storedHeadlines(p, "01a1f000-0000-7000-8000-000000000010", now)
+	kept, err := storedHeadlines(repo.For(p), "01a1f000-0000-7000-8000-000000000010", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +51,7 @@ func TestTheReadWindowIsAWeekAndNoMore(t *testing.T) {
 	mustExec(t, p,
 		`INSERT INTO news_links (news_id, instrument_id, added_by)
          VALUES ('01a1f000-0000-7000-8000-000000000002', '01a1f000-0000-7000-8000-000000000010', 'match')`)
-	kept, _ = storedHeadlines(p, "01a1f000-0000-7000-8000-000000000010", now)
+	kept, _ = storedHeadlines(repo.For(p), "01a1f000-0000-7000-8000-000000000010", now)
 	if len(kept) != 1 {
 		t.Fatalf("nine days old is beyond the window: %+v", kept)
 	}
@@ -77,7 +78,7 @@ func TestASignalIDStaysTextOnTheWayBack(t *testing.T) {
 		VALUES (?, ?, 'BUY', 100, ?, '{"rationale":"momentum"}', ?, 'medium', 'long', 'model', 'pending')`,
 		sig, inst, tstamp.From(now.Add(18*time.Hour)), tstamp.From(now))
 
-	prev, err := latestSignal(p, inst)
+	prev, err := latestSignal(repo.For(p), inst)
 	if err != nil {
 		t.Fatalf("latestSignal could not read a text id: %v", err)
 	}
@@ -85,7 +86,7 @@ func TestASignalIDStaysTextOnTheWayBack(t *testing.T) {
 		t.Fatalf("id = %q, want %q", prev.ID, sig)
 	}
 
-	reused, err := reuseModelSignal(p, inst, 100.5, 2, now)
+	reused, err := reuseModelSignal(repo.For(p), inst, 100.5, 2, now)
 	if err != nil {
 		t.Fatalf("reuseModelSignal could not read a text id: %v", err)
 	}
@@ -105,15 +106,15 @@ func TestTheBandTriggerFiresOnceADayPerReason(t *testing.T) {
 	p := pool(t)
 	inst := models.Instrument{ID: "01a1f000-0000-7000-8000-000000000007", Symbol: "X.NS", Class: models.ClassStock}
 	now := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
-	if ok, err := bandTriggerFires(p, inst, "ceiling", now); err != nil || !ok {
+	if ok, err := bandTriggerFires(repo.For(p), inst, "ceiling", now); err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
 	// Same reason, same day: no second call.
-	if ok, _ := bandTriggerFires(p, inst, "ceiling", now); ok {
+	if ok, _ := bandTriggerFires(repo.For(p), inst, "ceiling", now); ok {
 		t.Fatal("a second call for the same edge")
 	}
 	// A different reason is a different event.
-	if ok, _ := bandTriggerFires(p, inst, "broken", now); !ok {
+	if ok, _ := bandTriggerFires(repo.For(p), inst, "broken", now); !ok {
 		t.Fatal("a different reason must fire")
 	}
 }

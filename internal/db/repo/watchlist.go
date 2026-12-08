@@ -1,6 +1,10 @@
 package repo
 
-import "database/sql"
+import (
+	"database/sql"
+	"stock-predictor/internal/tstamp"
+	"time"
+)
 
 type Watchlist struct{ db *sql.DB }
 
@@ -37,6 +41,92 @@ func (w *Watchlist) Note(symbol string) (string, bool, error) {
 func (w *Watchlist) SetNote(symbol, note string) error {
 	_, err := w.db.Exec("UPDATE watchlist SET note = ? WHERE symbol = ?", note, symbol)
 	return err
+}
+
+type WatchRecord struct {
+	ID, Symbol, Name, Class, AddedBy, AddedAt, LeaseUntil, State string
+	FellPct                                                      *float64
+	Sessions                                                     *int64
+	Tape                                                         string
+	InBook                                                       int64
+}
+
+func (w *Watchlist) Insert(id, symbol, name, class, addedBy string, addedAt, leaseUntil time.Time) error {
+	_, err := w.db.Exec(
+		`INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'watching')`,
+		id, symbol, name, class, addedBy, tstamp.From(addedAt), tstamp.From(leaseUntil))
+	return err
+}
+
+func (w *Watchlist) RemoveID(id string) (int64, error) {
+	res, err := w.db.Exec("DELETE FROM watchlist WHERE id = ?", id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// List is every watched row, newest first.
+func (w *Watchlist) List() ([]WatchRecord, error) {
+	rows, err := w.db.Query(
+		`SELECT w.id, w.symbol, w.name, w.class, w.added_by, w.added_at, w.lease_until, w.state,
+                w.fell_pct, w.sessions, w.tape,
+                (SELECT COUNT(*) FROM instruments i
+                  WHERE i.symbol = w.symbol AND i.active = 1) AS in_book
+         FROM watchlist w ORDER BY w.added_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []WatchRecord{}
+	for rows.Next() {
+		var r WatchRecord
+		var fell sql.NullFloat64
+		var sessions sql.NullInt64
+		var tape sql.NullString
+		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &r.Class, &r.AddedBy, &r.AddedAt,
+			&r.LeaseUntil, &r.State, &fell, &sessions, &tape, &r.InBook); err != nil {
+			return nil, err
+		}
+		if fell.Valid {
+			r.FellPct = &fell.Float64
+		}
+		if sessions.Valid {
+			r.Sessions = &sessions.Int64
+		}
+		r.Tape = tape.String
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (w *Watchlist) SetMetrics(symbol string, fell float64, sessions int64, state, tape string) error {
+	_, err := w.db.Exec(
+		`UPDATE watchlist SET fell_pct = ?, sessions = ?, state = ?, tape = ? WHERE symbol = ?`,
+		fell, sessions, state, tape, symbol)
+	return err
+}
+
+func (r *Instruments) CreateInactive(id, symbol, class, name string) error {
+	_, err := r.db.Exec(
+		`INSERT INTO instruments (id, symbol, class, name, currency, active)
+         VALUES (?, ?, ?, ?, 'INR', 0)`, id, symbol, class, name)
+	return err
+}
+
+func (r *Instruments) IDClassAndName(symbol string) (string, string, string, error) {
+	var id, class, name string
+	err := r.db.QueryRow("SELECT id, class, name FROM instruments WHERE symbol = ?", symbol).
+		Scan(&id, &class, &name)
+	return id, class, name, err
+}
+
+func (r *Instruments) NameAndClass(symbol string) (string, string, error) {
+	var name, class string
+	err := r.db.QueryRow("SELECT name, class FROM instruments WHERE symbol = ?", symbol).
+		Scan(&name, &class)
+	return name, class, err
 }
 
 type Holding struct {

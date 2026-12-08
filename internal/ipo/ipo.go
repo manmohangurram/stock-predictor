@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/trades"
-	"stock-predictor/internal/tstamp"
 )
 
 const (
@@ -94,28 +94,15 @@ func Save(pool *sql.DB, key string, in Input, now time.Time) (Row, error) {
 	case err == nil && existing.Status != StatusApplied:
 		return Row{}, ErrRouted
 	case err == nil:
-		if _, err := pool.Exec(
-			`UPDATE ipos SET symbol = ?, name = ?, price_low = ?, price_high = ?, lot = ?,
-			     applied_qty = ?, applied_price = ?, opens_at = ?, closes_at = ?, allots_at = ?,
-			     lists_at = ?, updated_at = ?
-			 WHERE id = ?`,
-			f.symbol, f.name, f.priceLow, f.priceHigh, f.lot, f.appliedQty, f.appliedPrice,
-			f.opensAt, f.closesAt, f.allotsAt, f.listsAt, tstamp.From(now), existing.ID); err != nil {
+		stored := storedIPO(existing.ID, f)
+		if err := repo.For(pool).IPOs.Update(stored, now); err != nil {
 			return Row{}, err
 		}
 		return Get(pool, f.name)
 	case !errors.Is(err, sql.ErrNoRows):
 		return Row{}, err
 	}
-	id := ids.New()
-	if _, err := pool.Exec(
-		`INSERT INTO ipos (id, symbol, name, price_low, price_high, lot, applied_qty,
-		     applied_price, allotted_qty, opens_at, closes_at, allots_at, lists_at, status,
-		     created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
-		id, f.symbol, f.name, f.priceLow, f.priceHigh, f.lot, f.appliedQty, f.appliedPrice,
-		f.opensAt, f.closesAt, f.allotsAt, f.listsAt, StatusApplied,
-		tstamp.From(now), tstamp.From(now)); err != nil {
+	if err := repo.For(pool).IPOs.Insert(storedIPO(ids.New(), f), now); err != nil {
 		return Row{}, err
 	}
 	return Get(pool, f.name)
@@ -145,9 +132,7 @@ func Mark(pool *sql.DB, key, outcome string, qty float64, now time.Time) (Row, e
 			return Row{}, err
 		}
 	case StatusNotAllotted:
-		if _, err := pool.Exec(
-			`UPDATE ipos SET allotted_qty = 0, status = ?, updated_at = ? WHERE id = ?`,
-			StatusNotAllotted, tstamp.From(now), row.ID); err != nil {
+		if err := repo.For(pool).IPOs.MarkNotAllotted(row.ID, StatusNotAllotted, now); err != nil {
 			return Row{}, err
 		}
 	default:
@@ -170,68 +155,44 @@ func allot(pool *sql.DB, row Row, qty float64, now time.Time) error {
 	if price <= 0 {
 		return ErrNoPrice
 	}
-	tx, err := pool.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
 	symbol := yahoo(*row.Symbol)
-	var instrumentID string
-	err = tx.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&instrumentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		instrumentID = ids.New()
-		_, err = tx.Exec(
-			`INSERT INTO instruments (id, symbol, class, name, currency, active)
-             VALUES (?, ?, ?, ?, 'INR', 0)`,
-			instrumentID, symbol, string(models.ClassStock), row.Name)
-	}
-	if err != nil {
-		return err
-	}
 	note := "IPO allotment at the applied price"
-	if err := trades.RecordOn(tx, instrumentID, trades.SideBuy, qty, price, &note,
-		&now, models.ModeTrade); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(
-		`UPDATE ipos SET allotted_qty = ?, applied_price = ?, status = ?, updated_at = ?
-		 WHERE id = ?`,
-		qty, price, StatusAllotted, tstamp.From(now), row.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("DELETE FROM watchlist WHERE symbol = ?", symbol); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return repo.For(pool).IPOs.Allot(repo.AllotInput{
+		IPOID: row.ID, Symbol: symbol, Name: row.Name, Qty: qty, Price: price,
+		Status: StatusAllotted, Now: now,
+	}, func(tx *sql.Tx, instrumentID string) error {
+		return trades.RecordOn(tx, instrumentID, trades.SideBuy, qty, price, &note,
+			&now, models.ModeTrade)
+	})
 }
 
 func Get(pool *sql.DB, key string) (Row, error) {
-	row := pool.QueryRow(
-		`SELECT `+columns+` FROM ipos WHERE name = ? COLLATE NOCASE`, strings.TrimSpace(key))
-	return scan(row)
+	stored, err := repo.For(pool).IPOs.GetByName(strings.TrimSpace(key))
+	if err != nil {
+		return Row{}, err
+	}
+	return fromRepo(stored), nil
 }
 
 func GetByID(pool *sql.DB, id string) (Row, error) {
-	return scan(pool.QueryRow(`SELECT `+columns+` FROM ipos WHERE id = ?`, id))
+	stored, err := repo.For(pool).IPOs.GetByID(id)
+	if err != nil {
+		return Row{}, err
+	}
+	return fromRepo(stored), nil
 }
 
 // List is every issue, soonest listing first, because the listing is the deadline that matters.
 func List(pool *sql.DB) ([]Row, error) {
-	rows, err := pool.Query(`SELECT ` + columns + ` FROM ipos ORDER BY lists_at, name`)
+	stored, err := repo.For(pool).IPOs.List()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Row{}
-	for rows.Next() {
-		r, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	out := make([]Row, len(stored))
+	for i, s := range stored {
+		out[i] = fromRepo(s)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Due is the rows whose outcome should have been recorded and has not: the allotment day, or the
@@ -274,11 +235,10 @@ func OutcomeDue(r Row, today string) bool {
 }
 
 func Remove(pool *sql.DB, key string) error {
-	res, err := pool.Exec("DELETE FROM ipos WHERE name = ? COLLATE NOCASE", strings.TrimSpace(key))
+	n, err := repo.For(pool).IPOs.RemoveByName(strings.TrimSpace(key))
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
 	if n == 0 {
 		return ErrNotFound
 	}
@@ -298,35 +258,33 @@ func yahoo(symbol string) string {
 	return s + ".NS"
 }
 
-const columns = `id, symbol, name, price_low, price_high, lot, applied_qty, applied_price,
-    allotted_qty, opens_at, closes_at, allots_at, lists_at, status,
-    outcome_reason, picked_at, created_at, updated_at`
-
-type scanner interface {
-	Scan(dest ...any) error
+func fromRepo(r repo.IPO) Row {
+	return Row{
+		ID: r.ID, Symbol: r.Symbol, Name: r.Name,
+		PriceLow: r.PriceLow, PriceHigh: r.PriceHigh, Lot: r.Lot,
+		AppliedQty: r.AppliedQty, AppliedPrice: r.AppliedPrice, AllottedQty: r.AllottedQty,
+		OpensAt: r.OpensAt, ClosesAt: r.ClosesAt, AllotsAt: r.AllotsAt, ListsAt: r.ListsAt,
+		Status: r.Status, OutcomeReason: r.OutcomeReason, PickedAt: r.PickedAt,
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}
 }
 
-func scan(s scanner) (Row, error) {
-	var r Row
-	var symbol, opensAt, closesAt, allotsAt, reason, pickedAt sql.NullString
-	var low, high, lot, applied sql.NullFloat64
-	err := s.Scan(&r.ID, &symbol, &r.Name, &low, &high, &lot, &r.AppliedQty, &applied,
-		&r.AllottedQty, &opensAt, &closesAt, &allotsAt, &r.ListsAt, &r.Status,
-		&reason, &pickedAt, &r.CreatedAt, &r.UpdatedAt)
-	if err != nil {
-		return Row{}, err
+func storedIPO(id string, f fields) repo.IPO {
+	return repo.IPO{
+		ID:           id,
+		Symbol:       nullableString(f.symbol),
+		Name:         f.name,
+		PriceLow:     nullableFloat(f.priceLow),
+		PriceHigh:    nullableFloat(f.priceHigh),
+		Lot:          nullableFloat(f.lot),
+		AppliedQty:   f.appliedQty,
+		AppliedPrice: nullableFloat(f.appliedPrice),
+		OpensAt:      nullableString(f.opensAt),
+		ClosesAt:     nullableString(f.closesAt),
+		AllotsAt:     nullableString(f.allotsAt),
+		ListsAt:      f.listsAt,
+		Status:       StatusApplied,
 	}
-	r.Symbol = nullableString(symbol)
-	r.OpensAt = nullableString(opensAt)
-	r.ClosesAt = nullableString(closesAt)
-	r.AllotsAt = nullableString(allotsAt)
-	r.OutcomeReason = nullableString(reason)
-	r.PickedAt = nullableString(pickedAt)
-	r.PriceLow = nullableFloat(low)
-	r.PriceHigh = nullableFloat(high)
-	r.Lot = nullableFloat(lot)
-	r.AppliedPrice = nullableFloat(applied)
-	return r, nil
 }
 
 func nullableString(v sql.NullString) *string {

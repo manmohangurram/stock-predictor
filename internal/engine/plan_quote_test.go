@@ -11,6 +11,7 @@ import (
 
 	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/config"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
@@ -138,7 +139,7 @@ func TestAHeldNameWithoutIndicatorsStillGetsAQuote(t *testing.T) {
 	}
 	ltp := 100.0
 	quotes := map[string]llm.Quote{}
-	addHeldQuotes(p, []llm.HoldingLine{{Symbol: "INFY.NS", Qty: 1, AvgCost: 90, LTP: &ltp}},
+	addHeldQuotes(repo.For(p), []llm.HoldingLine{{Symbol: "INFY.NS", Qty: 1, AvgCost: 90, LTP: &ltp}},
 		quotes, time.Now().UTC())
 	q, ok := quotes["INFY.NS"]
 	if !ok || q.Price != 100 {

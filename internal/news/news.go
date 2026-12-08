@@ -11,7 +11,6 @@ import (
 
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
-	"stock-predictor/internal/ids"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -155,11 +154,11 @@ func underCap(count, cap int64) bool {
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {
-	return repo.NewSettings(pool).Time(key)
+	return repo.For(pool).Settings.Time(key)
 }
 
 func settingValue(pool *sql.DB, key string) (string, error) {
-	v, err := repo.NewSettings(pool).Get(key)
+	v, err := repo.For(pool).Settings.Get(key)
 	if err != nil || v == nil {
 		return "", err
 	}
@@ -178,52 +177,34 @@ func putMarker(pool *sql.DB, key string, now time.Time) error {
 }
 
 func putSetting(pool *sql.DB, key, value string, now time.Time) error {
-	return repo.NewSettings(pool).Put(key, value, now)
+	return repo.For(pool).Settings.Put(key, value, now)
 }
 
 // The active book and every watched name, one target per stock.
 func loadTargets(pool *sql.DB) ([]Target, error) {
-	return queryTargets(pool,
-		`SELECT i.id, i.symbol, i.name FROM instruments i WHERE i.active = 1
-         UNION
-         SELECT i.id, i.symbol, i.name FROM watchlist w
-           JOIN instruments i ON i.symbol = w.symbol
-         ORDER BY name`)
+	found, err := repo.For(pool).NewsInstruments.Targets()
+	if err != nil {
+		return nil, err
+	}
+	return asTargets(found), nil
 }
 
 func watchOnly(pool *sql.DB) []Target {
-	out, err := queryTargets(pool,
-		`SELECT i.id, i.symbol, i.name FROM watchlist w
-           JOIN instruments i ON i.symbol = w.symbol
-         ORDER BY i.name`)
+	found, err := repo.For(pool).NewsInstruments.Watched()
 	if err != nil {
 		slog.Debug("news watch targets unavailable", "error", err)
 		return nil
 	}
+	return asTargets(found)
+}
+
+func asTargets(found []repo.NewsTarget) []Target {
+	out := make([]Target, len(found))
+	for i, t := range found {
+		out[i] = Target{InstrumentID: t.InstrumentID, Symbol: t.Symbol, Name: t.Name}
+	}
 	return out
 }
-
-func queryTargets(pool *sql.DB, q string) ([]Target, error) {
-	rows, err := pool.Query(q)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Target{}
-	for rows.Next() {
-		var t Target
-		if err := rows.Scan(&t.InstrumentID, &t.Symbol, &t.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-const insertNews = `INSERT OR IGNORE INTO news (id, instrument_id, published_at, title, publisher, url)
-	 VALUES (?, ?, ?, ?, ?, ?)`
-
-const insertLink = `INSERT OR IGNORE INTO news_links (news_id, instrument_id) VALUES (?, ?)`
 
 // save writes one headline and its links, returning 1 when the url was new. The instrument_id
 // column is still written when exactly one stock was named, so the per-stock prompt keeps working.
@@ -231,25 +212,11 @@ func save(pool *sql.DB, h models.Headline, links []string) (int, error) {
 	if len(links) > 2 {
 		links = links[:2]
 	}
-	var single any
+	single := ""
 	if len(links) == 1 {
 		single = links[0]
 	}
-	res, err := pool.Exec(insertNews, ids.New(), single, h.PublishedAt, h.Title, h.Publisher, h.URL)
-	if err != nil {
-		return 0, err
-	}
-	n, _ := res.RowsAffected()
-	var newsID string
-	if err := pool.QueryRow("SELECT id FROM news WHERE url = ?", h.URL).Scan(&newsID); err != nil {
-		return 0, err
-	}
-	for _, id := range links {
-		if _, err := pool.Exec(insertLink, newsID, id); err != nil {
-			return int(n), err
-		}
-	}
-	return int(n), nil
+	return repo.For(pool).NewsStories.Save(h, single, links)
 }
 
 // Words that appear in half the market's names. A headline that says "Bank" names no bank.

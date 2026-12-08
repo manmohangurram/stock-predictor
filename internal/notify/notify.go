@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
@@ -247,8 +248,7 @@ func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
 		slog.Debug("push skipped: no channel configured", "title", n.Title)
 		return false, nil
 	}
-	var existing string
-	err := pool.QueryRow("SELECT id FROM notifications WHERE dedupe_key = ?", n.DedupeKey).Scan(&existing)
+	_, err := repo.For(pool).Notifications.IDByDedupeKey(n.DedupeKey)
 	if err == nil {
 		slog.Debug("push skipped: already sent", "dedupe_key", n.DedupeKey)
 		return false, nil
@@ -263,10 +263,7 @@ func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
 	}
 	slog.Info("push sent", "title", n.Title, "priority", n.Priority, "symbol", n.Symbol)
 
-	if _, err := pool.Exec(
-		"INSERT INTO notifications (id, signal_id, sent_at, channel, dedupe_key) VALUES (?, ?, ?, 'ntfy', ?)",
-		ids.New(), n.SignalID, tstamp.Now(), n.DedupeKey,
-	); err != nil {
+	if err := repo.For(pool).Notifications.Insert(ids.New(), n.SignalID, tstamp.Now(), n.DedupeKey); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"database/sql"
 	"net/http"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/news"
@@ -42,56 +41,23 @@ func newsHandler(c *gin.Context, st *AppState) {
 		offset = v
 	}
 
-	filter := " AND 1 = 1"
-	switch strings.ToLower(strings.TrimSpace(c.Query("filter"))) {
-	case "book":
-		filter = ` AND EXISTS (
-            SELECT 1 FROM news_links l
-              JOIN positions p ON p.instrument_id = l.instrument_id AND p.state <> 'closed'
-             WHERE l.news_id = n.id)`
-	case "watching":
-		filter = ` AND EXISTS (
-            SELECT 1 FROM news_links l
-              JOIN instruments i ON i.id = l.instrument_id
-              JOIN watchlist w ON w.symbol = i.symbol
-             WHERE l.news_id = n.id)`
-	}
-
-	// The WHERE 1 = 1 anchor is load-bearing: without it the first clause lands in a JOIN's ON.
-	var total int64
-	if err := st.Pool.QueryRow("SELECT COUNT(*) FROM news n WHERE 1 = 1" + filter).Scan(&total); err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	rows, err := st.Pool.Query(
-		`SELECT n.id, n.published_at, n.title, COALESCE(n.publisher, ''), n.url,
-                COALESCE(n.body, '')
-         FROM news n WHERE 1 = 1`+filter+`
-         ORDER BY n.published_at DESC, n.id DESC LIMIT ? OFFSET ?`, limit, offset)
+	filter := strings.ToLower(strings.TrimSpace(c.Query("filter")))
+	stories, total, err := st.Repo.NewsStories.Page(filter, limit, offset)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
 	out := []NewsRow{}
 	ids := []string{}
-	for rows.Next() {
-		var r NewsRow
-		if err := rows.Scan(&r.ID, &r.PublishedAt, &r.Title, &r.Publisher, &r.URL, &r.Body); err != nil {
-			rows.Close()
-			respondErr(c, internalErr(err))
-			return
-		}
-		r.Links = []NewsLink{}
-		out = append(out, r)
-		ids = append(ids, r.ID)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		respondErr(c, internalErr(err))
-		return
+	for _, story := range stories {
+		out = append(out, NewsRow{
+			ID: story.ID, PublishedAt: story.PublishedAt, Title: story.Title,
+			Publisher: story.Publisher, URL: story.URL, Body: story.Body, Links: []NewsLink{},
+		})
+		ids = append(ids, story.ID)
 	}
 
-	links, err := linksFor(st.Pool, ids)
+	links, err := linksFor(st, ids)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -106,36 +72,20 @@ func newsHandler(c *gin.Context, st *AppState) {
 }
 
 // linksFor reads the chips for one page of stories in a single query.
-func linksFor(pool *sql.DB, ids []string) (map[string][]NewsLink, error) {
-	out := map[string][]NewsLink{}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	place := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	rows, err := pool.Query(
-		`SELECT l.news_id, i.symbol, i.name,
-                EXISTS (SELECT 1 FROM positions p
-                         WHERE p.instrument_id = i.id AND p.state <> 'closed') AS in_book
-         FROM news_links l JOIN instruments i ON i.id = l.instrument_id
-         WHERE l.news_id IN (`+place+`)
-         ORDER BY i.name`, args...)
+func linksFor(st *AppState, ids []string) (map[string][]NewsLink, error) {
+	chips, err := st.Repo.NewsLinks.Chips(ids)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var newsID string
-		var l NewsLink
-		if err := rows.Scan(&newsID, &l.Symbol, &l.Name, &l.InBook); err != nil {
-			return nil, err
+	out := make(map[string][]NewsLink, len(chips))
+	for newsID, list := range chips {
+		links := make([]NewsLink, len(list))
+		for i, chip := range list {
+			links[i] = NewsLink{Symbol: chip.Symbol, Name: chip.Name, InBook: chip.InBook}
 		}
-		out[newsID] = append(out[newsID], l)
+		out[newsID] = links
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // addNewsLink attaches a symbol the owner typed to a story. The instrument is created inactive when
@@ -165,8 +115,7 @@ func addNewsLink(c *gin.Context, st *AppState) {
 func removeNewsLink(c *gin.Context, st *AppState) {
 	id := strings.TrimSpace(c.Param("id"))
 	symbol := models.NormalizeSymbol(c.Param("symbol"))
-	var instrumentID string
-	err := st.Pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&instrumentID)
+	instrumentID, err := st.Repo.Instruments.IDBySymbolExact(symbol)
 	if err != nil {
 		respondErr(c, badRequest("no such instrument"))
 		return
@@ -179,7 +128,7 @@ func removeNewsLink(c *gin.Context, st *AppState) {
 }
 
 func respondLinks(c *gin.Context, st *AppState, newsID string) {
-	links, err := linksFor(st.Pool, []string{newsID})
+	links, err := linksFor(st, []string{newsID})
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return

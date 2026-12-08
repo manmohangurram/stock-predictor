@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,14 +12,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
-	"stock-predictor/internal/ids"
 	"stock-predictor/internal/ledger"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/notify"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/trades"
+	"stock-predictor/internal/tstamp"
 )
 
 func httpxClientFor(rt *rules.Runtime) (*http.Client, error) {
@@ -27,11 +29,8 @@ func httpxClientFor(rt *rules.Runtime) (*http.Client, error) {
 
 func archiveInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	var id string
-	var active int64
-	var archived sql.NullString
-	err := st.Pool.QueryRow("SELECT id, active, archived_at FROM instruments WHERE symbol = ?", symbol).
-		Scan(&id, &active, &archived)
+	instruments := st.Repo.Instruments
+	state, err := instruments.StateBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
 		return
@@ -40,14 +39,12 @@ func archiveInstrument(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if archived.Valid {
+	if state.Archived.Valid {
 		respondErr(c, badRequest(symbol+" is already archived"))
 		return
 	}
-	var held float64
-	if err := st.Pool.QueryRow(
-		`SELECT CAST(COALESCE(SUM(qty), 0) AS REAL) FROM positions
-         WHERE instrument_id = ? AND state <> 'closed'`, id).Scan(&held); err != nil {
+	held, err := instruments.HeldQty(state.ID)
+	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -56,43 +53,19 @@ func archiveInstrument(c *gin.Context, st *AppState) {
 			"cannot archive %s while %v units are held — sell it first", symbol, held)))
 		return
 	}
-	tx, err := st.Pool.Begin()
-	if err != nil {
+	if err := instruments.Archive(state.ID, time.Now()); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	// archived_at is the record of a decision; active = 0 alone is also what discovery writes.
-	if _, err := tx.Exec("UPDATE instruments SET active = 0, archived_at = ? WHERE id = ?",
-		tstampNow(), id); err != nil {
-		tx.Rollback()
-		respondErr(c, internalErr(err))
-		return
-	}
-	for _, q := range []string{
-		"DELETE FROM bars WHERE instrument_id = ?",
-		"DELETE FROM news WHERE instrument_id = ?",
-		"DELETE FROM llm_memos WHERE instrument_id = ?",
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	slog.Info("instrument archived", "symbol", symbol, "id", id)
+	slog.Info("instrument archived", "symbol", symbol, "id", state.ID)
 	c.JSON(http.StatusOK, gin.H{"symbol": symbol, "archived": true, "deleted": false})
 }
 
 // deleteInstrument erases one instrument and everything recorded against it, and returns its cash to the pot.
 func deleteInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	var id, classRaw string
-	err := st.Pool.QueryRow("SELECT id, class FROM instruments WHERE symbol = ?", symbol).
-		Scan(&id, &classRaw)
+	instruments := st.Repo.Instruments
+	id, classRaw, err := instruments.IDAndClassBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
 		return
@@ -101,10 +74,8 @@ func deleteInstrument(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	var held float64
-	if err := st.Pool.QueryRow(
-		`SELECT CAST(COALESCE(SUM(qty), 0) AS REAL) FROM positions
-         WHERE instrument_id = ? AND state <> 'closed'`, id).Scan(&held); err != nil {
+	held, err := instruments.HeldQty(id)
+	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -120,100 +91,34 @@ func deleteInstrument(c *gin.Context, st *AppState) {
 	}
 	bucket := rules.BucketFor(class)
 
-	tx, err := st.Pool.Begin()
-	if err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-
-	// Cash rows carry no instrument id, so the fills say how much of the pot this symbol moved.
-	rows, err := tx.Query(
-		`SELECT mode,
-                COALESCE(SUM(CASE WHEN side = 'buy' THEN qty * price ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN side = 'sell' THEN qty * price ELSE 0 END), 0)
-           FROM trades WHERE instrument_id = ? GROUP BY mode`, id)
-	if err != nil {
-		tx.Rollback()
-		respondErr(c, internalErr(err))
-		return
-	}
 	type refund struct {
 		mode   models.Mode
 		amount float64
 	}
-	var refunds []refund
 	var cashChange float64
-	for rows.Next() {
-		var modeRaw string
-		var spent, got float64
-		if err := rows.Scan(&modeRaw, &spent, &got); err != nil {
-			rows.Close()
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
+	// Cash rows carry no instrument id, so the fills say how much of the pot this symbol moved.
+	if err := instruments.DeleteRecords(id, symbol, func(tx *sql.Tx, rows []repo.RefundRow) error {
+		var refunds []refund
+		for _, row := range rows {
+			mode, err := models.ParseMode(row.Mode)
+			if err != nil {
+				return err
+			}
+			if amount := row.Spent - row.Got; math.Abs(amount) > 1e-9 {
+				refunds = append(refunds, refund{mode: mode, amount: amount})
+				cashChange += amount
+			}
 		}
-		mode, err := models.ParseMode(modeRaw)
-		if err != nil {
-			rows.Close()
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
+		for _, r := range refunds {
+			if err := rules.RecordOn(tx, rules.NewCashEntry{
+				Kind: rules.CashAdjust, Amount: r.amount,
+				Reference: "delete " + symbol, Bucket: bucket,
+			}, tstampNow(), r.mode); err != nil {
+				return err
+			}
 		}
-		if amount := spent - got; math.Abs(amount) > 1e-9 {
-			refunds = append(refunds, refund{mode: mode, amount: amount})
-			cashChange += amount
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		tx.Rollback()
-		respondErr(c, internalErr(err))
-		return
-	}
-	for _, r := range refunds {
-		if err := rules.RecordOn(tx, rules.NewCashEntry{
-			Kind: rules.CashAdjust, Amount: r.amount,
-			Reference: "delete " + symbol, Bucket: bucket,
-		}, tstampNow(), r.mode); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-
-	// Notifications and pair legs point at signals, so they go before the signals do.
-	for _, q := range []string{
-		`UPDATE signals SET pair_id = NULL
-           WHERE pair_id IN (SELECT id FROM signals WHERE instrument_id = ?)`,
-		`DELETE FROM notifications
-           WHERE signal_id IN (SELECT id FROM signals WHERE instrument_id = ?)`,
-		"DELETE FROM bars WHERE instrument_id = ?",
-		"DELETE FROM news WHERE instrument_id = ?",
-		"DELETE FROM llm_memos WHERE instrument_id = ?",
-		"DELETE FROM search_results WHERE instrument_id = ?",
-		"DELETE FROM trades WHERE instrument_id = ?",
-		"DELETE FROM positions WHERE instrument_id = ?",
-		"DELETE FROM ipo_applications WHERE instrument_id = ?",
-		"DELETE FROM signals WHERE instrument_id = ?",
-		"DELETE FROM instruments WHERE id = ?",
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	for _, q := range []string{
-		"DELETE FROM trend_candidates WHERE symbol = ?",
-		"DELETE FROM plan_candidates WHERE symbol = ?",
-	} {
-		if _, err := tx.Exec(q, symbol); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	if err := tx.Commit(); err != nil {
+		return nil
+	}); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -225,18 +130,17 @@ func deleteInstrument(c *gin.Context, st *AppState) {
 
 func restoreInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	id, err := instrumentIDBySymbol(st.Pool, symbol)
+	id, err := instrumentIDBySymbol(st, symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
 	}
-	res, err := st.Pool.Exec(
-		"UPDATE instruments SET active = 1, archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL", id)
+	res, err := st.Repo.Instruments.RestoreArchived(id)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if res == 0 {
 		respondErr(c, badRequest(symbol+" is not archived — there is nothing to restore"))
 		return
 	}
@@ -252,7 +156,7 @@ func setTargetProfit(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, c.Param("symbol"))
+	id, err := instrumentIDBySymbol(st, c.Param("symbol"))
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -275,8 +179,7 @@ func setTargetProfit(c *gin.Context, st *AppState) {
 			return
 		}
 	}
-	if _, err := st.Pool.Exec("UPDATE instruments SET target_profit_pct = ? WHERE id = ?",
-		body.TargetProfitPct, id); err != nil {
+	if err := st.Repo.Instruments.SetTargetProfit(id, body.TargetProfitPct); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -312,7 +215,7 @@ func recordTrade(c *gin.Context, st *AppState) {
 		}
 		mode = m
 	}
-	id, err := instrumentIDBySymbol(st.Pool, c.Param("symbol"))
+	id, err := instrumentIDBySymbol(st, c.Param("symbol"))
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -385,7 +288,7 @@ func postPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("qty and avg_cost must be positive"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, body.Symbol)
+	id, err := instrumentIDBySymbol(st, body.Symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -400,29 +303,16 @@ func postPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("does not fit the budget"))
 		return
 	}
-	tx, err := st.Pool.Begin()
-	if err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	now := tstampNow()
-	if _, err := tx.Exec(
-		`INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, stop, target, state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'open')`,
-		ids.New(), id, body.Qty, body.AvgCost, now, body.Stop, body.Target); err != nil {
-		tx.Rollback()
-		respondErr(c, internalErr(err))
-		return
-	}
-	if err := rules.RecordOn(tx, rules.NewCashEntry{
-		Kind: rules.CashBuy, Amount: -cost,
-		Reference: fmt.Sprintf("buy %s @ %v", body.Symbol, body.AvgCost),
-	}, now, models.ModeLong); err != nil {
-		tx.Rollback()
-		respondErr(c, internalErr(err))
-		return
-	}
-	if err := tx.Commit(); err != nil {
+	now := time.Now()
+	if err := st.Repo.Positions.Add(repo.PositionInsert{
+		InstrumentID: id, Qty: body.Qty, AvgCost: body.AvgCost, Stop: body.Stop,
+		Target: body.Target, Now: now,
+	}, func(tx *sql.Tx) error {
+		return rules.RecordOn(tx, rules.NewCashEntry{
+			Kind: rules.CashBuy, Amount: -cost,
+			Reference: fmt.Sprintf("buy %s @ %v", body.Symbol, body.AvgCost),
+		}, tstamp.From(now), models.ModeLong)
+	}); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -455,72 +345,27 @@ func patchPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	var oldQty, avgCost float64
-	if err := st.Pool.QueryRow("SELECT qty, avg_cost FROM positions WHERE id = ?", id).
-		Scan(&oldQty, &avgCost); err == sql.ErrNoRows {
+	oldQty, avgCost, err := st.Repo.Positions.QtyAndCost(id)
+	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no position"))
 		return
 	} else if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	tx, err := st.Pool.Begin()
-	if err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	if body.Qty != nil {
-		if _, err := tx.Exec("UPDATE positions SET qty = ? WHERE id = ?", *body.Qty, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-		sold := oldQty - *body.Qty
-		if sold > 0 {
-			var instrumentID string
-			if err := tx.QueryRow("SELECT instrument_id FROM positions WHERE id = ?", id).Scan(&instrumentID); err != nil {
-				tx.Rollback()
-				respondErr(c, internalErr(err))
-				return
-			}
+	if err := st.Repo.Positions.Patch(id, oldQty,
+		repo.PositionPatch{Qty: body.Qty, Stop: body.Stop, Target: body.Target, State: body.State},
+		func(tx *sql.Tx, sold float64, classRaw string, hasClass bool) error {
 			bucket := ""
-			var classRaw string
-			if err := tx.QueryRow("SELECT class FROM instruments WHERE id = ?", instrumentID).Scan(&classRaw); err == nil {
+			if hasClass {
 				class, _ := models.ParseAssetClass(classRaw)
 				bucket = rules.BucketFor(class)
 			}
-			if err := rules.RecordOn(tx, rules.NewCashEntry{
+			return rules.RecordOn(tx, rules.NewCashEntry{
 				Kind: rules.CashSell, Amount: sold * avgCost,
 				Reference: fmt.Sprintf("sell position %s", id), Bucket: bucket,
-			}, tstampNow(), models.ModeLong); err != nil {
-				tx.Rollback()
-				respondErr(c, internalErr(err))
-				return
-			}
-		}
-	}
-	if body.Stop != nil {
-		if _, err := tx.Exec("UPDATE positions SET stop = ? WHERE id = ?", *body.Stop, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	if body.Target != nil {
-		if _, err := tx.Exec("UPDATE positions SET target = ? WHERE id = ?", *body.Target, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	if body.State != nil {
-		if _, err := tx.Exec("UPDATE positions SET state = ? WHERE id = ?", *body.State, id); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-	}
-	if err := tx.Commit(); err != nil {
+			}, tstampNow(), models.ModeLong)
+		}); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -537,7 +382,7 @@ func postIPO(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, body.Symbol)
+	id, err := instrumentIDBySymbol(st, body.Symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -567,9 +412,8 @@ func approveSignal(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	var planID sql.NullString
-	if err := st.Pool.QueryRow("SELECT plan_id FROM signals WHERE id = ?", id).Scan(&planID); err != nil &&
-		err != sql.ErrNoRows {
+	planID, err := st.Repo.Signals.PlanID(id)
+	if err != nil && err != sql.ErrNoRows {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -578,13 +422,7 @@ func approveSignal(c *gin.Context, st *AppState) {
 		return
 	}
 
-	var instrumentID string
-	var action, modeRaw, statusValue string
-	var qty, entry, stop, target sql.NullFloat64
-	err := st.Pool.QueryRow(
-		`SELECT instrument_id, action, qty, entry, stop, target, mode, status
-         FROM signals WHERE id = ?`, id,
-	).Scan(&instrumentID, &action, &qty, &entry, &stop, &target, &modeRaw, &statusValue)
+	sig, err := st.Repo.Signals.ApprovalInput(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no decision "+id))
 		return
@@ -593,26 +431,26 @@ func approveSignal(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if statusValue != "pending" {
-		respondErr(c, badRequest("decision "+id+" is already "+statusValue))
+	if sig.Status != "pending" {
+		respondErr(c, badRequest("decision "+id+" is already "+sig.Status))
 		return
 	}
 	var side trades.Side
-	switch action {
+	switch sig.Action {
 	case "BUY":
 		side = trades.SideBuy
 	case "SELL":
 		side = trades.SideSell
 	default:
-		respondErr(c, badRequest("a "+action+" decision has nothing to record"))
+		respondErr(c, badRequest("a "+sig.Action+" decision has nothing to record"))
 		return
 	}
 	fillQty := 0.0
 	hasQty := false
 	if body.Qty != nil && *body.Qty > 0 {
 		fillQty, hasQty = *body.Qty, true
-	} else if qty.Valid && qty.Float64 > 0 {
-		fillQty, hasQty = qty.Float64, true
+	} else if sig.Qty.Valid && sig.Qty.Float64 > 0 {
+		fillQty, hasQty = sig.Qty.Float64, true
 	}
 	if !hasQty {
 		respondErr(c, badRequest("quantity is required — the decision did not propose one"))
@@ -622,14 +460,14 @@ func approveSignal(c *gin.Context, st *AppState) {
 	hasPrice := false
 	if body.Price != nil && *body.Price > 0 {
 		fillPrice, hasPrice = *body.Price, true
-	} else if entry.Valid && entry.Float64 > 0 {
-		fillPrice, hasPrice = entry.Float64, true
+	} else if sig.Entry.Valid && sig.Entry.Float64 > 0 {
+		fillPrice, hasPrice = sig.Entry.Float64, true
 	}
 	if !hasPrice {
 		respondErr(c, badRequest("price is required"))
 		return
 	}
-	mode, perr := models.ParseMode(modeRaw)
+	mode, perr := models.ParseMode(sig.Mode)
 	if perr != nil {
 		respondErr(c, badRequest(perr.Error()))
 		return
@@ -644,16 +482,15 @@ func approveSignal(c *gin.Context, st *AppState) {
 		return
 	}
 	note := fmt.Sprintf("decision %s", id)
-	var already string
-	err = st.Pool.QueryRow("SELECT id FROM trades WHERE note = ? AND instrument_id = ?", note, instrumentID).
-		Scan(&already)
+	_, err = st.Repo.Fills.TradedNote(note, sig.InstrumentID)
 	recorded := err == sql.ErrNoRows
 	if err == sql.ErrNoRows {
-		if rerr := trades.Record(st.Pool, instrumentID, side, fillQty, fillPrice, &note, &when, mode); rerr != nil {
+		if rerr := trades.Record(st.Pool, sig.InstrumentID, side, fillQty, fillPrice, &note, &when, mode); rerr != nil {
 			respondErr(c, badRequest(rerr.Error()))
 			return
 		}
-		if aerr := applyExitPlan(st.Pool, instrumentID, mode, nullFloat(stop), nullFloat(target)); aerr != nil {
+		if aerr := st.Repo.Positions.ApplyExit(sig.InstrumentID, string(mode),
+			nullFloat(sig.Stop), nullFloat(sig.Target)); aerr != nil {
 			respondErr(c, internalErr(aerr))
 			return
 		}
@@ -661,9 +498,7 @@ func approveSignal(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if _, err := st.Pool.Exec(
-		`UPDATE signals SET status = 'approved', status_at = ?, filled_qty = ?, filled_price = ?
-         WHERE id = ?`, tstampNow(), fillQty, fillPrice, id); err != nil {
+	if err := st.Repo.Signals.Approve(id, fillQty, fillPrice, time.Now()); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -687,39 +522,28 @@ type planLeg struct {
 }
 
 func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody) {
-	rows, err := st.Pool.Query(
-		`SELECT id, instrument_id, action, qty, entry, stop, target, mode FROM signals
-         WHERE plan_id = ? AND status = 'pending'
-         ORDER BY CASE action WHEN 'SELL' THEN 0 ELSE 1 END, id`, plan)
+	stored, err := st.Repo.Signals.PendingLegs(plan)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
 	legs := []planLeg{}
-	for rows.Next() {
-		var leg planLeg
-		var qty, entry, stop, target sql.NullFloat64
-		if err := rows.Scan(&leg.ID, &leg.InstrumentID, &leg.Action, &qty, &entry, &stop,
-			&target, &leg.Mode); err != nil {
-			rows.Close()
-			respondErr(c, internalErr(err))
-			return
+	for _, leg := range stored {
+		row := planLeg{ID: leg.ID, InstrumentID: leg.InstrumentID, Action: leg.Action, Mode: leg.Mode}
+		if leg.Qty.Valid {
+			row.Qty = &leg.Qty.Float64
 		}
-		if qty.Valid {
-			leg.Qty = &qty.Float64
+		if leg.Entry.Valid {
+			row.Entry = &leg.Entry.Float64
 		}
-		if entry.Valid {
-			leg.Entry = &entry.Float64
+		if leg.Stop.Valid {
+			row.Stop = &leg.Stop.Float64
 		}
-		if stop.Valid {
-			leg.Stop = &stop.Float64
+		if leg.Target.Valid {
+			row.Target = &leg.Target.Float64
 		}
-		if target.Valid {
-			leg.Target = &target.Float64
-		}
-		legs = append(legs, leg)
+		legs = append(legs, row)
 	}
-	rows.Close()
 	if len(legs) == 0 {
 		respondErr(c, badRequest(fmt.Sprintf("plan %s has no pending moves left", plan)))
 		return
@@ -773,10 +597,8 @@ func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody
 			cost += p.qty * p.price
 		}
 	}
-	var bucket string
-	var classRaw string
-	err = st.Pool.QueryRow("SELECT class FROM instruments WHERE id = ?", legs[0].InstrumentID).Scan(&classRaw)
-	if err == nil {
+	bucket := ""
+	if classRaw, cerr := st.Repo.Instruments.ClassByID(legs[0].InstrumentID); cerr == nil {
 		class, _ := models.ParseAssetClass(classRaw)
 		bucket = rules.BucketFor(class)
 	}
@@ -806,82 +628,39 @@ func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody
 		return
 	}
 
-	// One transaction for the whole plan: a leg that cannot post undoes the legs before it.
-	tx, err := st.Pool.Begin()
-	if err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	posted := []string{}
+	legsToPost := []repo.PlanLegPost{}
 	for _, p := range plan2 {
 		side := trades.SideBuy
 		if p.leg.Action == "SELL" {
 			side = trades.SideSell
 		} else if p.leg.Action != "BUY" {
-			tx.Rollback()
 			respondErr(c, badRequest(fmt.Sprintf("a %s move has nothing to record", p.leg.Action)))
 			return
 		}
-		note := fmt.Sprintf("decision %s", p.leg.ID)
-		var already string
-		err := tx.QueryRow("SELECT id FROM trades WHERE note = ? AND instrument_id = ?",
-			note, p.leg.InstrumentID).Scan(&already)
-		if err == sql.ErrNoRows {
-			if rerr := trades.RecordOn(tx, p.leg.InstrumentID, side, p.qty, p.price, &note, &when, mode); rerr != nil {
-				tx.Rollback()
-				respondErr(c, badRequest(rerr.Error()))
-				return
-			}
-		} else if err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-		if _, err := tx.Exec(
-			`UPDATE signals SET status = 'approved', status_at = ?, filled_qty = ?, filled_price = ?
-             WHERE id = ?`, tstampNow(), p.qty, p.price, p.leg.ID); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-		if err := applyExitPlanOn(tx, p.leg.InstrumentID, mode, p.leg.Stop, p.leg.Target); err != nil {
-			tx.Rollback()
-			respondErr(c, internalErr(err))
-			return
-		}
-		posted = append(posted, p.leg.ID)
+		legsToPost = append(legsToPost, repo.PlanLegPost{
+			ID: p.leg.ID, InstrumentID: p.leg.InstrumentID, Side: string(side),
+			Note: fmt.Sprintf("decision %s", p.leg.ID), Mode: string(mode),
+			Qty: p.qty, Price: p.price, Stop: p.leg.Stop, Target: p.leg.Target,
+		})
 	}
-	if err := tx.Commit(); err != nil {
-		respondErr(c, internalErr(err))
+
+	// One transaction for the whole plan: a leg that cannot post undoes the legs before it.
+	posted, err := st.Repo.Signals.PostPlan(legsToPost, when, time.Now(), string(mode),
+		func(tx *sql.Tx, leg repo.PlanLegPost) error {
+			return trades.RecordOn(tx, leg.InstrumentID, trades.Side(leg.Side), leg.Qty, leg.Price,
+				&leg.Note, &when, mode)
+		})
+	if err != nil {
+		var internal *repo.InternalError
+		if errors.As(err, &internal) {
+			respondErr(c, internalErr(err))
+		} else {
+			respondErr(c, badRequest(err.Error()))
+		}
 		return
 	}
 	slog.Info("plan approved", "id", id, "plan", plan, "legs", len(posted))
 	c.JSON(http.StatusOK, gin.H{"id": c.Param("id"), "plan": plan, "status": "approved", "legs": posted})
-}
-
-func applyExitPlan(pool *sql.DB, instrumentID string, mode models.Mode, stop, target *float64) error {
-	tx, err := pool.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := applyExitPlanOn(tx, instrumentID, mode, stop, target); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func applyExitPlanOn(tx *sql.Tx, instrumentID string, mode models.Mode, stop, target *float64) error {
-	if stop == nil && target == nil {
-		return nil
-	}
-	_, err := tx.Exec(
-		`UPDATE positions SET stop = COALESCE(?, stop), target = COALESCE(?, target)
-         WHERE id = (SELECT id FROM positions
-                     WHERE instrument_id = ? AND mode = ? AND state = 'open'
-                     ORDER BY id DESC LIMIT 1)`,
-		stop, target, instrumentID, string(mode))
-	return err
 }
 
 func rejectSignal(c *gin.Context, st *AppState) {
@@ -890,9 +669,8 @@ func rejectSignal(c *gin.Context, st *AppState) {
 		Reason *string `json:"reason"`
 	}
 	_ = c.ShouldBindJSON(&body)
-	var planID sql.NullString
-	if err := st.Pool.QueryRow("SELECT plan_id FROM signals WHERE id = ?", id).Scan(&planID); err != nil &&
-		err != sql.ErrNoRows {
+	planID, err := st.Repo.Signals.PlanID(id)
+	if err != nil && err != sql.ErrNoRows {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -904,23 +682,17 @@ func rejectSignal(c *gin.Context, st *AppState) {
 		}
 	}
 	// Rejecting one leg of a plan rejects the plan: half its moves gone is not a plan.
-	var res sql.Result
-	var err error
+	var n int64
 	if planID.Valid && planID.String != "" {
-		res, err = st.Pool.Exec(
-			`UPDATE signals SET status = 'rejected', status_at = ?, status_reason = ?
-             WHERE status = 'pending' AND (id = ? OR plan_id = ?)`,
-			tstampNow(), reason, id, planID.String)
+		n, err = st.Repo.Signals.RejectWithPlan(id, planID.String, reason, time.Now())
 	} else {
-		res, err = st.Pool.Exec(
-			`UPDATE signals SET status = 'rejected', status_at = ?, status_reason = ?
-             WHERE status = 'pending' AND id = ?`, tstampNow(), reason, id)
+		n, err = st.Repo.Signals.RejectOne(id, reason, time.Now())
 	}
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if n == 0 {
 		respondErr(c, notFound("no pending decision "+id))
 		return
 	}
@@ -975,7 +747,7 @@ func startRun(c *gin.Context, st *AppState) {
 	}
 	if symbol != nil {
 		// Fail before writing a run row for an instrument that does not exist.
-		if _, err := instrumentIDBySymbol(st.Pool, *symbol); err != nil {
+		if _, err := instrumentIDBySymbol(st, *symbol); err != nil {
 			respondErr(c, err)
 			return
 		}

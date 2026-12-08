@@ -16,6 +16,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/tstamp"
 )
@@ -59,24 +60,25 @@ func SigningKey(secret string) []byte {
 }
 
 func NeedsSetup(pool *sql.DB) (bool, error) {
-	var n int
-	if err := pool.QueryRow("SELECT COUNT(*) FROM admin").Scan(&n); err != nil {
+	n, err := repo.For(pool).Auth.AdminCount()
+	if err != nil {
 		return false, err
 	}
 	return n == 0, nil
 }
 
 func Current(pool *sql.DB) (*Admin, error) {
-	var a Admin
-	err := pool.QueryRow("SELECT id, username, password_hash, created_at FROM admin LIMIT 1").
-		Scan(&a.ID, &a.Username, &a.PasswordHash, &a.CreatedAt)
+	stored, err := repo.For(pool).Auth.CurrentAdmin()
 	if err == sql.ErrNoRows {
 		return nil, ErrNoAdmin
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &a, nil
+	return &Admin{
+		ID: stored.ID, Username: stored.Username, PasswordHash: stored.PasswordHash,
+		CreatedAt: stored.CreatedAt,
+	}, nil
 }
 
 // Create makes the one admin. The number of admins is checked and enforced by the same statement,
@@ -94,27 +96,14 @@ func Create(pool *sql.DB, username, password string, now time.Time) (*Admin, err
 		return nil, err
 	}
 	a := &Admin{ID: ids.New(), Username: name, PasswordHash: string(hash), CreatedAt: tstamp.From(now)}
-	tx, err := pool.Begin()
+	created, err := repo.For(pool).Auth.CreateAdmin(repo.Admin{
+		ID: a.ID, Username: a.Username, PasswordHash: a.PasswordHash, CreatedAt: a.CreatedAt,
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	var n int
-	if err := tx.QueryRow("SELECT COUNT(*) FROM admin").Scan(&n); err != nil {
-		return nil, err
-	}
-	if n > 0 {
+	if !created {
 		return nil, ErrExists
-	}
-	if _, err := tx.Exec("INSERT INTO admin (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)",
-		a.ID, a.Username, a.PasswordHash, a.CreatedAt); err != nil {
-		return nil, err
-	}
-	if _, err := tx.Exec("UPDATE api_keys SET user_id = ? WHERE user_id IS NULL", a.ID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
 	}
 	return a, nil
 }
@@ -155,19 +144,7 @@ func ChangePassword(pool *sql.DB, current, next string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	tx, err := pool.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec("UPDATE admin SET password_hash = ? WHERE id = ?", string(hash), a.ID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec("UPDATE refresh_tokens SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL",
-		tstamp.From(now), a.ID); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return repo.For(pool).Auth.SetPassword(a.ID, string(hash), now)
 }
 
 // Rename changes the sign-in name. The password is asked for because the name is half the door,
@@ -184,7 +161,7 @@ func Rename(pool *sql.DB, password, username string) (*Admin, error) {
 	if name == "" || len(name) > 64 {
 		return nil, ErrBadUsername
 	}
-	if _, err := pool.Exec("UPDATE admin SET username = ? WHERE id = ?", name, a.ID); err != nil {
+	if err := repo.For(pool).Auth.SetUsername(a.ID, name); err != nil {
 		return nil, err
 	}
 	a.Username = name
@@ -203,11 +180,10 @@ func Issue(pool *sql.DB, key []byte, a *Admin, userAgent string, now time.Time) 
 	}
 	refresh := base64.RawURLEncoding.EncodeToString(raw)
 	expires := now.Add(RefreshLife)
-	if _, err := pool.Exec(
-		`INSERT INTO refresh_tokens (id, admin_id, token_hash, created_at, expires_at, user_agent)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-		ids.New(), a.ID, hashToken(refresh), tstamp.From(now), tstamp.From(expires), userAgent,
-	); err != nil {
+	if err := repo.For(pool).Auth.InsertRefreshToken(repo.RefreshToken{
+		ID: ids.New(), AdminID: a.ID, TokenHash: hashToken(refresh), CreatedAt: tstamp.From(now),
+		ExpiresAt: tstamp.From(expires), UserAgent: userAgent,
+	}); err != nil {
 		return Tokens{}, err
 	}
 	return Tokens{Access: access, AccessExpires: now.Add(AccessLifetime), Refresh: refresh, RefreshExpires: expires}, nil
@@ -252,27 +228,20 @@ func VerifyAccess(key []byte, token string, now time.Time) (string, error) {
 // Rotate spends the presented refresh token and returns the replacement. A token that has already
 // been spent means the cookie was replayed, so every token of that admin is revoked.
 func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time) (*Admin, Tokens, error) {
-	var id, adminID string
-	var expires string
-	var revoked sql.NullString
-	err := pool.QueryRow(
-		"SELECT id, admin_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ?",
-		hashToken(presented),
-	).Scan(&id, &adminID, &expires, &revoked)
-	if err == sql.ErrNoRows {
-		return nil, Tokens{}, ErrTokenInvalid
-	}
+	stored, ok, err := repo.For(pool).Auth.RefreshTokenByHash(hashToken(presented))
 	if err != nil {
 		return nil, Tokens{}, err
 	}
-	if revoked.Valid {
-		if _, err := pool.Exec("UPDATE refresh_tokens SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL",
-			tstamp.From(now), adminID); err != nil {
+	if !ok {
+		return nil, Tokens{}, ErrTokenInvalid
+	}
+	if stored.Revoked {
+		if _, err := repo.For(pool).Auth.RevokeAll(stored.AdminID, now); err != nil {
 			return nil, Tokens{}, err
 		}
 		return nil, Tokens{}, ErrTokenReused
 	}
-	if until, perr := time.Parse(time.RFC3339, expires); perr == nil && !now.Before(until) {
+	if until, perr := time.Parse(time.RFC3339, stored.ExpiresAt); perr == nil && !now.Before(until) {
 		return nil, Tokens{}, ErrTokenExpired
 	}
 	a, err := Current(pool)
@@ -283,19 +252,15 @@ func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time
 	if err != nil {
 		return nil, Tokens{}, err
 	}
-	var replacement string
-	_ = pool.QueryRow("SELECT id FROM refresh_tokens WHERE token_hash = ?", hashToken(tokens.Refresh)).Scan(&replacement)
-	if _, err := pool.Exec("UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? WHERE id = ?",
-		tstamp.From(now), replacement, id); err != nil {
+	replacement, _ := repo.For(pool).Auth.TokenID(hashToken(tokens.Refresh))
+	if err := repo.For(pool).Auth.RevokeReplaced(stored.ID, replacement, now); err != nil {
 		return nil, Tokens{}, err
 	}
 	return a, tokens, nil
 }
 
 func Revoke(pool *sql.DB, presented string, now time.Time) error {
-	_, err := pool.Exec("UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
-		tstamp.From(now), hashToken(presented))
-	return err
+	return repo.For(pool).Auth.Revoke(hashToken(presented), now)
 }
 
 // Session is one live refresh token: a browser that signed in, and when it expires.
@@ -313,36 +278,23 @@ func Sessions(pool *sql.DB, adminID, presented string, now time.Time) ([]Session
 	if presented != "" {
 		current = hashToken(presented)
 	}
-	rows, err := pool.Query(
-		`SELECT id, token_hash, created_at, expires_at, COALESCE(user_agent, '')
-           FROM refresh_tokens
-          WHERE admin_id = ? AND revoked_at IS NULL AND expires_at > ?
-          ORDER BY created_at DESC LIMIT 50`, adminID, tstamp.From(now))
+	stored, err := repo.For(pool).Auth.Sessions(adminID, now)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []Session{}
-	for rows.Next() {
-		var s Session
-		var hash string
-		if err := rows.Scan(&s.ID, &hash, &s.CreatedAt, &s.ExpiresAt, &s.UserAgent); err != nil {
-			return nil, err
-		}
-		s.Current = current != "" && hash == current
-		out = append(out, s)
+	for _, row := range stored {
+		out = append(out, Session{
+			ID: row.ID, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
+			UserAgent: row.UserAgent, Current: current != "" && row.TokenHash == current,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RevokeAllCount ends every live session and says how many it ended.
 func RevokeAllCount(pool *sql.DB, adminID string, now time.Time) (int64, error) {
-	res, err := pool.Exec("UPDATE refresh_tokens SET revoked_at = ? WHERE admin_id = ? AND revoked_at IS NULL",
-		tstamp.From(now), adminID)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	return repo.For(pool).Auth.RevokeAll(adminID, now)
 }
 
 func hashToken(token string) string {

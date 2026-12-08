@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"strings"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 )
 
@@ -31,54 +32,39 @@ type PositionRow struct {
 // Positions returns open and closed rows. Archiving an instrument is the only thing that
 // removes a row from the ledger; a full sale only flips its state.
 func Positions(pool *sql.DB, mode models.Mode) ([]PositionRow, error) {
-	rows, err := pool.Query(
-		`SELECT p.id AS id, i.symbol AS symbol, i.name AS name, i.class AS class, p.qty AS qty,
-                p.avg_cost AS avg_cost, p.stop AS stop, p.target AS target,
-                i.target_profit_pct AS target_profit_pct, p.state AS state,
-                (SELECT b.close FROM bars b WHERE b.instrument_id = p.instrument_id
-                 ORDER BY b.ts DESC LIMIT 1) AS ltp
-         FROM positions p JOIN instruments i ON i.id = p.instrument_id
-         WHERE p.mode = ? AND i.active = 1 AND p.state IN ('open', 'closed')
-         ORDER BY p.id DESC`,
-		string(mode),
-	)
+	rows, err := repo.For(pool).Positions.LedgerRows(string(mode))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	out := []PositionRow{}
-	for rows.Next() {
-		var r PositionRow
-		var classRaw string
-		var ltp, stop, target, targetProfit sql.NullFloat64
-		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &classRaw, &r.Qty, &r.AvgCost,
-			&stop, &target, &targetProfit, &r.State, &ltp); err != nil {
-			return nil, err
+	for _, r := range rows {
+		row := PositionRow{
+			ID: r.ID, Symbol: r.Symbol, Name: r.Name, Qty: r.Qty, AvgCost: r.AvgCost, State: r.State,
 		}
-		class, err := models.ParseAssetClass(classRaw)
+		class, err := models.ParseAssetClass(r.Class)
 		if err != nil {
 			class = models.ClassStock
 		}
-		r.Class = string(class)
-		r.TimingNote = class.TimingNote()
-		if stop.Valid {
-			r.Stop = &stop.Float64
+		row.Class = string(class)
+		row.TimingNote = class.TimingNote()
+		if r.Stop.Valid {
+			row.Stop = &r.Stop.Float64
 		}
-		if target.Valid {
-			r.Target = &target.Float64
+		if r.Target.Valid {
+			row.Target = &r.Target.Float64
 		}
-		if targetProfit.Valid {
-			r.TargetProfitPct = &targetProfit.Float64
+		if r.TargetProfitPct.Valid {
+			row.TargetProfitPct = &r.TargetProfitPct.Float64
 		}
-		if ltp.Valid {
-			r.LTP = &ltp.Float64
-			value := ltp.Float64 * r.Qty
-			r.Value = &value
+		if r.LTP.Valid {
+			row.LTP = &r.LTP.Float64
+			value := r.LTP.Float64 * r.Qty
+			row.Value = &value
 		}
-		out = append(out, r)
+		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // OpenPositionFor finds the live holding for a symbol in either pot, which is what an

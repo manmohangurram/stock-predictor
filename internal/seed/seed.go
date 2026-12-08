@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
@@ -135,27 +136,19 @@ func Run(pool *sql.DB, client *http.Client, withPositions bool) (Report, error) 
 }
 
 func insertInstrument(pool *sql.DB, symbol string, class models.AssetClass, name string) (int, error) {
-	res, err := pool.Exec(
-		"INSERT OR IGNORE INTO instruments (id, symbol, class, name, currency) VALUES (?, ?, ?, ?, 'INR')",
-		ids.New(), symbol, string(class), name)
+	n, err := repo.For(pool).Instruments.InsertIfAbsent(ids.New(), symbol, string(class), name)
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
 	return int(n), nil
 }
 
 func instrumentID(pool *sql.DB, symbol string) (string, error) {
-	var id string
-	err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id)
-	return id, err
+	return repo.For(pool).Instruments.IDBySymbolExact(symbol)
 }
 
 func hasPosition(pool *sql.DB, instrumentID string) (bool, error) {
-	var n int
-	err := pool.QueryRow(
-		"SELECT COUNT(*) FROM positions WHERE instrument_id = ? AND state = 'open'", instrumentID,
-	).Scan(&n)
+	n, err := repo.For(pool).Positions.OpenCount(instrumentID)
 	return n > 0, err
 }
 

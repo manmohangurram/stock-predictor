@@ -21,6 +21,7 @@ import (
 	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/config"
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/engine"
 	"stock-predictor/internal/fundscan"
 	"stock-predictor/internal/housekeeping"
@@ -191,11 +192,7 @@ func run(debug bool) error {
 
 	if flag("--ask") {
 		symbol := flagValue("--ask", "")
-		var id string
-		var classRaw, name string
-		err := pool.QueryRow(
-			"SELECT id, class, name FROM instruments WHERE symbol = ?", symbol,
-		).Scan(&id, &classRaw, &name)
+		id, classRaw, name, err := repo.For(pool).Instruments.IDClassAndName(symbol)
 		if err != nil {
 			return fmt.Errorf("no instrument %s — add it first", symbol)
 		}
@@ -285,7 +282,7 @@ func run(debug bool) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	_ = server.Shutdown(shutdownCtx)
-	_, _ = pool.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	db.Checkpoint(pool)
 	return pool.Close()
 }
 

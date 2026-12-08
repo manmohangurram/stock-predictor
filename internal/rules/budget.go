@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/tstamp"
 )
@@ -53,14 +55,11 @@ func Cost(qty, price float64, class models.AssetClass) float64 {
 }
 
 func BudgetTotalIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	var sum sql.NullFloat64
-	err := pool.QueryRow(
-		"SELECT SUM(amount) FROM cash_ledger WHERE kind = 'budget' AND mode = ?", string(mode),
-	).Scan(&sum)
+	sum, err := repo.For(pool).CashLedger.BudgetTotal(string(mode))
 	if err != nil {
 		return 0, fmt.Errorf("sum budget: %w", err)
 	}
-	return sum.Float64, nil
+	return sum, nil
 }
 
 // Open positions at cost, plus cash locked in pending IPO applications.
@@ -69,22 +68,18 @@ func Committed(pool *sql.DB) (float64, error) {
 }
 
 func CommittedIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	var pos sql.NullFloat64
-	if err := pool.QueryRow(
-		"SELECT SUM(qty * avg_cost) FROM positions WHERE state <> 'closed' AND mode = ?", string(mode),
-	).Scan(&pos); err != nil {
+	pos, err := repo.For(pool).Positions.CommittedCost(string(mode))
+	if err != nil {
 		return 0, fmt.Errorf("sum positions: %w", err)
 	}
 	// IPO applications are a long-term instrument; trading never reserves for them.
-	var ipo sql.NullFloat64
+	var ipo float64
 	if mode == models.ModeLong {
-		if err := pool.QueryRow(
-			"SELECT SUM(amount) FROM ipo_applications WHERE status = 'pending'",
-		).Scan(&ipo); err != nil {
+		if ipo, err = repo.For(pool).IPOApplications.PendingTotal(); err != nil {
 			return 0, fmt.Errorf("sum ipo reservations: %w", err)
 		}
 	}
-	return pos.Float64 + ipo.Float64, nil
+	return pos + ipo, nil
 }
 
 // The money that is actually there: every ledger row, not just the allowances. That is
@@ -95,29 +90,21 @@ func CashIn(pool *sql.DB, mode models.Mode) (float64, error) {
 
 // Cash in one purse. "" is the pot's main purse; "mf" is the mutual-fund purse.
 func CashInBucket(pool *sql.DB, mode models.Mode, bucket string) (float64, error) {
-	var sum sql.NullFloat64
-	err := pool.QueryRow(
-		"SELECT SUM(amount) FROM cash_ledger WHERE mode = ? AND COALESCE(bucket, '') = ?",
-		string(mode), bucket,
-	).Scan(&sum)
+	sum, err := repo.For(pool).CashLedger.SumInBucket(string(mode), bucket)
 	if err != nil {
 		return 0, fmt.Errorf("sum cash: %w", err)
 	}
-	return sum.Float64, nil
+	return sum, nil
 }
 
 // The same sum on an existing connection, so a fill checks the purse inside its own
 // transaction.
 func CashInBucketOn(tx *sql.Tx, mode models.Mode, bucket string) (float64, error) {
-	var sum sql.NullFloat64
-	err := tx.QueryRow(
-		"SELECT SUM(amount) FROM cash_ledger WHERE mode = ? AND COALESCE(bucket, '') = ?",
-		string(mode), bucket,
-	).Scan(&sum)
+	sum, err := repo.NewCashLedgerTx(tx).SumInBucket(string(mode), bucket)
 	if err != nil {
 		return 0, fmt.Errorf("sum cash: %w", err)
 	}
-	return sum.Float64, nil
+	return sum, nil
 }
 
 // Free money in the mutual-fund purse of the long-term pot.
@@ -126,11 +113,10 @@ func AvailableMF(pool *sql.DB) (float64, error) {
 }
 
 func AvailableIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	var ipo sql.NullFloat64
+	var ipo float64
 	if mode == models.ModeLong {
-		if err := pool.QueryRow(
-			"SELECT SUM(amount) FROM ipo_applications WHERE status = 'pending'",
-		).Scan(&ipo); err != nil {
+		var err error
+		if ipo, err = repo.For(pool).IPOApplications.PendingTotal(); err != nil {
 			return 0, fmt.Errorf("sum ipo reservations: %w", err)
 		}
 	}
@@ -138,7 +124,7 @@ func AvailableIn(pool *sql.DB, mode models.Mode) (float64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return cash - ipo.Float64, nil
+	return cash - ipo, nil
 }
 
 func Available(pool *sql.DB) (float64, error) {
@@ -168,24 +154,22 @@ func RecordAt(pool *sql.DB, entry NewCashEntry, ts string) error {
 }
 
 func RecordAtMode(pool *sql.DB, entry NewCashEntry, ts string, mode models.Mode) error {
-	return insertEntry(pool, entry, ts, mode)
+	return recordEntry(repo.For(pool).CashLedger.Insert, entry, ts, mode)
 }
 
 // The same insert on a transaction, so a fill can post its money in the same transaction
 // as the position and the trade row. Half a fill is a corrupted book.
 func RecordOn(tx *sql.Tx, entry NewCashEntry, ts string, mode models.Mode) error {
-	return insertEntry(tx, entry, ts, mode)
+	return recordEntry(repo.NewCashLedgerTx(tx).Insert, entry, ts, mode)
 }
 
-type execer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
+type cashInsert func(repo.CashEntry, string) error
 
-func insertEntry(e execer, entry NewCashEntry, ts string, mode models.Mode) error {
-	_, err := e.Exec(
-		"INSERT INTO cash_ledger (ts, kind, amount, ref, mode, bucket) VALUES (?, ?, ?, ?, ?, ?)",
-		ts, string(entry.Kind), entry.Amount, entry.Reference, string(mode), entry.Bucket,
-	)
+func recordEntry(insert cashInsert, entry NewCashEntry, ts string, mode models.Mode) error {
+	err := insert(repo.CashEntry{
+		Kind: string(entry.Kind), Amount: entry.Amount, Ref: entry.Reference,
+		Mode: string(mode), Bucket: entry.Bucket,
+	}, ts)
 	if err != nil {
 		return fmt.Errorf("insert cash ledger: %w", err)
 	}
@@ -194,11 +178,7 @@ func insertEntry(e execer, entry NewCashEntry, ts string, mode models.Mode) erro
 
 func ReserveIPO(pool *sql.DB, instrumentID string, qty, price float64) error {
 	amount := Cost(qty, price, models.ClassIpo)
-	_, err := pool.Exec(
-		"INSERT INTO ipo_applications (instrument_id, qty, amount, status, applied_at) VALUES (?, ?, ?, 'pending', ?)",
-		instrumentID, qty, amount, tstamp.Now(),
-	)
-	if err != nil {
+	if err := repo.For(pool).IPOApplications.Reserve(instrumentID, qty, amount, time.Now()); err != nil {
 		return fmt.Errorf("insert ipo application: %w", err)
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -320,11 +321,7 @@ func LimitsBlock(limits rules.Limits, pot, alreadySpent float64) string {
 
 func DailyChatCalls(db *sql.DB) (int64, error) {
 	start := time.Now().UTC().Format("2006-01-02")
-	var n int64
-	err := db.QueryRow(
-		"SELECT COUNT(*) FROM api_calls WHERE endpoint = 'chat' AND ts >= ?", start,
-	).Scan(&n)
-	return n, err
+	return repo.For(db).APICalls.ChatCountSince(start)
 }
 
 func truncateChars(s string, n int) string {

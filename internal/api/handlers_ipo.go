@@ -37,7 +37,7 @@ func listIPOs(c *gin.Context, st *AppState) {
 	c.JSON(http.StatusOK, gin.H{
 		"rows":      out,
 		"today":     today,
-		"synced_at": syncedAt(st.Pool),
+		"synced_at": syncedAt(st),
 	})
 }
 
@@ -234,9 +234,8 @@ func ipoErr(err error) error {
 	return badRequest(err.Error())
 }
 
-func syncedAt(pool *sql.DB) string {
-	var at sql.NullString
-	_ = pool.QueryRow("SELECT MAX(synced_at) FROM nse_ipos").Scan(&at)
+func syncedAt(st *AppState) string {
+	at, _ := st.Repo.NSEIssues.SyncedAt()
 	if !at.Valid {
 		return ""
 	}

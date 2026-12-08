@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
-	"stock-predictor/internal/tstamp"
 )
 
 // Order-independent fingerprint of what the model would actually read: title + url. A
@@ -28,12 +28,8 @@ func Fingerprint(headlines []models.Headline) string {
 
 // True when the model has already answered for exactly this headline set.
 func Unchanged(pool *sql.DB, instrumentID string, fp string) (bool, error) {
-	var stored string
-	err := pool.QueryRow("SELECT headline_fp FROM llm_memos WHERE instrument_id = ?", instrumentID).Scan(&stored)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
+	stored, ok, err := repo.For(pool).Memos.Fingerprint(instrumentID)
+	if err != nil || !ok {
 		return false, err
 	}
 	return stored == fp, nil
@@ -53,21 +49,17 @@ func ShouldCall(pool *sql.DB, instrumentID string, price float64, now time.Time,
 	if headlinesChanged {
 		return true, nil
 	}
-	var lastPrice sql.NullFloat64
-	var lastCallAt sql.NullString
-	err := pool.QueryRow(
-		"SELECT last_price, last_call_at FROM llm_memos WHERE instrument_id = ?", instrumentID,
-	).Scan(&lastPrice, &lastCallAt)
-	if err == sql.ErrNoRows {
-		return true, nil // never asked: ask
-	}
+	state, ok, err := repo.For(pool).Memos.State(instrumentID)
 	if err != nil {
 		return false, err
 	}
-	if !lastPrice.Valid {
+	if !ok {
+		return true, nil // never asked: ask
+	}
+	if !state.LastPrice.Valid {
 		return true, nil
 	}
-	diff := price - lastPrice.Float64
+	diff := price - state.LastPrice.Float64
 	if diff < 0 {
 		diff = -diff
 	}
@@ -77,23 +69,9 @@ func ShouldCall(pool *sql.DB, instrumentID string, price float64, now time.Time,
 // Recorded after every attempt, success or failure: a failing call must not loop every
 // tick.
 func RecordMemoCall(pool *sql.DB, instrumentID string, price float64, now time.Time, headlineFP string) error {
-	_, err := pool.Exec(
-		`INSERT INTO llm_memos (instrument_id, headline_fp, decided_at, last_price, last_call_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(instrument_id) DO UPDATE SET
-             headline_fp = excluded.headline_fp,
-             last_price = excluded.last_price, last_call_at = excluded.last_call_at`,
-		instrumentID, headlineFP, tstamp.From(now), price, tstamp.From(now),
-	)
-	return err
+	return repo.For(pool).Memos.RecordCall(instrumentID, headlineFP, price, now)
 }
 
 func Remember(pool *sql.DB, instrumentID string, fp string) error {
-	_, err := pool.Exec(
-		`INSERT INTO llm_memos (instrument_id, headline_fp, decided_at) VALUES (?, ?, ?)
-         ON CONFLICT(instrument_id) DO UPDATE SET headline_fp = excluded.headline_fp,
-             decided_at = excluded.decided_at`,
-		instrumentID, fp, tstamp.Now(),
-	)
-	return err
+	return repo.For(pool).Memos.Remember(instrumentID, fp, time.Now())
 }
