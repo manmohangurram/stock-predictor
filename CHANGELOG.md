@@ -1,7 +1,7 @@
 ## v1.8.4
 
-One setting, one way in and out: every read and write goes through the repository, and the prompt
-that was never asked is gone. No behaviour change.
+One setting, one way in and out; the news wire and the suggestions come through the repository too,
+and the prompt that was never asked is gone. No behaviour change.
 
 ### Internal
 
@@ -9,6 +9,10 @@ that was never asked is gone. No behaviour change.
   two statements — `engine`, `news`, `scan`, `rules`, `benchmark`, `trend` and the API — each with its
   own idea of what "missing" means and its own `time.Now()` vs `tstamp.Now()`. They all go through
   `repo.Settings` now (`Get`, `Put`, `Time`, `Delete`), and the helpers left behind are one-liners.
+- **`internal/wire` has no SQL left.** The day's read, the pending suggestions, the note on a watched
+  name, the positions the read is written about and the bars it reasons from are repo methods now
+  (`WireReads`, `Suggestions`, `Watchlist`, `Positions`, `News.Since`, `News.LinkedIDs`,
+  `Bars.Latest`, `Bars.LastN`). The package keeps what it is for — deciding, approving, rejecting.
 - **`trending_v1` is removed.** It was registered and embedded but no code ever asked it: the
   short-term list is built from NSE's two groups and read by `plan_trade_v1`. The file and its
   registry entry are gone, so a prompt that cannot run cannot drift.

@@ -116,32 +116,32 @@ One process (`cmd/server`), one HTTP surface (`internal/api`), one engine (`inte
 repository layer every query goes through (`internal/db/repo`). A domain package composes what is
 below it and never reaches around it.
 
-| Path                                                                            | What lives there                                                                                   |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `cmd/server`                                                                    | `main.go`: env, wiring, `pollLoop`, manual runs, shutdown. No business rules.                      |
-| `cmd/scenario`                                                                  | a local tool that renders real prompts for sample scenarios; never shipped.                        |
-| `internal/api`                                                                  | routes, handlers and the JSON shapes the Vue app reads.                                            |
-| `internal/engine`                                                               | one tick: gather, gate, decide, plan, record, push. Owns the decide gate and the three book plans. |
-| `internal/rules`                                                                | everything before a model call: settings, budgets, indicators, stops, bands, purses.               |
-| `internal/llm`                                                                  | provider clients, prompt render, reply parse, validation, the `api_calls` audit row.               |
-| `internal/market`                                                               | what the engine needs from outside — NSE, Yahoo, Google News, AMFI — behind `MarketSource`.        |
-| `internal/news`                                                                 | the India wire the News page reads, and the analyser that links a story to a company.              |
-| `internal/trend`                                                                | the short-term list and the evidence block `plan_trade_v1` reads.                                  |
-| `internal/wire`                                                                 | the once-a-day wire read (`wire_read_v1`) every plan consumes.                                     |
-| `internal/benchmark`                                                            | the long-term list: the Nifty 100 ranked by return.                                                |
-| `internal/scan`, `internal/screen`, `internal/watchlist`                        | the watch scan, the turn test, and the waiting room the Book shows.                                |
-| `internal/fundscan`, `internal/ipo`                                             | fund discovery, and one issue from application to listing.                                         |
-| `internal/trades`                                                               | fills, the position projection and the cash ledger, in one transaction.                            |
-| `internal/tape`                                                                 | the tape text a prompt reads: volume note, event age, path.                                        |
-| `internal/db`                                                                   | the SQLite connection, the ordered migration list, and `migrations/` — the only migration tree.    |
-| `internal/db/repo`                                                              | every query, one struct per table family — bars, series and folding included.                      |
-| `internal/models`                                                               | the value types every layer shares.                                                                |
-| `internal/{ids,tstamp,schedule,httpx,proxyurl,validate,logging,config,secrets}` | shared leaves — see below.                                                                         |
-| `internal/{auth,apikeys,notify,runs,housekeeping}`                              | the door, the bearer tokens, the push, the run record, the daily job.                              |
-| `internal/{ledger,seed}`                                                        | the holdings read the Book shows, and a demo watchlist.                                            |
-| `prompts/`                                                                      | prompt text by name (`decide_v1.md`, `plan_stock_v1.md`, …), embedded at build.                    |
-| `web/src`                                                                       | the Vue app: `views/`, `components/`, `api.ts`, `format.ts`, `app.css`.                            |
-| `docs/`                                                                         | the spec, configuration and deploy notes, reference, and `testing/flows.md`.                       |
+| Path                                                                            | What lives there                                                                                                   |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `cmd/server`                                                                    | `main.go`: env, wiring, `pollLoop`, manual runs, shutdown. No business rules.                                      |
+| `cmd/scenario`                                                                  | a local tool that renders real prompts for sample scenarios; never shipped.                                        |
+| `internal/api`                                                                  | routes, handlers and the JSON shapes the Vue app reads.                                                            |
+| `internal/engine`                                                               | one tick: gather, gate, decide, plan, record, push. Owns the decide gate and the three book plans.                 |
+| `internal/rules`                                                                | everything before a model call: settings, budgets, indicators, stops, bands, purses.                               |
+| `internal/llm`                                                                  | provider clients, prompt render, reply parse, validation, the `api_calls` audit row.                               |
+| `internal/market`                                                               | what the engine needs from outside — NSE, Yahoo, Google News, AMFI — behind `MarketSource`.                        |
+| `internal/news`                                                                 | the India wire the News page reads, and the analyser that links a story to a company.                              |
+| `internal/trend`                                                                | the short-term list and the evidence block `plan_trade_v1` reads.                                                  |
+| `internal/wire`                                                                 | the once-a-day wire read (`wire_read_v1`) every plan consumes.                                                     |
+| `internal/benchmark`                                                            | the long-term list: the Nifty 100 ranked by return.                                                                |
+| `internal/scan`, `internal/screen`, `internal/watchlist`                        | the watch scan, the turn test, and the waiting room the Book shows.                                                |
+| `internal/fundscan`, `internal/ipo`                                             | fund discovery, and one issue from application to listing.                                                         |
+| `internal/trades`                                                               | fills, the position projection and the cash ledger, in one transaction.                                            |
+| `internal/tape`                                                                 | the tape text a prompt reads: volume note, event age, path.                                                        |
+| `internal/db`                                                                   | the SQLite connection, the ordered migration list, and `migrations/` — the only migration tree.                    |
+| `internal/db/repo`                                                              | every query, one struct per table family — instruments, positions, watchlist, wire reads and suggestions included. |
+| `internal/models`                                                               | the value types every layer shares.                                                                                |
+| `internal/{ids,tstamp,schedule,httpx,proxyurl,validate,logging,config,secrets}` | shared leaves — see below.                                                                                         |
+| `internal/{auth,apikeys,notify,runs,housekeeping}`                              | the door, the bearer tokens, the push, the run record, the daily job.                                              |
+| `internal/{ledger,seed}`                                                        | the holdings read the Book shows, and a demo watchlist.                                                            |
+| `prompts/`                                                                      | prompt text by name (`decide_v1.md`, `plan_stock_v1.md`, …), embedded at build.                                    |
+| `web/src`                                                                       | the Vue app: `views/`, `components/`, `api.ts`, `format.ts`, `app.css`.                                            |
+| `docs/`                                                                         | the spec, configuration and deploy notes, reference, and `testing/flows.md`.                                       |
 
 `data/` (the SQLite file, `logs/`, the key) and `Temp/` (builds, a throwaway database, screenshots)
 are gitignored runtime trees; nothing in either is committed.
@@ -191,11 +191,11 @@ open a query of its own.
   (`Instruments.SweepUnusedGlances`), so no caller can half-do it.
 - **The repository has no opinions.** Sizing, ordering by meaning, prompt text and "should this be
   asked" stay in the domain; the method returns rows and takes arguments.
-- **The migration is in progress.** `internal/trend`, the whole settings path and the old
-  `internal/store` have no SQL left, and the bar and headline writes go through `repo.Bars` /
+- **The migration is in progress.** `internal/trend`, `internal/wire`, the whole settings path and
+  the old `internal/store` have no SQL left, and the bar and headline writes go through `repo.Bars` /
   `repo.News`. The rest still carries inline queries — `internal/api` has the most, then `engine`,
-  `trades`, `ipo`, `wire`, `news`, `auth` and `rules`. Move the query you are already touching, and add
-  no new one outside the package.
+  `trades`, `ipo`, `news`, `auth` and `rules`. Move the query you are already touching, and add no new
+  one outside the package.
 
 ### Go conventions this repo follows
 

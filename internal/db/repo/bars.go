@@ -75,6 +75,35 @@ func (b *Bars) UpsertAt(instrumentID, resolution string, bars []models.Bar) erro
 	return nil
 }
 
+// Latest is the newest daily close for one instrument.
+func (b *Bars) Latest(instrumentID string) (float64, bool) {
+	var close float64
+	err := b.db.QueryRow(
+		`SELECT close FROM bars WHERE instrument_id = ? AND resolution = 'daily'
+          ORDER BY ts DESC LIMIT 1`, instrumentID).Scan(&close)
+	return close, err == nil
+}
+
+// LastN is the newest limit daily bars, newest first.
+func (b *Bars) LastN(instrumentID string, limit int) ([]models.Bar, error) {
+	rows, err := b.db.Query(
+		`SELECT high, low, close FROM bars WHERE instrument_id = ? AND resolution = 'daily'
+          ORDER BY ts DESC LIMIT ?`, instrumentID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []models.Bar{}
+	for rows.Next() {
+		var bar models.Bar
+		if err := rows.Scan(&bar.High, &bar.Low, &bar.Close); err != nil {
+			return nil, err
+		}
+		out = append(out, bar)
+	}
+	return out, rows.Err()
+}
+
 // Series is one resolution as a plain series, oldest first.
 func (b *Bars) Series(instrumentID, resolution string, limit int) ([]models.Bar, error) {
 	rows, err := b.db.Query(
