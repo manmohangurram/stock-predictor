@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/llm/provider"
 	"stock-predictor/internal/rules"
@@ -155,53 +156,28 @@ func Run(d *Deps) (Read, error) {
 
 // Headlines is the seven-day wire, held and watched names first, deduped by title, capped at 50.
 func Headlines(pool *sql.DB, since time.Time, held, watched []string) ([]Headline, error) {
-	rows, err := pool.Query(
-		`SELECT id, title, COALESCE(publisher, ''), published_at, url
-           FROM news WHERE published_at >= ? ORDER BY published_at DESC`, tstamp.From(since))
+	all, err := repo.NewNews(pool).Since(since)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	linked := map[string]bool{}
-	syms := append(append([]string{}, held...), watched...)
-	if len(syms) > 0 {
-		placeholders := strings.TrimRight(strings.Repeat("?,", len(syms)), ",")
-		args := make([]any, 0, len(syms)+1)
-		args = append(args, tstamp.From(since))
-		for _, s := range syms {
-			args = append(args, s)
-		}
-		lrows, lerr := pool.Query(
-			`SELECT DISTINCT n.id FROM news n
-               JOIN news_links l ON l.news_id = n.id
-               JOIN instruments i ON i.id = l.instrument_id
-              WHERE n.published_at >= ? AND i.symbol IN (`+placeholders+`)`, args...)
-		if lerr == nil {
-			defer lrows.Close()
-			for lrows.Next() {
-				var id string
-				if lrows.Scan(&id) == nil {
-					linked[id] = true
-				}
-			}
-		}
+	linked, err := repo.NewNews(pool).LinkedIDs(since, append(append([]string{}, held...), watched...))
+	if err != nil {
+		linked = map[string]bool{}
 	}
 	var hot, rest []Headline
 	seen := map[string]bool{}
-	for rows.Next() {
-		var h Headline
-		if err := rows.Scan(&h.ID, &h.Title, &h.Publisher, &h.PublishedAt, &h.URL); err != nil {
-			return nil, err
-		}
+	for _, h := range all {
 		key := strings.ToLower(strings.TrimSpace(h.Title))
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
+		shadow := Headline{ID: h.ID, Title: h.Title, Publisher: h.Publisher,
+			PublishedAt: h.PublishedAt, URL: h.URL}
 		if linked[h.ID] {
-			hot = append(hot, h)
+			hot = append(hot, shadow)
 		} else {
-			rest = append(rest, h)
+			rest = append(rest, shadow)
 		}
 	}
 	out := append(hot, rest...)
@@ -282,14 +258,10 @@ func readArticle(d *Deps, h Headline, body, portfolio string, allowed map[string
 }
 
 func bookLines(pool *sql.DB) (held, watched []string, portfolio string, err error) {
-	rows, err := pool.Query(
-		`SELECT i.symbol, i.name, p.qty, p.avg_cost, i.id
-           FROM positions p JOIN instruments i ON i.id = p.instrument_id
-          WHERE p.state = 'open' ORDER BY p.qty * p.avg_cost DESC`)
+	open, err := repo.NewPositions(pool).Open()
 	if err != nil {
 		return nil, nil, "", err
 	}
-	defer rows.Close()
 	var total float64
 	type row struct {
 		symbol, name string
@@ -297,25 +269,12 @@ func bookLines(pool *sql.DB) (held, watched []string, portfolio string, err erro
 		id           string
 	}
 	var rs []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.symbol, &r.name, &r.qty, &r.avg, &r.id); err != nil {
-			return nil, nil, "", err
-		}
-		held = append(held, r.symbol)
-		rs = append(rs, r)
-		total += r.qty * r.avg
+	for _, h := range open {
+		held = append(held, h.Symbol)
+		rs = append(rs, row{symbol: h.Symbol, name: h.Name, qty: h.Qty, avg: h.AvgCost, id: h.InstrumentID})
+		total += h.Qty * h.AvgCost
 	}
-	wrows, err := pool.Query("SELECT symbol FROM watchlist ORDER BY added_at DESC")
-	if err == nil {
-		defer wrows.Close()
-		for wrows.Next() {
-			var s string
-			if wrows.Scan(&s) == nil {
-				watched = append(watched, s)
-			}
-		}
-	}
+	watched, _ = repo.NewWatchlist(pool).Symbols()
 	var b strings.Builder
 	if len(rs) == 0 {
 		b.WriteString("book is empty\n")
@@ -424,38 +383,26 @@ func rank(conf string) int {
 }
 
 func instrumentName(pool *sql.DB, symbol string) string {
-	var name string
-	if err := pool.QueryRow("SELECT name FROM instruments WHERE symbol = ?", symbol).Scan(&name); err == nil && name != "" {
+	if name, ok := repo.NewInstruments(pool).NameBySymbol(symbol); ok {
 		return name
 	}
 	return symbol
 }
 
 func lastClose(pool *sql.DB, instrumentID string) (float64, bool) {
-	var c float64
-	err := pool.QueryRow(
-		`SELECT close FROM bars WHERE instrument_id = ? AND resolution = 'daily'
-          ORDER BY ts DESC LIMIT 1`, instrumentID).Scan(&c)
-	return c, err == nil
+	return repo.NewBars(pool).Latest(instrumentID)
 }
 
 func atrPct(pool *sql.DB, instrumentID string) float64 {
-	rows, err := pool.Query(
-		`SELECT high, low, close FROM bars WHERE instrument_id = ? AND resolution = 'daily'
-          ORDER BY ts DESC LIMIT 15`, instrumentID)
+	bars, err := repo.NewBars(pool).LastN(instrumentID, 15)
 	if err != nil {
 		return 0
 	}
-	defer rows.Close()
 	var sum, closes float64
 	n := 0
-	for rows.Next() {
-		var hi, lo, c float64
-		if rows.Scan(&hi, &lo, &c) != nil {
-			continue
-		}
-		sum += hi - lo
-		closes += c
+	for _, b := range bars {
+		sum += b.High - b.Low
+		closes += b.Close
 		n++
 	}
 	if n == 0 || closes == 0 {

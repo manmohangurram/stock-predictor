@@ -19,6 +19,13 @@ func (r *Instruments) IDBySymbol(symbol string) (string, error) {
 	return id, err
 }
 
+func (r *Instruments) NameBySymbol(symbol string) (string, bool) {
+	var name string
+	err := r.db.QueryRow("SELECT name FROM instruments WHERE symbol = ?",
+		models.NormalizeSymbol(symbol)).Scan(&name)
+	return name, err == nil && name != ""
+}
+
 func (r *Instruments) NameByID(id string) (string, error) {
 	var name string
 	err := r.db.QueryRow("SELECT name FROM instruments WHERE id = ?", id).Scan(&name)
