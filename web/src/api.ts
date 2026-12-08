@@ -470,7 +470,7 @@ export interface WatchRow {
   state: "watching" | "turning" | "falling";
   fell_pct: number | null;
   sessions: number | null;
-  tape: number[];
+  tape: number[] | null;
   /** A short label for the lease, e.g. "5m". */
   lease: string;
   in_book: boolean;

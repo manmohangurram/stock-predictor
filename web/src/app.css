@@ -2452,6 +2452,16 @@ dialog,
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 24px;
 }
+/* The rendered prompt holds one fixed pane, at the height the raw panes use. */
+.cgrid > div:first-child {
+    height: 460px;
+    overflow: auto;
+}
+/* Opening the raw exchange replaces the rendered prompt instead of stacking under it, and closing
+   it brings the rendered prompt back. */
+.callparsed.raw-open .cgrid {
+    display: none;
+}
 .c-label {
     display: flex;
     align-items: center;
@@ -2611,7 +2621,7 @@ dialog,
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    max-height: 220px;
+    height: 460px;
     overflow: auto;
 }
 .ccopy {
