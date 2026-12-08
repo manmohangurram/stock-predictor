@@ -83,7 +83,8 @@ func (r *Instruments) SweepUnusedGlances() (int64, error) {
             AND i.archived_at IS NULL
             AND NOT EXISTS (SELECT 1 FROM signals   s WHERE s.instrument_id = i.id)
             AND NOT EXISTS (SELECT 1 FROM trades    t WHERE t.instrument_id = i.id)
-            AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.instrument_id = i.id)`)
+            AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.instrument_id = i.id)
+            AND NOT EXISTS (SELECT 1 FROM watchlist w WHERE w.symbol = i.symbol)`)
 	if err != nil {
 		return 0, err
 	}

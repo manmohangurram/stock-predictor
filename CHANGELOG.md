@@ -1,3 +1,33 @@
+## v1.9.1
+
+The name you click in the watchlist opens again.
+
+### Fixed
+
+- **A watched name answered "no instrument" when clicked.** The glance sweep that runs after a trade
+  plan deletes inactive instruments with no signal, trade or position — which is exactly what a
+  model-suggested or IPO-added name is, until something is bought. A watchlist row did not protect
+  one, so the instrument went and the row stayed; `/api/instruments/<symbol>/analysis` then answered
+  404 and the page showed nothing. The sweep now leaves any symbol a watchlist row still names.
+- **A row already orphaned repairs itself.** When the analysis page cannot find the instrument but a
+  watchlist row names the symbol, the inactive instrument is recreated from that row's name and
+  class and the page loads; the next poll fills its bars.
+- **A name supplied without its exchange still has a price.** The model and NSE's issue list name a
+  company without the market suffix — `INDIGOPNTS`, not `INDIGOPNTS.NS` — and every Yahoo read asked
+  for the bare name, so the 1d and 1w chart answered `chart: http status 404` and the poll stored no
+  bars. `models.ExchangeSymbol` adds `NS` for a bare stock ticker (a fund scheme code and a symbol
+  that already names an exchange are left alone), the market source uses it for every read, and the
+  watchlist and the issue list now store the exchange symbol rather than the bare one.
+
+### Changed
+
+- **One back control, and it goes back.** The instrument page had a link that guessed its
+  destination
+  — "Book" or "Archived" — from the record's state. It is now a single `AppBack` that says Back and
+  returns to the page the reader came from; a page opened with no history falls back to the book.
+
+---
+
 ## v1.9.0
 
 The monthly rotation writes the plan it meant to write, and every query in the app now lives in one

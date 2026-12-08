@@ -112,3 +112,28 @@ func TestThePoolGetsOneSetOfRepositories(t *testing.T) {
 		t.Fatal("Pool did not return the connection it was built on")
 	}
 }
+
+func TestASweepKeepsANameThatIsBeingWatched(t *testing.T) {
+	p := pool(t)
+	id, err := repo.NewInstruments(p).CreateStock("SPICEJET", "SPICEJET")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The watchlist row is what makes this a name the reader can still click.
+	if _, err := p.Exec(
+		`INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+         VALUES (?, 'SPICEJET', 'SPICEJET', 'stock', 'model', '2026-12-08T06:00:00Z',
+                 '2027-06-06T06:00:00Z', 'watching')`, ids.New()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.NewInstruments(p).SweepUnusedGlances(); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := p.QueryRow("SELECT COUNT(*) FROM instruments WHERE id = ?", id).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Fatal("the sweep deleted an instrument a watchlist row still names")
+	}
+}

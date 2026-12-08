@@ -20,6 +20,7 @@ import (
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/tape"
 	"stock-predictor/internal/trades"
+	"stock-predictor/internal/watchlist"
 	"stock-predictor/internal/wire"
 )
 
@@ -345,6 +346,11 @@ func instrumentDetail(c *gin.Context, st *AppState) {
 
 func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Analysis, error) {
 	detail, err := st.Repo.Instruments.DetailBySymbol(symbol)
+	if err == sql.ErrNoRows {
+		if watchlist.EnsureInstrument(st.Pool, symbol) == nil {
+			detail, err = st.Repo.Instruments.DetailBySymbol(symbol)
+		}
+	}
 	if err == sql.ErrNoRows {
 		return nil, notFound("no instrument " + symbol)
 	}
