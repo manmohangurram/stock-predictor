@@ -45,10 +45,10 @@ func (w *Watchlist) SetNote(symbol, note string) error {
 
 type WatchRecord struct {
 	ID, Symbol, Name, Class, AddedBy, AddedAt, LeaseUntil, State string
-	FellPct                                                    *float64
-	Sessions                                                   *int64
-	Tape                                                       string
-	InBook                                                     int64
+	FellPct                                                      *float64
+	Sessions                                                     *int64
+	Tape                                                         string
+	InBook                                                       int64
 }
 
 func (w *Watchlist) Insert(id, symbol, name, class, addedBy string, addedAt, leaseUntil time.Time) error {
