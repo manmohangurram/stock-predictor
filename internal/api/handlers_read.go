@@ -251,9 +251,8 @@ func analysisHandler(c *gin.Context, st *AppState) {
 // its span deserves.
 func chartHandler(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	var id, class string
-	if err := st.Pool.QueryRow(
-		"SELECT id, class FROM instruments WHERE symbol = ?", symbol).Scan(&id, &class); err != nil {
+	id, class, err := repo.NewInstruments(st.Pool).IDAndClassBySymbol(symbol)
+	if err != nil {
 		respondErr(c, notFound("no such instrument"))
 		return
 	}
@@ -346,29 +345,25 @@ func instrumentDetail(c *gin.Context, st *AppState) {
 }
 
 func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Analysis, error) {
-	var inst InstrumentRow
-	var targetProfit sql.NullFloat64
-	var active int64
-	var archived sql.NullString
-	err := st.Pool.QueryRow(
-		`SELECT id, symbol, class, name, currency, target_profit_pct, active, archived_at
-         FROM instruments WHERE symbol = ?`, symbol,
-	).Scan(&inst.ID, &inst.Symbol, &inst.Class, &inst.Name, &inst.Currency,
-		&targetProfit, &active, &archived)
+	detail, err := repo.NewInstruments(st.Pool).DetailBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return nil, notFound("no instrument " + symbol)
 	}
 	if err != nil {
 		return nil, internalErr(err)
 	}
+	inst := InstrumentRow{
+		ID: detail.ID, Symbol: detail.Symbol, Class: detail.Class, Name: detail.Name,
+		Currency: detail.Currency,
+	}
 	class, _ := models.ParseAssetClass(inst.Class)
 	inst.TimingNote = class.TimingNote()
 	// active is the book's flag; archived_at is the record of an archive. A watched name has an
 	// inactive instrument with no archive date, and is neither in the book nor archived.
-	inst.Active = active != 0
-	inst.Archived = archived.Valid
-	if targetProfit.Valid {
-		inst.TargetProfitPct = &targetProfit.Float64
+	inst.Active = detail.Active != 0
+	inst.Archived = detail.Archived.Valid
+	if detail.TargetProfit.Valid {
+		inst.TargetProfitPct = &detail.TargetProfit.Float64
 	}
 
 	bars, err := loadBarsFor(st.Pool, inst.ID, 400)
@@ -481,156 +476,80 @@ func trailingReturn(bars []models.Bar, days int) *float64 {
 }
 
 func loadBarsFor(pool *sql.DB, instrumentID string, limit int) ([]models.Bar, error) {
-	rows, err := pool.Query(
-		`SELECT ts, COALESCE(open, close), COALESCE(high, close), COALESCE(low, close), close,
-                COALESCE(volume, 0)
-         FROM bars WHERE instrument_id = ? ORDER BY ts DESC LIMIT ?`, instrumentID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	bars := []models.Bar{}
-	for rows.Next() {
-		var b models.Bar
-		if err := rows.Scan(&b.Ts, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
-			return nil, err
-		}
-		bars = append(bars, b)
-	}
-	for i, j := 0, len(bars)-1; i < j; i, j = i+1, j-1 {
-		bars[i], bars[j] = bars[j], bars[i]
-	}
-	return bars, rows.Err()
+	return repo.NewBars(pool).Stored(instrumentID, limit)
 }
 
 func loadHeadlines(pool *sql.DB, instrumentID string, limit int) ([]HeadlineRow, error) {
-	rows, err := pool.Query(
-		`SELECT id, title, publisher, published_at, url FROM news
-         WHERE instrument_id = ? ORDER BY published_at DESC LIMIT ?`, instrumentID, limit)
+	stored, err := repo.NewNews(pool).Headlines(instrumentID, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []HeadlineRow{}
-	for rows.Next() {
-		var h HeadlineRow
-		var publisher sql.NullString
-		if err := rows.Scan(&h.ID, &h.Title, &publisher, &h.PublishedAt, &h.URL); err != nil {
-			return nil, err
+	for _, h := range stored {
+		row := HeadlineRow{ID: h.ID, Title: h.Title, PublishedAt: h.PublishedAt, URL: h.URL}
+		if h.Publisher.Valid {
+			publisher := h.Publisher.String
+			row.Publisher = &publisher
 		}
-		if publisher.Valid {
-			h.Publisher = &publisher.String
-		}
-		out = append(out, h)
+		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func loadSignals(pool *sql.DB, mode models.Mode, status string) ([]SignalRow, error) {
 	return loadSignalPage(pool, mode, status, "", "", 50)
 }
 
-// The status filter the dashboard, the audit and the queue share.
-func signalPredicate(status string) string {
-	switch status {
-	case "everything":
-		return "1 = 1"
-	case "all":
-		return "s.action <> 'BLOCKED'"
-	case "approved":
-		return "s.action <> 'BLOCKED' AND s.status = 'approved'"
-	case "rejected":
-		return "s.action <> 'BLOCKED' AND s.status = 'rejected'"
-	}
-	return "s.action <> 'BLOCKED' AND s.status = 'pending'"
-}
-
 // A page of the queue, in creation order, starting below the cursor. The id is the tiebreak inside
 // one instant, so a plan whose legs share a timestamp still pages deterministically.
 func loadSignalPage(pool *sql.DB, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
-	predicate := signalPredicate(status)
-	args := []any{}
-	if cursorAt != "" && cursorID != "" {
-		predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
-		args = append(args, cursorAt, cursorAt, cursorID)
-	}
-	// The purse clause lands after the cursor in the SQL, so its argument is appended after it too.
-	modeClause := "s.mode IN ('long', 'trade')"
-	if mode != "all" {
-		modeClause = "s.mode = ?"
-		args = append(args, string(mode))
-	}
-	if limit <= 0 {
-		limit = 50
-	}
-	args = append(args, limit)
-	query := `SELECT s.id, i.symbol, i.name, i.class, s.action, s.qty, s.confidence, s.entry, s.stop,
-                s.target, s.valid_until, s.reason_json, s.created_at, s.status, s.status_reason,
-                s.filled_qty, s.filled_price, (SELECT p.id FROM signals p WHERE p.id = s.plan_id),
-                s.conversation_id, s.mode
-         FROM signals s JOIN instruments i ON i.id = s.instrument_id
-         WHERE ` + predicate + ` AND ` + modeClause + `
-         ORDER BY s.created_at DESC, s.id DESC LIMIT ?`
-	rows, err := pool.Query(query, args...)
+	stored, err := repo.NewSignals(pool).Page(mode, status, cursorAt, cursorID, limit)
 	if err != nil {
 		return nil, internalErr(err)
 	}
-	defer rows.Close()
 	out := []SignalRow{}
-	for rows.Next() {
-		var r SignalRow
-		var classRaw, action, createdAt, statusValue string
-		var qty, entry, stop, target, filledQty, filledPrice sql.NullFloat64
-		var confidence, validUntil, reasonJSON, statusReason sql.NullString
-		var planID sql.NullString
-		var conversationID sql.NullString
-		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &classRaw, &action, &qty, &confidence,
-			&entry, &stop, &target, &validUntil, &reasonJSON, &createdAt, &statusValue,
-			&statusReason, &filledQty, &filledPrice, &planID, &conversationID, &r.Mode); err != nil {
-			return nil, internalErr(err)
-		}
-		class, _ := models.ParseAssetClass(classRaw)
+	for _, q := range stored {
+		class, _ := models.ParseAssetClass(q.Class)
 		reason := map[string]any{}
-		if reasonJSON.Valid {
-			_ = json.Unmarshal([]byte(reasonJSON.String), &reason)
+		if q.ReasonJSON.Valid {
+			_ = json.Unmarshal([]byte(q.ReasonJSON.String), &reason)
 		}
-		r.Class = string(class)
-		r.Action = action
-		r.TimingNote = class.TimingNote()
-		r.CreatedAt = createdAt
-		r.Status = statusValue
-		if qty.Valid {
-			r.Qty = &qty.Float64
+		r := SignalRow{
+			ID: q.ID, Symbol: q.Symbol, Name: q.Name, Class: string(class), Action: q.Action,
+			TimingNote: class.TimingNote(), CreatedAt: q.CreatedAt, Status: q.Status, Mode: q.Mode,
 		}
-		if entry.Valid {
-			r.Entry = &entry.Float64
+		if q.Qty.Valid {
+			r.Qty = &q.Qty.Float64
 		}
-		if stop.Valid {
-			r.Stop = &stop.Float64
+		if q.Entry.Valid {
+			r.Entry = &q.Entry.Float64
 		}
-		if target.Valid {
-			r.Target = &target.Float64
+		if q.Stop.Valid {
+			r.Stop = &q.Stop.Float64
 		}
-		if filledQty.Valid {
-			r.FilledQty = &filledQty.Float64
+		if q.Target.Valid {
+			r.Target = &q.Target.Float64
 		}
-		if filledPrice.Valid {
-			r.FilledPrice = &filledPrice.Float64
+		if q.FilledQty.Valid {
+			r.FilledQty = &q.FilledQty.Float64
 		}
-		if confidence.Valid {
-			r.Confidence = &confidence.String
+		if q.FilledPrice.Valid {
+			r.FilledPrice = &q.FilledPrice.Float64
 		}
-		if validUntil.Valid {
-			r.ValidUntil = &validUntil.String
+		if q.Confidence.Valid {
+			r.Confidence = &q.Confidence.String
 		}
-		if statusReason.Valid {
-			r.StatusReason = &statusReason.String
+		if q.ValidUntil.Valid {
+			r.ValidUntil = &q.ValidUntil.String
 		}
-		if planID.Valid {
-			r.PlanID = &planID.String
+		if q.StatusReason.Valid {
+			r.StatusReason = &q.StatusReason.String
 		}
-		if conversationID.Valid {
-			r.ConversationID = &conversationID.String
+		if q.PlanID.Valid {
+			r.PlanID = &q.PlanID.String
+		}
+		if q.ConversationID.Valid {
+			r.ConversationID = &q.ConversationID.String
 		}
 		r.Reasons = []string{}
 		if list, ok := reason["reasons"].([]any); ok {
@@ -669,7 +588,7 @@ func loadSignalPage(pool *sql.DB, mode models.Mode, status, cursorAt, cursorID s
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // A page of the queue plus everything the page needs to draw it in one answer: the status counts
@@ -789,53 +708,19 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 
 // The status counts behind the tabs, for the purse filter the page is on.
 func decisionCounts(pool *sql.DB, mode models.Mode) (map[string]int64, error) {
-	modeClause := "1 = 1"
-	args := []any{}
-	if mode != "all" {
-		modeClause = "mode = ?"
-		args = append(args, string(mode))
-	}
-	var pending, approved, rejected int64
-	err := pool.QueryRow(`SELECT
-            COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0)
-         FROM signals WHERE action <> 'BLOCKED' AND `+modeClause, args...).
-		Scan(&pending, &approved, &rejected)
+	counts, err := repo.NewSignals(pool).Counts(mode)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]int64{"pending": pending, "approved": approved, "rejected": rejected}, nil
+	return map[string]int64{
+		"pending": counts.Pending, "approved": counts.Approved, "rejected": counts.Rejected,
+	}, nil
 }
 
 // What the pending queue would take out of its purse: each decision is one group, and its own
 // sells pay for its own buys before the purse is touched.
 func pendingNeeded(pool *sql.DB, mode models.Mode) (float64, error) {
-	modeClause := "1 = 1"
-	args := []any{}
-	if mode != "all" {
-		modeClause = "mode = ?"
-		args = append(args, string(mode))
-	}
-	var sum sql.NullFloat64
-	err := pool.QueryRow(`SELECT COALESCE(SUM(CASE WHEN net > 0 THEN net ELSE 0 END), 0) FROM (
-            SELECT COALESCE(plan_id, id) AS grp,
-                   SUM(CASE WHEN action = 'SELL' THEN -value ELSE value END) AS net
-            FROM (
-                SELECT id, plan_id, action,
-                       COALESCE(
-                           CASE WHEN reason_json IS NOT NULL AND json_valid(reason_json)
-                                THEN json_extract(reason_json, '$.amount') END,
-                           COALESCE(qty, 0) * COALESCE(entry, 0)) AS value
-                FROM signals
-                WHERE status = 'pending' AND action <> 'BLOCKED' AND `+modeClause+`
-            )
-            GROUP BY grp
-         )`, args...).Scan(&sum)
-	if err != nil {
-		return 0, err
-	}
-	return sum.Float64, nil
+	return repo.NewSignals(pool).PendingNeeded(mode)
 }
 
 func purses(pool *sql.DB) (map[string]float64, error) {
@@ -867,35 +752,20 @@ type ArchivedRow struct {
 }
 
 func archivedInstruments(c *gin.Context, st *AppState) {
-	rows, err := st.Pool.Query(
-		`SELECT i.id, i.symbol, i.name, i.class,
-                (SELECT COUNT(*) FROM trades t WHERE t.instrument_id = i.id) AS fills,
-                (SELECT COUNT(*) FROM signals s WHERE s.instrument_id = i.id) AS decisions,
-                (SELECT MAX(t.traded_at) FROM trades t WHERE t.instrument_id = i.id) AS last_fill,
-                (SELECT COALESCE(SUM(t.realised), 0) FROM trades t
-                  WHERE t.instrument_id = i.id AND t.side = 'sell') AS realised,
-                (SELECT COALESCE(SUM(CASE WHEN t.side = 'buy' THEN t.qty * t.price
-                                          ELSE -t.qty * t.price END), 0)
-                   FROM trades t WHERE t.instrument_id = i.id) AS net_invested
-         FROM instruments i
-         WHERE i.archived_at IS NOT NULL
-         ORDER BY COALESCE(last_fill, i.archived_at) DESC`)
+	stored, err := repo.NewInstruments(st.Pool).Archived()
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	defer rows.Close()
 	out := []ArchivedRow{}
-	for rows.Next() {
-		var r ArchivedRow
-		var last sql.NullString
-		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &r.Class, &r.Fills, &r.Decisions,
-			&last, &r.Realised, &r.NetInvested); err != nil {
-			respondErr(c, internalErr(err))
-			return
+	for _, a := range stored {
+		r := ArchivedRow{
+			ID: a.ID, Symbol: a.Symbol, Name: a.Name, Class: a.Class, Fills: a.Fills,
+			Decisions: a.Decisions, Realised: a.Realised, NetInvested: a.NetInvested,
 		}
-		if last.Valid {
-			r.LastFill = &last.String
+		if a.LastFill.Valid {
+			last := a.LastFill.String
+			r.LastFill = &last
 		}
 		out = append(out, r)
 	}

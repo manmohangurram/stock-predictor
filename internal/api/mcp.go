@@ -17,6 +17,7 @@ import (
 
 	"stock-predictor/internal/apikeys"
 	"stock-predictor/internal/auth"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/tstamp"
 )
@@ -129,14 +130,13 @@ func audited(st *AppState, key *apikeys.Key, tool string, args any, fn func() (j
 		status, errText = "error", err.Error()
 	}
 	raw, _ := json.Marshal(redact(args))
-	if _, aerr := st.Pool.Exec(
-		`INSERT INTO mcp_calls (id, ts, key_id, tool, args_json, status, error, ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		ids.New(), tstamp.Now(), key.ID, tool, string(raw), status, nullIfEmptyString(errText),
-		time.Since(started).Milliseconds(),
-	); aerr != nil {
+	calls := repo.NewMcpCalls(st.Pool)
+	if aerr := calls.Insert(repo.McpCallInsert{
+		ID: ids.New(), TS: tstamp.Now(), KeyID: key.ID, Tool: tool, ArgsJSON: string(raw),
+		Status: status, Error: nullIfEmptyString(errText), Millis: time.Since(started).Milliseconds(),
+	}); aerr != nil {
 		slog.Warn("mcp audit row failed", "tool", tool, "error", aerr)
-	} else if perr := pruneMcpCalls(st.Pool); perr != nil {
+	} else if perr := calls.Prune(mcpCallKeep - 1); perr != nil {
 		slog.Warn("mcp history prune failed", "error", perr)
 	}
 	if err != nil {

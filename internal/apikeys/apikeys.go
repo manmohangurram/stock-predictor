@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/tstamp"
 )
@@ -77,11 +78,10 @@ func New(pool *sql.DB, name string, scope Scope, days *int, now time.Time) (stri
 		ID: ids.New(), Name: clean, Scope: scope, Prefix: prefix,
 		CreatedAt: tstamp.From(now), ExpiresAt: expires,
 	}
-	if _, err := pool.Exec(
-		`INSERT INTO api_keys (id, name, scope, key_hash, prefix, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		key.ID, key.Name, string(key.Scope), hash, key.Prefix, key.CreatedAt, key.ExpiresAt,
-	); err != nil {
+	if err := repo.NewAPIKeys(pool).Insert(repo.APIKeyRow{
+		ID: key.ID, Name: key.Name, Scope: string(key.Scope), Prefix: key.Prefix,
+		CreatedAt: key.CreatedAt, ExpiresAt: nullString(key.ExpiresAt),
+	}, hash); err != nil {
 		return "", Key{}, err
 	}
 	return token, key, nil
@@ -93,25 +93,24 @@ func Verify(pool *sql.DB, token string, now time.Time) (*Key, error) {
 		return nil, ErrUnknown
 	}
 	sum := sha256.Sum256([]byte(token))
-	var k Key
-	var revoked, expires sql.NullString
-	err := pool.QueryRow(
-		`SELECT id, name, scope, prefix, created_at, expires_at, last_used_at, revoked_at
-           FROM api_keys WHERE key_hash = ?`, hex.EncodeToString(sum[:]),
-	).Scan(&k.ID, &k.Name, &k.Scope, &k.Prefix, &k.CreatedAt, &expires, &k.LastUsedAt, &revoked)
+	stored, err := repo.NewAPIKeys(pool).ByHash(hex.EncodeToString(sum[:]))
 	if err == sql.ErrNoRows {
 		return nil, ErrUnknown
 	}
 	if err != nil {
 		return nil, err
 	}
-	if revoked.Valid {
-		k.RevokedAt = &revoked.String
+	k := Key{
+		ID: stored.ID, Name: stored.Name, Scope: Scope(stored.Scope), Prefix: stored.Prefix,
+		CreatedAt: stored.CreatedAt, ExpiresAt: stringPtr(stored.ExpiresAt),
+		LastUsedAt: stringPtr(stored.LastUsedAt),
+	}
+	if stored.RevokedAt.Valid {
+		k.RevokedAt = &stored.RevokedAt.String
 		return &k, ErrRevoked
 	}
-	if expires.Valid {
-		k.ExpiresAt = &expires.String
-		if until, perr := time.Parse(time.RFC3339, expires.String); perr == nil && !now.Before(until) {
+	if stored.ExpiresAt.Valid {
+		if until, perr := time.Parse(time.RFC3339, stored.ExpiresAt.String); perr == nil && !now.Before(until) {
 			return &k, ErrExpired
 		}
 	}
@@ -126,43 +125,40 @@ func Touch(pool *sql.DB, key *Key, now time.Time) {
 			return
 		}
 	}
-	_, _ = pool.Exec("UPDATE api_keys SET last_used_at = ? WHERE id = ?", tstamp.From(now), key.ID)
+	_ = repo.NewAPIKeys(pool).Touch(key.ID, tstamp.From(now))
 }
 
 func List(pool *sql.DB) ([]Key, error) {
-	rows, err := pool.Query(
-		`SELECT id, name, scope, prefix, created_at, expires_at, last_used_at, revoked_at
-           FROM api_keys ORDER BY created_at DESC`)
+	stored, err := repo.NewAPIKeys(pool).List()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []Key{}
-	for rows.Next() {
-		var k Key
-		var expires, revoked sql.NullString
-		if err := rows.Scan(&k.ID, &k.Name, &k.Scope, &k.Prefix, &k.CreatedAt, &expires,
-			&k.LastUsedAt, &revoked); err != nil {
-			return nil, err
-		}
-		if expires.Valid {
-			k.ExpiresAt = &expires.String
-		}
-		if revoked.Valid {
-			k.RevokedAt = &revoked.String
-		}
-		out = append(out, k)
+	for _, k := range stored {
+		out = append(out, Key{
+			ID: k.ID, Name: k.Name, Scope: Scope(k.Scope), Prefix: k.Prefix, CreatedAt: k.CreatedAt,
+			ExpiresAt: stringPtr(k.ExpiresAt), LastUsedAt: stringPtr(k.LastUsedAt),
+			RevokedAt: stringPtr(k.RevokedAt),
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Revoke is a timestamp, never a delete: the audit trail keeps pointing at a key that is gone.
 func Revoke(pool *sql.DB, id string, now time.Time) (bool, error) {
-	res, err := pool.Exec(
-		"UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", tstamp.From(now), id)
-	if err != nil {
-		return false, err
+	return repo.NewAPIKeys(pool).Revoke(id, tstamp.From(now))
+}
+
+func nullString(s *string) sql.NullString {
+	if s == nil {
+		return sql.NullString{}
 	}
-	n, _ := res.RowsAffected()
-	return n > 0, nil
+	return sql.NullString{String: *s, Valid: true}
+}
+
+func stringPtr(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
+	}
+	return &s.String
 }

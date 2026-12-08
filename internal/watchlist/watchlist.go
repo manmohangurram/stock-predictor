@@ -14,7 +14,6 @@ import (
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/screen"
-	"stock-predictor/internal/tstamp"
 )
 
 // How long a name nobody acts on is kept.
@@ -80,8 +79,8 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 	var id string
 	var active int64
 	var archived sql.NullString
-	err := pool.QueryRow("SELECT id, active, archived_at FROM instruments WHERE symbol = ?", symbol).
-		Scan(&id, &active, &archived)
+	state, err := repo.NewInstruments(pool).StateBySymbol(symbol)
+	id, active, archived = state.ID, state.Active, state.Archived
 	switch {
 	case err == nil && active == 1 && !archived.Valid:
 		return Row{}, ErrActive
@@ -95,33 +94,24 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 			class = string(models.ClassStock)
 		}
 		id = ids.New()
-		if _, err := pool.Exec(
-			`INSERT INTO instruments (id, symbol, class, name, currency, active)
-             VALUES (?, ?, ?, ?, 'INR', 0)`, id, symbol, class, name); err != nil {
+		if err := repo.NewInstruments(pool).CreateInactive(id, symbol, class, name); err != nil {
 			return Row{}, err
 		}
 	case err != nil:
 		return Row{}, err
 	}
 
-	var watched string
-	err = pool.QueryRow("SELECT id FROM watchlist WHERE symbol = ?", symbol).Scan(&watched)
-	if err == nil {
+	if _, err := repo.NewWatchlist(pool).IDBySymbol(symbol); err == nil {
 		return Row{}, ErrWatched
-	}
-	if err != sql.ErrNoRows {
+	} else if err != sql.ErrNoRows {
 		return Row{}, err
 	}
-	var name, class string
-	if err := pool.QueryRow("SELECT name, class FROM instruments WHERE symbol = ?", symbol).
-		Scan(&name, &class); err != nil {
+	name, class, err := repo.NewInstruments(pool).NameAndClass(symbol)
+	if err != nil {
 		return Row{}, err
 	}
 	rowID := ids.New()
-	if _, err := pool.Exec(
-		`INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'watching')`,
-		rowID, symbol, name, class, by, tstamp.From(now), tstamp.From(now.Add(Lease))); err != nil {
+	if err := repo.NewWatchlist(pool).Insert(rowID, symbol, name, class, by, now, now.Add(Lease)); err != nil {
 		return Row{}, err
 	}
 	if m != nil {
@@ -145,11 +135,10 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 
 // Remove forgets a watched name. The inactive instrument stays: it is the price cache, not the row.
 func Remove(pool *sql.DB, id string) error {
-	res, err := pool.Exec("DELETE FROM watchlist WHERE id = ?", id)
+	n, err := repo.NewWatchlist(pool).RemoveID(id)
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
 	if n == 0 {
 		return fmt.Errorf("no watched name with that id")
 	}
@@ -158,47 +147,35 @@ func Remove(pool *sql.DB, id string) error {
 
 // List reads every watched row, newest first, with the tape decoded.
 func List(pool *sql.DB) ([]Row, error) {
-	rows, err := pool.Query(
-		`SELECT w.id, w.symbol, w.name, w.class, w.added_by, w.added_at, w.lease_until, w.state,
-                w.fell_pct, w.sessions, w.tape,
-                (SELECT COUNT(*) FROM instruments i
-                  WHERE i.symbol = w.symbol AND i.active = 1) AS in_book
-         FROM watchlist w ORDER BY w.added_at DESC`)
+	stored, err := repo.NewWatchlist(pool).List()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Row{}
-	for rows.Next() {
-		var r Row
-		var fell sql.NullFloat64
-		var sessions sql.NullInt64
-		var tape sql.NullString
-		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &r.Class, &r.AddedBy, &r.AddedAt,
-			&r.LeaseUntil, &r.State, &fell, &sessions, &tape, &r.InBook); err != nil {
-			return nil, err
+	out := make([]Row, 0, len(stored))
+	for _, r := range stored {
+		row := Row{
+			ID: r.ID, Symbol: r.Symbol, Name: r.Name, Class: r.Class, AddedBy: r.AddedBy,
+			AddedAt: r.AddedAt, LeaseUntil: r.LeaseUntil, State: r.State,
+			FellPct: r.FellPct, InBook: r.InBook > 0,
 		}
-		if fell.Valid {
-			r.FellPct = &fell.Float64
+		if r.Sessions != nil {
+			sessions := int(*r.Sessions)
+			row.Sessions = &sessions
 		}
-		if sessions.Valid {
-			v := int(sessions.Int64)
-			r.Sessions = &v
+		if r.Tape != "" {
+			_ = json.Unmarshal([]byte(r.Tape), &row.Tape)
 		}
-		if tape.Valid && tape.String != "" {
-			_ = json.Unmarshal([]byte(tape.String), &r.Tape)
-		}
-		r.Lease = leaseLabel(r.LeaseUntil)
-		out = append(out, r)
+		row.Lease = leaseLabel(r.LeaseUntil)
+		out = append(out, row)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RefreshMetrics recomputes a row's fall, sessions, tape and state from the stored bars. A name
 // without bars keeps whatever it had.
 func RefreshMetrics(pool *sql.DB, symbol string) error {
-	var id string
-	if err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id); err != nil {
+	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -218,10 +195,7 @@ func RefreshMetrics(pool *sql.DB, symbol string) error {
 // SetMetrics writes a row's numbers.
 func SetMetrics(pool *sql.DB, symbol string, m Metrics) error {
 	tape, _ := json.Marshal(m.Tape)
-	_, err := pool.Exec(
-		`UPDATE watchlist SET fell_pct = ?, sessions = ?, state = ?, tape = ? WHERE symbol = ?`,
-		m.Fell, m.Sessions, m.State, string(tape), symbol)
-	return err
+	return repo.NewWatchlist(pool).SetMetrics(symbol, m.Fell, int64(m.Sessions), m.State, string(tape))
 }
 
 // MeasureMetrics is the fall from the year's high, how long ago it was, the state a row shows and

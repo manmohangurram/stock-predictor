@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/llm/provider"
@@ -179,9 +180,7 @@ type resolved struct {
 // one must be found in the market before it is believed, so an invented ticker is dropped.
 func resolve(pool *sql.DB, client *http.Client, a Answer) (resolved, error) {
 	if symbol := models.NormalizeSymbol(a.Symbol); symbol != "" {
-		var id, name string
-		err := pool.QueryRow("SELECT id, name FROM instruments WHERE symbol = ?", symbol).
-			Scan(&id, &name)
+		id, name, err := repo.NewNewsInstruments(pool).SymbolAndName(symbol)
 		switch {
 		case err == nil:
 			return resolved{instrumentID: id, symbol: bare(symbol), name: name, tracked: true}, nil
@@ -222,22 +221,15 @@ type pendingRow struct {
 }
 
 func pending(pool *sql.DB, since string) ([]pendingRow, error) {
-	rows, err := pool.Query(
-		`SELECT id, title, published_at FROM news WHERE published_at > ?
-		  ORDER BY published_at LIMIT ?`, since, analyseBatch)
+	found, err := repo.NewNewsStories(pool).Pending(since, analyseBatch)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []pendingRow{}
-	for rows.Next() {
-		var r pendingRow
-		if err := rows.Scan(&r.ID, &r.Title, &r.PublishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	out := make([]pendingRow, len(found))
+	for i, r := range found {
+		out[i] = pendingRow{ID: r.ID, Title: r.Title, PublishedAt: r.PublishedAt}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func lines(rows []pendingRow) string {
@@ -251,22 +243,13 @@ func lines(rows []pendingRow) string {
 // book is the one-line summary of what the analyser must not suggest: what is already tracked. A fund
 // has no ticker to suggest, so only stocks are named.
 func book(pool *sql.DB) string {
-	rows, err := pool.Query(
-		`SELECT symbol FROM instruments WHERE active = 1 AND class = 'stock'
-		 UNION SELECT symbol FROM watchlist
-		   JOIN instruments i ON i.symbol = watchlist.symbol
-		  WHERE i.class = 'stock'
-		 ORDER BY symbol`)
+	symbols, err := repo.NewNewsInstruments(pool).TrackedStockSymbols()
 	if err != nil {
 		return "(unavailable)"
 	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err == nil {
-			out = append(out, bare(s))
-		}
+	out := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		out = append(out, bare(s))
 	}
 	if len(out) == 0 {
 		return "(nothing tracked yet)"

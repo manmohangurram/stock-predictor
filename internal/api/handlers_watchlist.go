@@ -80,8 +80,8 @@ func refreshWatchBars(pool *sql.DB, rt *rules.Runtime, symbol string) {
 	if err != nil || len(bars) == 0 {
 		return
 	}
-	var id string
-	if err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id); err != nil {
+	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	if err != nil {
 		return
 	}
 	if err := repo.NewBars(pool).Upsert(id, bars); err != nil {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/proxyurl"
 	"stock-predictor/internal/secrets"
 )
@@ -251,20 +252,8 @@ func SplitLegacyProxy(raw string) (string, *string, *string) {
 
 // One query per poll. Missing keys take their defaults, so an empty table is a working app.
 func LoadRuntime(pool *sql.DB) (Runtime, error) {
-	rows, err := pool.Query("SELECT key, value FROM settings")
+	m, err := repo.NewSettings(pool).All()
 	if err != nil {
-		return Runtime{}, err
-	}
-	defer rows.Close()
-	m := map[string]string{}
-	for rows.Next() {
-		var k, v string
-		if err := rows.Scan(&k, &v); err != nil {
-			return Runtime{}, err
-		}
-		m[k] = v
-	}
-	if err := rows.Err(); err != nil {
 		return Runtime{}, err
 	}
 	rt := RuntimeFromMap(m)

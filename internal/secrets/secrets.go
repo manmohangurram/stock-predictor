@@ -11,8 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
-	"stock-predictor/internal/tstamp"
+	"stock-predictor/internal/db/repo"
 
 	"golang.org/x/crypto/chacha20poly1305"
 )
@@ -140,34 +141,21 @@ func IsEncrypted(value string) bool {
 
 // Encrypt any secret still sitting in the clear. Idempotent; runs on every boot.
 func Migrate(db *sql.DB) (int, error) {
-	rows, err := db.Query("SELECT key, value FROM settings")
+	stored, err := repo.NewSettings(db).All()
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
-	type kv struct{ k, v string }
-	var pairs []kv
-	for rows.Next() {
-		var p kv
-		if err := rows.Scan(&p.k, &p.v); err != nil {
-			return 0, err
-		}
-		pairs = append(pairs, p)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
 	changed := 0
-	for _, p := range pairs {
-		secret := contains(SecretKeys, p.k)
-		if !secret || p.v == "" || IsEncrypted(p.v) {
+	for k, v := range stored {
+		secret := contains(SecretKeys, k)
+		if !secret || v == "" || IsEncrypted(v) {
 			continue
 		}
-		sealed, err := Encrypt(p.v)
+		sealed, err := Encrypt(v)
 		if err != nil {
 			return changed, err
 		}
-		if _, err := db.Exec("UPDATE settings SET value = ? WHERE key = ?", sealed, p.k); err != nil {
+		if err := repo.NewSettings(db).Update(k, sealed); err != nil {
 			return changed, err
 		}
 		changed++
@@ -177,17 +165,14 @@ func Migrate(db *sql.DB) (int, error) {
 
 // Read a secret, decrypting when needed. Old plaintext rows still work.
 func GetSecret(db *sql.DB, name string) (string, error) {
-	var value string
-	err := db.QueryRow("SELECT value FROM settings WHERE key = ?", name).Scan(&value)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
+	stored, err := repo.NewSettings(db).Get(name)
 	if err != nil {
 		return "", err
 	}
-	if value == "" {
+	if stored == nil || *stored == "" {
 		return "", nil
 	}
+	value := *stored
 	if !IsEncrypted(value) {
 		return value, nil
 	}
@@ -204,24 +189,19 @@ func PutSecret(db *sql.DB, name, plaintext string) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		name, sealed, tstamp.Now(),
-	)
-	return err
+	return repo.NewSettings(db).Put(name, sealed, time.Now())
 }
 
 // True when a value is stored for this key but cannot be opened — the SECRET_KEY changed.
 func Unreadable(db *sql.DB, name string) (bool, error) {
-	var value string
-	err := db.QueryRow("SELECT value FROM settings WHERE key = ?", name).Scan(&value)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
+	stored, err := repo.NewSettings(db).Get(name)
 	if err != nil {
 		return false, err
 	}
+	if stored == nil {
+		return false, nil
+	}
+	value := *stored
 	return IsEncrypted(value) && func() bool { _, ok := Decrypt(value); return !ok }(), nil
 }
 

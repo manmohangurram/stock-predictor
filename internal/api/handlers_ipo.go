@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ipo"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
@@ -235,8 +236,7 @@ func ipoErr(err error) error {
 }
 
 func syncedAt(pool *sql.DB) string {
-	var at sql.NullString
-	_ = pool.QueryRow("SELECT MAX(synced_at) FROM nse_ipos").Scan(&at)
+	at, _ := repo.NewNSEIssues(pool).SyncedAt()
 	if !at.Valid {
 		return ""
 	}

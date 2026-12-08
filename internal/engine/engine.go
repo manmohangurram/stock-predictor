@@ -14,7 +14,6 @@ import (
 	"stock-predictor/internal/benchmark"
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
-	"stock-predictor/internal/ids"
 	"stock-predictor/internal/ipo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
@@ -187,20 +186,15 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 
 // The whole tracked set, so one shared word cannot link a story to the wrong company.
 func newsTargets(pool *sql.DB) ([]news.Target, error) {
-	rows, err := pool.Query(`SELECT id, symbol, name FROM instruments`)
+	stored, err := repo.NewInstruments(pool).AllTargets()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []news.Target{}
-	for rows.Next() {
-		var t news.Target
-		if err := rows.Scan(&t.InstrumentID, &t.Symbol, &t.Name); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
+	out := make([]news.Target, len(stored))
+	for i, t := range stored {
+		out[i] = news.Target{InstrumentID: t.InstrumentID, Symbol: t.Symbol, Name: t.Name}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func namesInstrument(ids []string, want string) bool {
@@ -633,16 +627,12 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		if scope.IsTrade() {
 			moveMode = models.ModeTrade
 		}
-		var id string
-		err := deps.Pool.QueryRow(
-			`INSERT INTO signals (id, instrument_id, action, qty, entry, stop, target, valid_until,
-                reason_json, created_at, confidence, mode, kind, status, plan_id, conversation_id)
-             SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'plan', 'pending', ?, ?
-             FROM instruments WHERE symbol = ? RETURNING id`,
-			ids.New(), string(m.Action), m.Qty, m.Price, m.Stop, m.Target, tstamp.From(validUntil),
-			reasonJSON, tstamp.From(now), m.ConfidenceWord(), string(moveMode), planID, conversation,
-			m.Symbol,
-		).Scan(&id)
+		id, err := repo.NewSignals(deps.Pool).InsertPlanLeg(repo.PlanLeg{
+			Action: string(m.Action), Qty: m.Qty, Entry: m.Price, Stop: m.Stop, Target: m.Target,
+			ValidUntil: validUntil, ReasonJSON: reasonJSON, CreatedAt: now,
+			Confidence: m.ConfidenceWord(), Mode: string(moveMode), PlanID: planID,
+			Conversation: &conversation, Symbol: m.Symbol,
+		})
 		if err == sql.ErrNoRows {
 			why := fmt.Sprintf("%s is not in the book, so the plan cannot be stored", m.Symbol)
 			if err := recordPlanRefusal(deps.Pool, why, now, &conversation, scope); err != nil {
@@ -658,7 +648,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 		// The first leg is its own group: every later leg points at it, and so does it.
 		if planID == nil {
-			if _, err := deps.Pool.Exec("UPDATE signals SET plan_id = ? WHERE id = ?", id, id); err != nil {
+			if err := repo.NewSignals(deps.Pool).SetPlanID(id, id); err != nil {
 				return false, "", err
 			}
 			planID = &id
@@ -690,12 +680,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 // One live plan per purse: the newest trade plan retires the one it replaces, or the queue counts
 // the same cash twice and an older plan can be approved after a newer one already moved the book.
 func supersedePendingPlans(pool *sql.DB, keep string, now time.Time) error {
-	_, err := pool.Exec(
-		`UPDATE signals SET status = 'rejected', status_at = ?, status_reason = ?
-          WHERE status = 'pending' AND kind = 'plan' AND mode = ?
-            AND (plan_id IS NULL OR plan_id <> ?)`,
-		tstamp.From(now), "superseded by a newer plan", string(models.ModeTrade), keep)
-	return err
+	return repo.NewSignals(pool).SupersedePendingPlans(string(models.ModeTrade), keep, now)
 }
 
 // A refused plan is a decision too: it is recorded with the reason, so the ledger can say why
@@ -710,16 +695,10 @@ func recordPlanRefusal(pool *sql.DB, why string, now time.Time, conversationID *
 	if scope.IsFund() {
 		fund = 1
 	}
-	_, err := pool.Exec(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
-            created_at, mode, kind, status, conversation_id)
-         SELECT ?, id, 'BLOCKED', 0, 0, ?, ?, ?, ?, 'plan', 'pending', ?
-         FROM instruments WHERE (class = 'mutual_fund') = ? AND active = 1
-         ORDER BY id LIMIT 1`,
-		ids.New(), tstamp.From(now.Add(18*time.Hour)), reason, tstamp.From(now), string(mode),
-		conversationID, fund,
-	)
-	return err
+	return repo.NewSignals(pool).InsertPlanRefusal(repo.PlanRefusal{
+		ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now,
+		Mode: string(mode), Conversation: conversationID, Fund: fund,
+	})
 }
 
 // The stock plan on its own, for a manual run: the same call the poll makes, asked now.
@@ -746,51 +725,8 @@ func DecideOne(deps *EngineDeps, symbol string, now time.Time) (*string, error) 
 //
 // One SELL per open position, and none while one is already waiting to be approved.
 func ExpireTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
-	rows, err := pool.Query(
-		`SELECT p.instrument_id, i.symbol, i.name, p.qty,
-                (SELECT b.close FROM bars b WHERE b.instrument_id = p.instrument_id
-                 ORDER BY b.ts DESC LIMIT 1) AS close
-           FROM positions p
-           JOIN instruments i ON i.id = p.instrument_id
-          WHERE p.mode = 'trade' AND p.state = 'open'
-            AND EXISTS (
-                SELECT 1 FROM signals s
-                 WHERE s.instrument_id = p.instrument_id
-                   AND s.mode = 'trade' AND s.action = 'BUY'
-                   AND s.status = 'approved'
-                   AND s.valid_until IS NOT NULL
-                   AND s.valid_until <= ?)
-            AND NOT EXISTS (
-                SELECT 1 FROM signals s2
-                 WHERE s2.instrument_id = p.instrument_id
-                   AND s2.mode = 'trade' AND s2.action = 'SELL'
-                   AND s2.status = 'pending')`, tstamp.From(now),
-	)
+	items, err := repo.NewPositions(pool).TradeExpiries(now)
 	if err != nil {
-		return nil, err
-	}
-	type expired struct {
-		instrumentID string
-		symbol       string
-		name         string
-		qty          float64
-		close        *float64
-	}
-	items := []expired{}
-	for rows.Next() {
-		var e expired
-		var close sql.NullFloat64
-		if err := rows.Scan(&e.instrumentID, &e.symbol, &e.name, &e.qty, &close); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if close.Valid {
-			e.close = &close.Float64
-		}
-		items = append(items, e)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
@@ -801,18 +737,16 @@ func ExpireTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
 			"expired": true,
 		})
 		entry := 0.0
-		if e.close != nil {
-			entry = *e.close
+		if e.Close != nil {
+			entry = *e.Close
 		}
-		if _, err := pool.Exec(
-			`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
-                created_at, mode, kind, status)
-             VALUES (?, ?, 'SELL', ?, ?, ?, ?, ?, 'trade', 'expiry', 'pending')`,
-			ids.New(), e.instrumentID, e.qty, entry, tstamp.From(now.Add(18*time.Hour)), reason, tstamp.From(now),
-		); err != nil {
+		if err := repo.NewSignals(pool).InsertExpiry(repo.ExpirySignal{
+			InstrumentID: e.InstrumentID, Qty: e.Qty, Entry: entry,
+			ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now,
+		}); err != nil {
 			return out, err
 		}
-		out = append(out, fmt.Sprintf("%s · %.0f units — %s expired", e.symbol, e.qty, e.name))
+		out = append(out, fmt.Sprintf("%s · %.0f units — %s expired", e.Symbol, e.Qty, e.Name))
 	}
 	return out, nil
 }
@@ -909,27 +843,12 @@ func notifyPlan(deps *EngineDeps, scope llm.Scope, plan llm.Plan, planID *string
 }
 
 func instrumentName(pool *sql.DB, symbol string) (string, error) {
-	var name string
-	err := pool.QueryRow("SELECT name FROM instruments WHERE symbol = ?", symbol).Scan(&name)
-	return name, err
+	return repo.NewInstruments(pool).InstrumentName(symbol)
 }
 
 // The symbols that are mutual funds, so the plan's money can be counted per purse.
 func fundSymbols(pool *sql.DB) ([]string, error) {
-	rows, err := pool.Query("SELECT symbol FROM instruments WHERE class = 'mutual_fund'")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []string{}
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+	return repo.NewInstruments(pool).MutualFundSymbols()
 }
 
 // The fund plan's list: the active funds and their last two NAVs.
@@ -938,44 +857,27 @@ func candidatesForPlan(pool *sql.DB, currency string, scope llm.Scope) (string, 
 	if scope.IsFund() {
 		fund = 1
 	}
-	rows, err := pool.Query(
-		`SELECT i.symbol AS symbol, i.name AS name,
-                (SELECT b.close FROM bars b WHERE b.instrument_id = i.id
-                 ORDER BY b.ts DESC LIMIT 1) AS last,
-                (SELECT b.close FROM bars b WHERE b.instrument_id = i.id
-                 ORDER BY b.ts DESC LIMIT 1 OFFSET 1) AS prev
-         FROM instruments i
-         WHERE i.active = 1 AND (i.class = 'mutual_fund') = ?
-           AND NOT EXISTS (SELECT 1 FROM positions p
-                           WHERE p.instrument_id = i.id AND p.state = 'open')
-         ORDER BY i.symbol`, fund,
-	)
+	candidates, err := repo.NewInstruments(pool).FundCandidates(fund)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
 	out := ""
-	for rows.Next() {
-		var symbol, name string
-		var last, prev sql.NullFloat64
-		if err := rows.Scan(&symbol, &name, &last, &prev); err != nil {
-			return "", err
-		}
+	for _, c := range candidates {
 		// An instrument with no price yet cannot be judged, and a NULL close must not fail the
 		// whole list: one unpriced name would otherwise cancel the fund plan.
-		if !last.Valid || last.Float64 <= 0 {
+		if c.Last == nil || *c.Last <= 0 {
 			continue
 		}
 		change := "no prior close"
-		if prev.Valid && prev.Float64 > 0 {
-			change = fmt.Sprintf("%+.2f%% today", (last.Float64-prev.Float64)/prev.Float64*100)
+		if c.Prev != nil && *c.Prev > 0 {
+			change = fmt.Sprintf("%+.2f%% today", (*c.Last-*c.Prev)/(*c.Prev)*100)
 		}
-		out += fmt.Sprintf("%s %s at %.2f %s, %s\n", symbol, name, last.Float64, currency, change)
+		out += fmt.Sprintf("%s %s at %.2f %s, %s\n", c.Symbol, c.Name, *c.Last, currency, change)
 	}
 	if out == "" {
 		out = "nothing new on offer today — every name you would be shown is already held\n"
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 type gathered struct {
@@ -1157,26 +1059,7 @@ func loadDaily(deps *EngineDeps, instrument models.Instrument) ([]models.Bar, bo
 }
 
 func storedBars(pool *sql.DB, instrumentID string, limit int) ([]models.Bar, error) {
-	rows, err := pool.Query(
-		`SELECT ts, COALESCE(open, close), COALESCE(high, close), COALESCE(low, close), close,
-                COALESCE(volume, 0)
-         FROM bars WHERE instrument_id = ? ORDER BY ts DESC LIMIT ?`, instrumentID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []models.Bar{}
-	for rows.Next() {
-		var b models.Bar
-		if err := rows.Scan(&b.Ts, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, rows.Err()
+	return repo.NewBars(pool).Stored(instrumentID, limit)
 }
 
 // mergeTape folds today's tape into the daily series: replace today's candle when the daily fetch
@@ -1246,7 +1129,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		next := rules.TrailedStop(g.position.Stop, g.position.AvgCost, close, g.ind.ATR14)
 		if !samePtr(next, g.position.Stop) {
 			if next != nil {
-				if _, err := deps.Pool.Exec("UPDATE positions SET stop = ? WHERE id = ?", *next, g.position.ID); err != nil {
+				if err := repo.NewPositions(deps.Pool).SetStop(g.position.ID, *next); err != nil {
 					return err
 				}
 			}
@@ -1374,8 +1257,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	shortContext := shortCard(instrument, g.bars, g.tape, now)
 
 	// Why this call is being made, in words a person can read later in the audit trail.
-	var previousPrice sql.NullFloat64
-	_ = deps.Pool.QueryRow("SELECT last_price FROM llm_memos WHERE instrument_id = ?", instrument.ID).Scan(&previousPrice)
+	previousPrice, _ := repo.NewMemos(deps.Pool).LastPrice(instrument.ID)
 	var gateReason *string
 	switch {
 	case deps.Force:
@@ -1629,7 +1511,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 				stopRound(prev.Target) == stopRound(r.target)
 			if sameShape {
 				if prev.Entry != nil && math.Abs(*prev.Entry-r.entry) >= 0.005 {
-					if _, err := deps.Pool.Exec("UPDATE signals SET entry = ? WHERE id = ?", r.entry, prev.ID); err != nil {
+					if err := repo.NewSignals(deps.Pool).SetEntry(prev.ID, r.entry); err != nil {
 						return err
 					}
 				}
@@ -1719,29 +1601,22 @@ func fromProposal(candidate models.Candidate, p *llm.Proposal, fallbackUntil str
 }
 
 func loadInstruments(pool *sql.DB) ([]models.Instrument, error) {
-	rows, err := pool.Query(
-		"SELECT id, symbol, class, name, currency, active FROM instruments WHERE active = 1 ORDER BY id")
+	rows, err := repo.NewInstruments(pool).Active()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []models.Instrument{}
-	for rows.Next() {
-		var i models.Instrument
-		var classRaw string
-		var active int64
-		if err := rows.Scan(&i.ID, &i.Symbol, &classRaw, &i.Name, &i.Currency, &active); err != nil {
-			return nil, err
-		}
-		class, err := models.ParseAssetClass(classRaw)
+	for _, row := range rows {
+		class, err := models.ParseAssetClass(row.Class)
 		if err != nil {
 			return nil, err
 		}
-		i.Class = class
-		i.Active = active != 0
-		out = append(out, i)
+		out = append(out, models.Instrument{
+			ID: row.ID, Symbol: row.Symbol, Class: class, Name: row.Name,
+			Currency: row.Currency, Active: row.Active,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Cap a candidate's size to the pot's limits, or drop it if nothing usable is left.
@@ -1772,80 +1647,43 @@ func clampToLimits(c models.Candidate, limits rules.Limits, pot, exposure float6
 }
 
 func loadExposure(pool *sql.DB, instrumentID string) (float64, error) {
-	var sum sql.NullFloat64
-	err := pool.QueryRow(
-		`SELECT SUM(qty * avg_cost) FROM positions
-         WHERE instrument_id = ? AND mode = 'long' AND state <> 'closed'`, instrumentID,
-	).Scan(&sum)
-	return sum.Float64, err
+	return repo.NewPositions(pool).LongExposure(instrumentID)
 }
 
 func loadTargetProfit(pool *sql.DB, instrumentID string) (*float64, error) {
-	var v sql.NullFloat64
-	err := pool.QueryRow("SELECT target_profit_pct FROM instruments WHERE id = ?", instrumentID).Scan(&v)
-	if err == sql.ErrNoRows || !v.Valid {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &v.Float64, nil
+	return repo.NewInstruments(pool).TargetProfitPct(instrumentID)
 }
 
 func loadPosition(pool *sql.DB, instrumentID string) (*models.Position, error) {
-	var p models.Position
-	var stop, target sql.NullFloat64
-	err := pool.QueryRow(
-		`SELECT id, instrument_id, qty, avg_cost, stop, target, state FROM positions
-         WHERE instrument_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, instrumentID,
-	).Scan(&p.ID, &p.InstrumentID, &p.Qty, &p.AvgCost, &stop, &target, &p.State)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if stop.Valid {
-		p.Stop = &stop.Float64
-	}
-	if target.Valid {
-		p.Target = &target.Float64
-	}
-	return &p, nil
+	return repo.NewPositions(pool).OpenFor(instrumentID)
 }
 
 // Refresh the entry on the last signal when it is still a live model decision. Returns false
 // when the stored signal was rules-only, has expired, or the price left the band.
 func reuseModelSignal(pool *sql.DB, instrumentID string, price, atr float64, now time.Time) (bool, error) {
-	var id string
-	var entry sql.NullFloat64
-	var validUntil, reasonJSON sql.NullString
-	err := pool.QueryRow(
-		`SELECT id, entry, valid_until, reason_json FROM signals
-         WHERE instrument_id = ? AND action <> 'BLOCKED' ORDER BY id DESC LIMIT 1`, instrumentID,
-	).Scan(&id, &entry, &validUntil, &reasonJSON)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
+	m, ok, err := repo.NewSignals(pool).LastForReuse(instrumentID)
 	if err != nil {
 		return false, err
 	}
+	if !ok {
+		return false, nil
+	}
 	fromModel := false
-	if reasonJSON.Valid {
+	if m.ReasonJSON.Valid {
 		var v map[string]any
-		if json.Unmarshal([]byte(reasonJSON.String), &v) == nil {
+		if json.Unmarshal([]byte(m.ReasonJSON.String), &v) == nil {
 			_, fromModel = v["rationale"]
 		}
 	}
 	stillValid := false
-	if validUntil.Valid {
-		if d, err := time.Parse(time.RFC3339, validUntil.String); err == nil && d.After(now) {
+	if m.ValidUntil.Valid {
+		if d, err := time.Parse(time.RFC3339, m.ValidUntil.String); err == nil && d.After(now) {
 			stillValid = true
 		}
 	}
-	insideBand := entry.Valid && math.Abs(price-entry.Float64) <= math.Max(math.Abs(atr), 1e-9)
+	insideBand := m.Entry.Valid && math.Abs(price-m.Entry.Float64) <= math.Max(math.Abs(atr), 1e-9)
 	if fromModel && stillValid && insideBand {
-		_, err := pool.Exec("UPDATE signals SET entry = ? WHERE id = ?", price, id)
+		err := repo.NewSignals(pool).SetEntry(m.ID, price)
 		return err == nil, err
 	}
 	return false, nil
@@ -1868,41 +1706,25 @@ type lastSignal struct {
 }
 
 func latestSignal(pool *sql.DB, instrumentID string) (*lastSignal, error) {
-	var s lastSignal
-	var entry, stop, target sql.NullFloat64
-	err := pool.QueryRow(
-		`SELECT id, action, entry, stop, target FROM signals
-         WHERE instrument_id = ? ORDER BY id DESC LIMIT 1`, instrumentID,
-	).Scan(&s.ID, &s.Action, &entry, &stop, &target)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
+	row, ok, err := repo.NewSignals(pool).Latest(instrumentID)
 	if err != nil {
 		return nil, err
 	}
-	if entry.Valid {
-		s.Entry = &entry.Float64
+	if !ok {
+		return nil, nil
 	}
-	if stop.Valid {
-		s.Stop = &stop.Float64
-	}
-	if target.Valid {
-		s.Target = &target.Float64
-	}
-	return &s, nil
+	return &lastSignal{
+		ID: row.ID, Action: row.Action, Entry: row.Entry, Stop: row.Stop, Target: row.Target,
+	}, nil
 }
 
 func insertSignal(pool *sql.DB, instrumentID string, r resolved, now time.Time, conversationID *string) (string, error) {
 	reason := mustJSON(map[string]any{"reasons": r.reasons, "rationale": r.rationale})
-	var id string
-	err := pool.QueryRow(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, stop, target, valid_until,
-            reason_json, created_at, confidence, conversation_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-		ids.New(), instrumentID, string(r.action), r.qty, r.entry, r.stop, r.target, r.validUntil,
-		reason, tstamp.From(now), r.confidence, conversationID,
-	).Scan(&id)
-	return id, err
+	return repo.NewSignals(pool).Insert(repo.SignalInsert{
+		InstrumentID: instrumentID, Action: string(r.action), Qty: r.qty, Entry: r.entry,
+		Stop: r.stop, Target: r.target, ValidUntil: r.validUntil, ReasonJSON: reason,
+		CreatedAt: now, Confidence: r.confidence, Conversation: conversationID,
+	})
 }
 
 func recordBlocked(pool *sql.DB, instrument models.Instrument, r resolved, available float64, now time.Time, conversationID *string) error {
@@ -1911,14 +1733,11 @@ func recordBlocked(pool *sql.DB, instrument models.Instrument, r resolved, avail
 		"blocked": "insufficient_cash", "cost": cost, "available": available,
 		"shortfall": cost - available, "reasons": r.reasons,
 	})
-	_, err := pool.Exec(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, stop, target, valid_until,
-            reason_json, created_at, conversation_id)
-         VALUES (?, ?, 'BLOCKED', ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ids.New(), instrument.ID, r.qty, r.entry, r.stop, r.target, r.validUntil, reason,
-		tstamp.From(now), conversationID,
-	)
-	return err
+	return repo.NewSignals(pool).InsertBlocked(repo.BlockedSignal{
+		InstrumentID: instrument.ID, Qty: r.qty, Entry: r.entry, Stop: r.stop,
+		Target: r.target, ValidUntil: r.validUntil, ReasonJSON: reason,
+		CreatedAt: now, Conversation: conversationID,
+	})
 }
 
 // A proposal the validator refused: recorded as not-actionable with the reason the model was
@@ -1932,14 +1751,11 @@ func recordRefused(pool *sql.DB, instrument models.Instrument, p *llm.Proposal, 
 			"stop": p.Stop, "target": p.Target, "rationale": p.Rationale,
 		},
 	})
-	_, err := pool.Exec(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, stop, target, valid_until,
-            reason_json, created_at, confidence, conversation_id)
-         VALUES (?, ?, 'BLOCKED', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ids.New(), instrument.ID, p.Qty, p.Entry, p.Stop, p.Target, p.ValidUntil, reason,
-		tstamp.From(now), string(p.Confidence), conversationID,
-	)
-	return err
+	return repo.NewSignals(pool).InsertRefused(repo.RefusedSignal{
+		InstrumentID: instrument.ID, Qty: p.Qty, Entry: p.Entry, Stop: p.Stop,
+		Target: p.Target, ValidUntil: p.ValidUntil, ReasonJSON: reason,
+		CreatedAt: now, Confidence: string(p.Confidence), Conversation: conversationID,
+	})
 }
 
 // 15-minute tape, oldest first, timestamps in IST.
@@ -2030,8 +1846,8 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 		if !schedule.IPOSlotDue(now) {
 			// The slot gates the daily refresh, not the first one: an empty cache leaves search
 			// with nothing to answer from.
-			var cached int
-			if err := deps.Pool.QueryRow("SELECT COUNT(*) FROM nse_ipos").Scan(&cached); err != nil {
+			cached, err := repo.NewNSEIssues(deps.Pool).Count()
+			if err != nil {
 				return false, "", err
 			}
 			if cached > 0 {
@@ -2180,64 +1996,50 @@ func FormatBook(rows []llm.HoldingLine, current string) string {
 }
 
 func loadRecentTrades(pool *sql.DB, instrumentID string, now time.Time) (string, error) {
-	cutoff := tstamp.From(now.AddDate(0, 0, -7))
-	rows, err := pool.Query(
-		`SELECT qty, avg_cost, opened_at, state FROM positions
-         WHERE instrument_id = ? AND opened_at >= ? ORDER BY opened_at DESC`, instrumentID, cutoff,
-	)
+	entries, err := repo.NewPositions(pool).RecentSince(instrumentID, now.AddDate(0, 0, -7))
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
 	parts := []string{}
-	for rows.Next() {
-		var qty, cost float64
-		var at, state string
-		if err := rows.Scan(&qty, &cost, &at, &state); err != nil {
-			return "", err
-		}
+	for _, e := range entries {
+		at := e.OpenedAt
 		if len(at) > 10 {
 			at = at[:10]
 		}
-		parts = append(parts, fmt.Sprintf("%s BUY %.3f @ %.2f (%s)", at, qty, cost, state))
+		parts = append(parts, fmt.Sprintf("%s BUY %.3f @ %.2f (%s)", at, e.Qty, e.AvgCost, e.State))
 	}
 	if len(parts) == 0 {
 		return "none in the last 7 days", nil
 	}
-	return join(parts, "; "), rows.Err()
+	return join(parts, "; "), nil
 }
 
 func loadLastDecision(pool *sql.DB, instrumentID string) (string, error) {
-	var action, at string
-	var entry sql.NullFloat64
-	var reason sql.NullString
-	err := pool.QueryRow(
-		`SELECT action, entry, created_at, reason_json FROM signals
-         WHERE instrument_id = ? ORDER BY id DESC LIMIT 1`, instrumentID,
-	).Scan(&action, &entry, &at, &reason)
-	if err == sql.ErrNoRows {
-		return "none", nil
-	}
+	d, ok, err := repo.NewSignals(pool).LastDecision(instrumentID)
 	if err != nil {
 		return "", err
 	}
+	if !ok {
+		return "none", nil
+	}
 	rationale := "rules only"
-	if reason.Valid {
+	if d.ReasonJSON.Valid {
 		var v map[string]any
-		if json.Unmarshal([]byte(reason.String), &v) == nil {
+		if json.Unmarshal([]byte(d.ReasonJSON.String), &v) == nil {
 			if s, ok := v["rationale"].(string); ok && s != "" {
 				rationale = s
 			}
 		}
 	}
+	at := d.CreatedAt
 	if len(at) > 10 {
 		at = at[:10]
 	}
 	entryText := "-"
-	if entry.Valid {
-		entryText = fmt.Sprintf("%.2f", entry.Float64)
+	if d.Entry.Valid {
+		entryText = fmt.Sprintf("%.2f", d.Entry.Float64)
 	}
-	return fmt.Sprintf("%s %s @ %s — %s", at, action, entryText, rationale), nil
+	return fmt.Sprintf("%s %s @ %s — %s", at, d.Action, entryText, rationale), nil
 }
 
 // The short-horizon card: computed from the daily bars and today's tape we already hold.
@@ -2287,37 +2089,23 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 	if deps.Market == nil {
 		return
 	}
-	rows, err := deps.Pool.Query(
-		`SELECT i.id, i.symbol FROM positions p JOIN instruments i ON i.id = p.instrument_id
-         WHERE p.state = 'open' AND p.mode = ? AND i.active = 1 AND i.class = 'stock'`, string(mode))
+	list, err := repo.NewPositions(deps.Pool).HeldActiveStocks(string(mode))
 	if err != nil {
 		slog.Warn("book refresh skipped", "error", err)
 		return
 	}
-	type held struct{ id, symbol string }
-	list := []held{}
-	for rows.Next() {
-		var h held
-		if err := rows.Scan(&h.id, &h.symbol); err != nil {
-			rows.Close()
-			slog.Warn("book refresh skipped", "error", err)
-			return
-		}
-		list = append(list, h)
-	}
-	rows.Close()
 	for _, h := range list {
-		bars, err := deps.Market.Bars(h.symbol)
+		bars, err := deps.Market.Bars(h.Symbol)
 		if err != nil {
-			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
+			slog.Debug("book refresh refused", "symbol", h.Symbol, "error", err)
 			continue
 		}
-		if err := repo.NewBars(deps.Pool).Upsert(h.id, bars); err != nil {
-			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
+		if err := repo.NewBars(deps.Pool).Upsert(h.ID, bars); err != nil {
+			slog.Debug("book refresh refused", "symbol", h.Symbol, "error", err)
 			continue
 		}
-		news, _ := deps.Market.News(h.symbol)
-		_ = repo.NewNews(deps.Pool).Store(h.id, news)
+		news, _ := deps.Market.News(h.Symbol)
+		_ = repo.NewNews(deps.Pool).Store(h.ID, news)
 	}
 }
 
@@ -2430,28 +2218,7 @@ func addHeldQuotes(pool *sql.DB, book []llm.HoldingLine, quotes map[string]llm.Q
 }
 
 func dailyBySymbol(pool *sql.DB, symbol string) ([]models.Bar, error) {
-	rows, err := pool.Query(
-		`SELECT b.ts, COALESCE(b.open, b.close), COALESCE(b.high, b.close),
-		        COALESCE(b.low, b.close), b.close, COALESCE(b.volume, 0)
-		   FROM bars b JOIN instruments i ON i.id = b.instrument_id
-		  WHERE i.symbol = ? AND (b.resolution = 'daily' OR b.resolution IS NULL)
-		  ORDER BY b.ts DESC LIMIT 200`, symbol)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []models.Bar{}
-	for rows.Next() {
-		var b models.Bar
-		if err := rows.Scan(&b.Ts, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, rows.Err()
+	return repo.NewBars(pool).DailyBySymbol(symbol)
 }
 
 // The number a limit order is placed at: the quote plus a small allowance, so it fills
@@ -2557,36 +2324,18 @@ func capLine(available float64, paused bool, currency string) string {
 }
 
 func loadHoldings(pool *sql.DB, mode models.Mode) ([]llm.HoldingLine, error) {
-	rows, err := pool.Query(
-		`SELECT i.symbol, i.name, p.qty, p.avg_cost, p.stop, p.target,
-                (SELECT b.close FROM bars b WHERE b.instrument_id = p.instrument_id
-                 ORDER BY b.ts DESC LIMIT 1) AS ltp
-         FROM positions p JOIN instruments i ON i.id = p.instrument_id
-         WHERE p.state = 'open' AND p.mode = ?`, string(mode),
-	)
+	rows, err := repo.NewPositions(pool).HoldingLines(string(mode))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []llm.HoldingLine{}
-	for rows.Next() {
-		var h llm.HoldingLine
-		var stop, target, ltp sql.NullFloat64
-		if err := rows.Scan(&h.Symbol, &h.Name, &h.Qty, &h.AvgCost, &stop, &target, &ltp); err != nil {
-			return nil, err
-		}
-		if stop.Valid {
-			h.Stop = &stop.Float64
-		}
-		if target.Valid {
-			h.Target = &target.Float64
-		}
-		if ltp.Valid {
-			h.LTP = &ltp.Float64
-		}
-		out = append(out, h)
+	for _, h := range rows {
+		out = append(out, llm.HoldingLine{
+			Symbol: h.Symbol, Name: h.Name, Qty: h.Qty, AvgCost: h.AvgCost,
+			Stop: h.Stop, Target: h.Target, LTP: h.LTP,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Ask for a swap when a buy is right but the cash is not there.
@@ -2673,31 +2422,22 @@ func rotateForCash(deps *EngineDeps, instrument models.Instrument, candidate mod
 	if sell.Why != nil {
 		why = *sell.Why
 	}
-	var sellID string
-	err = deps.Pool.QueryRow(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
-            created_at, confidence, mode, kind, status)
-         SELECT ?, id, 'SELL', ?, ?, ?, ?, ?, ?, 'long', 'rotation', 'pending'
-         FROM instruments WHERE symbol = ? RETURNING id`,
-		sell.Qty, sell.Price, validUntil,
-		mustJSON(map[string]any{"reasons": []string{why}}),
-		tstamp.From(now), sell.Confidence, ids.New(), sell.Symbol,
-	).Scan(&sellID)
+	sellID, err := repo.NewSignals(deps.Pool).InsertRotationSell(repo.RotationSell{
+		Qty: sell.Qty, Price: sell.Price, ValidUntil: validUntil,
+		ReasonJSON: mustJSON(map[string]any{"reasons": []string{why}}),
+		CreatedAt:  now, Confidence: sell.Confidence, Symbol: sell.Symbol,
+	})
 	if err != nil {
 		return nil, err
 	}
-	var buyID string
-	err = deps.Pool.QueryRow(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, stop, target, valid_until,
-            reason_json, created_at, confidence, mode, kind, status, pair_id)
-         SELECT ?, id, 'BUY', ?, ?, ?, ?, ?, ?, ?, ?, 'long', 'rotation', 'pending', ?
-         FROM instruments WHERE symbol = ? RETURNING id`,
-		buy.Qty, buy.Price, buy.Stop, buy.Target, validUntil,
-		mustJSON(map[string]any{
+	buyID, err := repo.NewSignals(deps.Pool).InsertRotationBuy(repo.RotationBuy{
+		Qty: buy.Qty, Price: buy.Price, Stop: buy.Stop, Target: buy.Target,
+		ValidUntil: validUntil,
+		ReasonJSON: mustJSON(map[string]any{
 			"reasons": []string{}, "rationale": buy.Rationale, "paired_with": sell.Symbol,
 		}),
-		tstamp.From(now), buy.Confidence, sellID, ids.New(), buy.Symbol,
-	).Scan(&buyID)
+		CreatedAt: now, Confidence: buy.Confidence, PairID: sellID, Symbol: buy.Symbol,
+	})
 	if err != nil {
 		return nil, err
 	}

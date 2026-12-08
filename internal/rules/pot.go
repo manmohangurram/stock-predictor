@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
-	"stock-predictor/internal/tstamp"
 )
 
 // The month boundary of a pot.
@@ -53,21 +53,19 @@ func EnsureMonth(pool *sql.DB, mode models.Mode, bucket string, allowance float6
 	month := ISTMonth(now)
 	gKey := grantedKey(mode, bucket)
 
-	var seen string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", monthKey(mode, bucket)).Scan(&seen)
-	found := err == nil
-	if err != nil && err != sql.ErrNoRows {
+	seen, err := repo.NewSettings(pool).Get(monthKey(mode, bucket))
+	if err != nil {
 		return MonthReport{}, err
 	}
+	found := seen != nil
 	var granted float64
-	var gv string
-	if err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", gKey).Scan(&gv); err == nil {
-		if f, perr := strconv.ParseFloat(strings.TrimSpace(gv), 64); perr == nil {
+	if gv, err := repo.NewSettings(pool).Get(gKey); err == nil && gv != nil {
+		if f, perr := strconv.ParseFloat(strings.TrimSpace(*gv), 64); perr == nil {
 			granted = f
 		}
 	}
 
-	sameMonth := found && seen == month
+	sameMonth := found && *seen == month
 	if sameMonth && math.Abs(granted-allowance) < 1e-9 {
 		return MonthReport{Month: month, Expired: 0, Granted: 0}, nil
 	}
@@ -85,45 +83,27 @@ func EnsureMonth(pool *sql.DB, mode models.Mode, bucket string, allowance float6
 		delta = allowance - granted
 	}
 
-	tx, err := pool.Begin()
-	if err != nil {
-		return MonthReport{}, fmt.Errorf("begin the month reset: %w", err)
-	}
-	defer tx.Rollback()
-	stamp := tstamp.From(now)
+	entries := []repo.CashEntry{}
 	if expired > 0.0 {
-		if _, err := tx.Exec(
-			"INSERT INTO cash_ledger (ts, kind, amount, ref, mode, bucket) VALUES (?, ?, ?, ?, ?, ?)",
-			stamp, string(CashExpiry), -expired, fmt.Sprintf("unspent allowance expired %s", month),
-			string(mode), bucket,
-		); err != nil {
-			return MonthReport{}, err
-		}
+		entries = append(entries, repo.CashEntry{
+			Kind: string(CashExpiry), Amount: -expired,
+			Ref: fmt.Sprintf("unspent allowance expired %s", month), Mode: string(mode), Bucket: bucket,
+		})
 	}
 	if math.Abs(delta) > 1e-9 {
 		ref := fmt.Sprintf("allowance %s", month)
 		if sameMonth {
 			ref = fmt.Sprintf("allowance changed to %v", allowance)
 		}
-		if _, err := tx.Exec(
-			"INSERT INTO cash_ledger (ts, kind, amount, ref, mode, bucket) VALUES (?, ?, ?, ?, ?, ?)",
-			stamp, string(CashBudget), delta, ref, string(mode), bucket,
-		); err != nil {
-			return MonthReport{}, err
-		}
+		entries = append(entries, repo.CashEntry{
+			Kind: string(CashBudget), Amount: delta, Ref: ref, Mode: string(mode), Bucket: bucket,
+		})
 	}
-	for _, kv := range [][2]string{
-		{monthKey(mode, bucket), month},
-		{gKey, TrimNumber(allowance)},
-	} {
-		if _, err := tx.Exec(
-			"INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-			kv[0], kv[1], stamp,
-		); err != nil {
-			return MonthReport{}, err
-		}
+	markers := []repo.SettingKV{
+		{Key: monthKey(mode, bucket), Value: month},
+		{Key: gKey, Value: TrimNumber(allowance)},
 	}
-	if err := tx.Commit(); err != nil {
+	if err := repo.NewCashLedger(pool).PostMonth(entries, markers, now); err != nil {
 		return MonthReport{}, err
 	}
 

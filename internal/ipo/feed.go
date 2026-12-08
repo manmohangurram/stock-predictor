@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/rules"
-	"stock-predictor/internal/tstamp"
 )
 
 const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -74,28 +74,21 @@ func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 		return 0, fmt.Errorf("NSE answered with no issues — the list is left as it was")
 	}
 
-	tx, err := pool.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec("DELETE FROM nse_ipos"); err != nil {
-		return 0, err
-	}
-	at := tstamp.From(now)
+	issues := make([]repo.NSEIssue, 0, len(merged))
 	for _, issue := range merged {
 		low, high := parseBand(issue.IssuePrice)
-		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO nse_ipos
-			 (symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			strings.TrimSpace(issue.Symbol), strings.TrimSpace(issue.CompanyName),
-			nullable(low), nullable(high), board(issue), nullableStringValue(parseDay(issue.IssueStart)),
-			nullableStringValue(parseDay(issue.IssueEnd)), issue.Status, at); err != nil {
-			return 0, err
-		}
+		issues = append(issues, repo.NSEIssue{
+			Symbol:    strings.TrimSpace(issue.Symbol),
+			Name:      strings.TrimSpace(issue.CompanyName),
+			PriceLow:  nullable(low),
+			PriceHigh: nullable(high),
+			Board:     board(issue),
+			OpensAt:   nullableStringValue(parseDay(issue.IssueStart)),
+			ClosesAt:  nullableStringValue(parseDay(issue.IssueEnd)),
+			Status:    issue.Status,
+		})
 	}
-	if err := tx.Commit(); err != nil {
+	if err := repo.NewNSEIssues(pool).ReplaceAll(issues, now); err != nil {
 		return 0, err
 	}
 	return len(merged), nil
@@ -111,32 +104,19 @@ func Lookup(pool *sql.DB, query string, limit int) ([]Hit, error) {
 		limit = 8
 	}
 	like := "%" + strings.ToLower(q) + "%"
-	rows, err := pool.Query(
-		`SELECT symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at
-		   FROM nse_ipos
-		  WHERE lower(name) LIKE ? OR lower(symbol) LIKE ?
-		  ORDER BY (lower(name) = ?) DESC, opens_at DESC, name
-		  LIMIT ?`, like, like, strings.ToLower(q), limit)
+	stored, err := repo.NewNSEIssues(pool).Lookup(like, strings.ToLower(q), limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []Hit{}
-	for rows.Next() {
-		var h Hit
-		var low, high sql.NullFloat64
-		var opens, closes sql.NullString
-		if err := rows.Scan(&h.Symbol, &h.Name, &low, &high, &h.Board, &opens, &closes,
-			&h.Status, &h.SyncedAt); err != nil {
-			return nil, err
-		}
-		h.PriceLow = nullableFloat(low)
-		h.PriceHigh = nullableFloat(high)
-		h.OpensAt = nullableString(opens)
-		h.ClosesAt = nullableString(closes)
-		out = append(out, h)
+	out := make([]Hit, 0, len(stored))
+	for _, s := range stored {
+		out = append(out, Hit{
+			Symbol: s.Symbol, Name: s.Name, PriceLow: s.PriceLow, PriceHigh: s.PriceHigh,
+			Board: s.Board, OpensAt: s.OpensAt, ClosesAt: s.ClosesAt, Status: s.Status,
+			SyncedAt: s.SyncedAt,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Sheet reads the issue's own page for the bid lot. One request, on the one call that matters.
@@ -318,16 +298,16 @@ func board(issue nseIssue) string {
 	return "Equity"
 }
 
-func nullable(v float64) any {
+func nullable(v float64) *float64 {
 	if v <= 0 {
 		return nil
 	}
-	return v
+	return &v
 }
 
-func nullableStringValue(v string) any {
+func nullableStringValue(v string) *string {
 	if v == "" {
 		return nil
 	}
-	return v
+	return &v
 }

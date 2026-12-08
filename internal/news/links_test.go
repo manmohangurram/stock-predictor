@@ -9,6 +9,7 @@ import (
 	_ "github.com/glebarez/go-sqlite"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 )
 
@@ -120,18 +121,5 @@ func TestAReadReplacesItsOwnLinksAndKeepsOurs(t *testing.T) {
 
 func linksForTest(t *testing.T, pool *sql.DB, newsID string) (map[string]string, error) {
 	t.Helper()
-	rows, err := pool.Query("SELECT instrument_id, added_by FROM news_links WHERE news_id = ?", newsID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, by string
-		if err := rows.Scan(&id, &by); err != nil {
-			return nil, err
-		}
-		out[id] = by
-	}
-	return out, rows.Err()
+	return repo.NewNewsLinks(pool).For(newsID)
 }

@@ -15,7 +15,6 @@ import (
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/fundscan"
 	"stock-predictor/internal/httpx"
-	"stock-predictor/internal/ids"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -160,26 +159,23 @@ func addInstrument(c *gin.Context, st *AppState) {
 // Adding is an act of intent, so it makes the row active — including a row the short-term scan
 // already created as a candidate. A genuinely archived instrument is not revived by it.
 func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error) {
-	var archived sql.NullString
-	err := pool.QueryRow("SELECT archived_at FROM instruments WHERE symbol = ?", code).Scan(&archived)
+	instruments := repo.NewInstruments(pool)
+	archived, err := instruments.ArchivedAt(code)
 	if err == nil && archived.Valid {
 		return "", "", badRequest(code + " is archived — restore it from its own page")
 	}
 	if err != nil && err != sql.ErrNoRows {
 		return "", "", internalErr(err)
 	}
-	if _, err := pool.Exec(
-		`INSERT INTO instruments (id, symbol, class, name, currency, active)
-         VALUES (?, ?, ?, ?, 'INR', 1)
-         ON CONFLICT(symbol) DO UPDATE SET active = 1`, ids.New(), code, class, name); err != nil {
+	if err := instruments.Promote(code, class, name); err != nil {
 		return "", "", internalErr(err)
 	}
-	var id string
-	if err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", code).Scan(&id); err != nil {
+	id, err := instruments.IDBySymbolExact(code)
+	if err != nil {
 		return "", "", internalErr(err)
 	}
 	// The name is in the book now, so the waiting room lets it go.
-	if _, err := pool.Exec("DELETE FROM watchlist WHERE symbol = ?", code); err != nil {
+	if err := repo.NewWatchlist(pool).RemoveSymbol(code); err != nil {
 		return "", "", internalErr(err)
 	}
 	return id, id, nil
@@ -187,11 +183,7 @@ func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error
 
 func refreshInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	var id string
-	var classRaw string
-	var active int64
-	err := st.Pool.QueryRow("SELECT id, class, active FROM instruments WHERE symbol = ?", symbol).
-		Scan(&id, &classRaw, &active)
+	id, classRaw, active, err := repo.NewInstruments(st.Pool).RefreshInfo(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
 		return
@@ -259,11 +251,7 @@ func refreshFund(pool *sql.DB, id string, symbol string, rt *rules.Runtime, cach
 	if symbol != "" && allDigits(symbol) {
 		code = symbol
 	} else {
-		var stored sql.NullString
-		_ = pool.QueryRow(
-			`SELECT json_extract(reason_json, '$.scheme_code') FROM signals
-             WHERE instrument_id = ? AND json_extract(reason_json, '$.scheme_code') IS NOT NULL
-             ORDER BY id DESC LIMIT 1`, id).Scan(&stored)
+		stored, _ := repo.NewSignals(pool).SchemeCode(id)
 		if !stored.Valid || stored.String == "" {
 			return 0, fmt.Errorf("no AMFI scheme code — add this fund by its AMFI code instead")
 		}
@@ -354,155 +342,53 @@ func calls(c *gin.Context, st *AppState) {
 		}
 		return &v
 	}
-	filters := []struct {
-		sql  string
-		bind *string
-	}{}
-	if v := given("prompt"); v != nil {
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND (CASE WHEN instr(a.purpose, ' ') > 0 THEN substr(a.purpose, 1, instr(a.purpose, ' ') - 1) ELSE a.purpose END) = ?", v})
-	}
-	if v := given("call"); v != nil {
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND a.endpoint = ?", v})
-	}
-	if v := given("conversation"); v != nil {
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND a.conversation_id = ?", v})
-	}
-	if v := given("model"); v != nil {
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND a.prompt_template = ?", v})
-	}
-	switch v := given("review"); {
-	case v == nil:
-	case *v == "none":
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND d.id IS NULL", nil})
-	case *v == "blocked":
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND d.action = 'BLOCKED'", nil})
-	default:
-		filters = append(filters, struct {
-			sql  string
-			bind *string
-		}{" AND d.status = ?", v})
+	filter := repo.CallFilter{
+		Prompt:       given("prompt"),
+		Call:         given("call"),
+		Conversation: given("conversation"),
+		Model:        given("model"),
+		Review:       given("review"),
 	}
 
-	const joins = ` FROM api_calls a
-         LEFT JOIN signals d ON d.id = (
-             SELECT s.id FROM signals s WHERE s.conversation_id = a.conversation_id
-             ORDER BY s.id DESC LIMIT 1)`
-
-	// The WHERE 1 = 1 anchor is load-bearing: without it the first filter lands in the JOIN's ON.
-	args := []any{}
-	var qb strings.Builder
-	qb.WriteString("SELECT COUNT(*)" + joins + " WHERE 1 = 1")
-	for _, f := range filters {
-		qb.WriteString(f.sql)
-		if f.bind != nil {
-			args = append(args, *f.bind)
-		}
-	}
-	var total int64
-	if err := st.Pool.QueryRow(qb.String(), args...).Scan(&total); err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-
-	pageArgs := append([]any{}, args...)
-	var page strings.Builder
-	page.WriteString(`SELECT a.id AS id, a.ts AS ts, a.endpoint AS endpoint, a.purpose AS purpose,
-                a.round AS round, a.prompt_tokens AS prompt_tokens,
-                a.completion_tokens AS completion_tokens,
-                a.validator_verdict AS validator_verdict, a.error AS error,
-                a.trigger AS trigger, a.prompt_template AS prompt_template,
-                d.id AS decision_id, d.status AS decision_status,
-                d.action AS decision_action, d.reason_json AS decision_reason,
-                COALESCE(i.name, pi.name) AS instrument_name,
-                COALESCE(i.symbol, pi.symbol) AS instrument_symbol,
-                (SELECT COUNT(*) FROM signals p
-                  WHERE p.conversation_id = a.conversation_id AND p.kind = 'plan') AS plan_legs` + joins + `
-         LEFT JOIN instruments i ON i.id = d.instrument_id
-         LEFT JOIN instruments pi ON pi.symbol = trim(substr(a.purpose, instr(a.purpose, ' ') + 1))
-         WHERE 1 = 1`)
-	for _, f := range filters {
-		page.WriteString(f.sql)
-	}
-	// By the time the row shows, not by its key: the uuid rewrite gave every older call a random
-	// id, so ordering on it shuffled the audit. The id only breaks ties inside one instant.
-	page.WriteString(" ORDER BY a.ts DESC, a.id DESC LIMIT ? OFFSET ?")
-	pageArgs = append(pageArgs, limit, offset)
-
-	rows, err := st.Pool.Query(page.String(), pageArgs...)
+	callsAPI := repo.NewAPICalls(st.Pool)
+	total, err := callsAPI.Count(filter)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	defer rows.Close()
-	out := []callRow{}
-	for rows.Next() {
-		var r callRow
-		var purpose, trigger, template, verdict, errText, decisionStatus sql.NullString
-		var decisionAction, decisionReason, instrumentName, instrumentSymbol sql.NullString
-		var round, promptTokens, completionTokens sql.NullInt64
-		var decisionID sql.NullString
-		var planLegs int64
-		if err := rows.Scan(&r.ID, &r.Ts, &r.Endpoint, &purpose, &round, &promptTokens,
-			&completionTokens, &verdict, &errText, &trigger, &template, &decisionID,
-			&decisionStatus, &decisionAction, &decisionReason, &instrumentName,
-			&instrumentSymbol, &planLegs); err != nil {
-			respondErr(c, internalErr(err))
-			return
-		}
-		r.Purpose = nullIfEmpty(purpose.String)
-		r.Trigger = nullIfEmpty(trigger.String)
-		r.Model = nullIfEmpty(template.String)
-		r.ValidatorVerdict = nullIfEmpty(verdict.String)
-		r.Error = nullIfEmpty(errText.String)
-		r.DecisionStatus = nullIfEmpty(decisionStatus.String)
-		r.DecisionReason = blockedReason(decisionReason.String)
-		if round.Valid {
-			r.Round = &round.Int64
-		}
-		if promptTokens.Valid {
-			r.PromptTokens = &promptTokens.Int64
-		}
-		if completionTokens.Valid {
-			r.CompletionTokens = &completionTokens.Int64
-		}
-		if decisionID.Valid {
-			r.DecisionID = &decisionID.String
-		}
-		r.PlanLegs = planLegs
-		if planLegs > 0 && (!decisionAction.Valid || decisionAction.String != "BLOCKED") {
-			plan := "PLAN"
-			r.DecisionAction = &plan
-		} else if decisionAction.Valid {
-			v := decisionAction.String
-			r.DecisionAction = &v
-		}
-		if planLegs == 0 {
-			r.InstrumentName = nullIfEmpty(instrumentName.String)
-			r.InstrumentSymbol = nullIfEmpty(instrumentSymbol.String)
-		}
-		out = append(out, r)
-	}
-	if err := rows.Err(); err != nil {
+
+	stored, err := callsAPI.Page(filter, limit, offset)
+	if err != nil {
 		respondErr(c, internalErr(err))
 		return
+	}
+	out := []callRow{}
+	for _, r := range stored {
+		row := callRow{
+			ID: r.ID, Ts: r.Ts, Endpoint: r.Endpoint, Purpose: nullIfEmpty(r.Purpose.String),
+			Trigger: nullIfEmpty(r.Trigger.String), Model: nullIfEmpty(r.Template.String),
+			ValidatorVerdict: nullIfEmpty(r.Verdict.String), Error: nullIfEmpty(r.Error.String),
+			DecisionStatus: nullIfEmpty(r.DecisionStatus.String),
+			DecisionReason: blockedReason(r.DecisionReason.String),
+			Round:          nullInt(r.Round), PromptTokens: nullInt(r.PromptTokens),
+			CompletionTokens: nullInt(r.CompletionTokens), PlanLegs: r.PlanLegs,
+		}
+		if r.DecisionID.Valid {
+			decisionID := r.DecisionID.String
+			row.DecisionID = &decisionID
+		}
+		if r.PlanLegs > 0 && (!r.DecisionAction.Valid || r.DecisionAction.String != "BLOCKED") {
+			plan := "PLAN"
+			row.DecisionAction = &plan
+		} else if r.DecisionAction.Valid {
+			action := r.DecisionAction.String
+			row.DecisionAction = &action
+		}
+		if r.PlanLegs == 0 {
+			row.InstrumentName = nullIfEmpty(r.InstrumentName.String)
+			row.InstrumentSymbol = nullIfEmpty(r.InstrumentSymbol.String)
+		}
+		out = append(out, row)
 	}
 	c.Header("x-total-count", strconv.FormatInt(total, 10))
 	c.Header("x-offset", strconv.FormatInt(offset, 10))
@@ -545,29 +431,8 @@ func blockedReason(raw string) *string {
 
 func callDetail(c *gin.Context, st *AppState) {
 	id := c.Param("id")
-	var ts, endpoint string
-	var purpose, trigger, template, requestJSON, responseJSON, verdict, errText, decisionReason sql.NullString
-	var instrumentName, instrumentSymbol sql.NullString
-	var round, promptTokens, completionTokens sql.NullInt64
-	var planLegs int64
-	err := st.Pool.QueryRow(
-		`SELECT a.id, a.ts, a.endpoint, a.purpose, a.round, a.trigger, a.prompt_template,
-                a.request_json, a.response_json, a.prompt_tokens, a.completion_tokens,
-                a.validator_verdict, a.error, d.reason_json AS decision_reason,
-                COALESCE(i.name, pi.name) AS instrument_name,
-                COALESCE(i.symbol, pi.symbol) AS instrument_symbol,
-                (SELECT COUNT(*) FROM signals p
-                  WHERE p.conversation_id = a.conversation_id AND p.kind = 'plan') AS plan_legs
-         FROM api_calls a
-         LEFT JOIN signals d ON d.id = (
-             SELECT s.id FROM signals s WHERE s.conversation_id = a.conversation_id
-             ORDER BY s.id DESC LIMIT 1)
-         LEFT JOIN instruments i ON i.id = d.instrument_id
-         LEFT JOIN instruments pi ON pi.symbol = trim(substr(a.purpose, instr(a.purpose, ' ') + 1))
-         WHERE a.id = ?`, id,
-	).Scan(&id, &ts, &endpoint, &purpose, &round, &trigger, &template, &requestJSON,
-		&responseJSON, &promptTokens, &completionTokens, &verdict, &errText, &decisionReason,
-		&instrumentName, &instrumentSymbol, &planLegs)
+	callsAPI := repo.NewAPICalls(st.Pool)
+	detail, err := callsAPI.ByID(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no call "+id))
 		return
@@ -577,30 +442,21 @@ func callDetail(c *gin.Context, st *AppState) {
 		return
 	}
 	names := map[string]string{}
-	rows, err := st.Pool.Query(
-		`SELECT i.symbol, i.name FROM signals s JOIN instruments i ON i.id = s.instrument_id
-         WHERE s.conversation_id = (SELECT conversation_id FROM api_calls WHERE id = ?)
-           AND s.kind = 'plan'`, id)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var symbol, name string
-			if rows.Scan(&symbol, &name) == nil {
-				names[symbol] = name
-			}
-		}
+	if planNames, perr := callsAPI.PlanNames(id); perr == nil {
+		names = planNames
 	}
 	out := gin.H{
-		"id": c.Param("id"), "ts": ts, "endpoint": endpoint, "purpose": nullIfEmpty(purpose.String),
-		"round": nullInt(round), "trigger": nullIfEmpty(trigger.String),
-		"decision_reason":   blockedReason(decisionReason.String),
-		"instrument_name":   nullIfEmpty(instrumentName.String),
-		"instrument_symbol": nullIfEmpty(instrumentSymbol.String),
-		"prompt_template":   nullIfEmpty(template.String),
-		"request_json":      nullIfEmpty(requestJSON.String),
-		"response_json":     nullIfEmpty(responseJSON.String),
-		"prompt_tokens":     nullInt(promptTokens), "completion_tokens": nullInt(completionTokens),
-		"validator_verdict": nullIfEmpty(verdict.String), "error": nullIfEmpty(errText.String),
+		"id": c.Param("id"), "ts": detail.Ts, "endpoint": detail.Endpoint,
+		"purpose": nullIfEmpty(detail.Purpose.String),
+		"round":   nullInt(detail.Round), "trigger": nullIfEmpty(detail.Trigger.String),
+		"decision_reason":   blockedReason(detail.DecisionReason.String),
+		"instrument_name":   nullIfEmpty(detail.InstrumentName.String),
+		"instrument_symbol": nullIfEmpty(detail.InstrumentSymbol.String),
+		"prompt_template":   nullIfEmpty(detail.Template.String),
+		"request_json":      nullIfEmpty(detail.RequestJSON.String),
+		"response_json":     nullIfEmpty(detail.ResponseJSON.String),
+		"prompt_tokens":     nullInt(detail.PromptTokens), "completion_tokens": nullInt(detail.CompletionTokens),
+		"validator_verdict": nullIfEmpty(detail.Verdict.String), "error": nullIfEmpty(detail.Error.String),
 		"plan_names": names,
 	}
 	c.JSON(http.StatusOK, out)
@@ -614,27 +470,11 @@ func nullInt(v sql.NullInt64) *int64 {
 }
 
 func callFacets(c *gin.Context, st *AppState) {
-	distinct := func(q string) []string {
-		rows, err := st.Pool.Query(q)
-		if err != nil {
-			return []string{}
-		}
-		defer rows.Close()
-		out := []string{}
-		for rows.Next() {
-			var v sql.NullString
-			if rows.Scan(&v) == nil && v.Valid {
-				out = append(out, v.String)
-			}
-		}
-		return out
-	}
+	callsAPI := repo.NewAPICalls(st.Pool)
 	c.JSON(http.StatusOK, gin.H{
-		"prompts": distinct(`SELECT DISTINCT trim(substr(purpose, 1, instr(purpose, ' ') - 1)) AS v
-             FROM api_calls WHERE purpose IS NOT NULL AND instr(purpose, ' ') > 0 ORDER BY v`),
-		"calls": distinct("SELECT DISTINCT endpoint FROM api_calls ORDER BY endpoint"),
-		"models": distinct(`SELECT DISTINCT prompt_template FROM api_calls
-             WHERE prompt_template IS NOT NULL ORDER BY prompt_template`),
+		"prompts": callsAPI.Prompts(),
+		"calls":   callsAPI.Endpoints(),
+		"models":  callsAPI.Templates(),
 	})
 }
 
@@ -645,10 +485,7 @@ func marketState(c *gin.Context, st *AppState) {
 	minutes := ist.Hour()*60 + ist.Minute()
 
 	// Only a traded price says the exchange is working; a fund NAV is published after the close.
-	var latest sql.NullString
-	_ = st.Pool.QueryRow(
-		`SELECT MAX(b.ts) FROM bars b JOIN instruments i ON i.id = b.instrument_id
-         WHERE i.class = 'stock'`).Scan(&latest)
+	latest, _ := repo.NewBars(st.Pool).LastStockTs()
 	pricedToday := false
 	if latest.Valid {
 		if d, err := time.Parse(time.RFC3339, latest.String); err == nil {
@@ -727,9 +564,8 @@ func scheduleView(c *gin.Context, st *AppState) {
 	now := time.Now().UTC()
 	today := schedule.ISTDay(now)
 	marker := func(key string) *string {
-		var v string
-		if err := st.Pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v); err == nil {
-			return &v
+		if v, err := repo.NewSettings(st.Pool).Get(key); err == nil {
+			return v
 		}
 		return nil
 	}

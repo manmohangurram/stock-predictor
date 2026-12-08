@@ -292,46 +292,43 @@ func DailyList(pool *sql.DB, m market.MarketSource, now time.Time) ([]Pick, erro
 }
 
 func getMarker(pool *sql.DB) string {
-	var v string
-	if err := pool.QueryRow("SELECT value FROM settings WHERE key = 'plan_candidates_last'").Scan(&v); err != nil {
+	v, _ := repo.NewSettings(pool).Get("plan_candidates_last")
+	if v == nil {
 		return ""
 	}
-	return v
+	return *v
 }
 
 func load(pool *sql.DB, day string) ([]Pick, error) {
-	rows, err := pool.Query(
-		"SELECT symbol, name, close, ret5, dma50, dma200, slice FROM plan_candidates WHERE day = ? ORDER BY slice, ret5 DESC", day)
+	rows, err := repo.NewPlanCandidates(pool).ForDay(day)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []Pick{}
-	for rows.Next() {
-		var p Pick
-		var dma50, dma200 sql.NullFloat64
-		if err := rows.Scan(&p.Symbol, &p.Name, &p.Close, &p.Ret5, &dma50, &dma200, &p.Slice); err != nil {
-			return nil, err
+	for _, r := range rows {
+		p := Pick{Symbol: r.Symbol, Name: r.Name, Close: r.Close, Ret5: r.Ret5, Slice: r.Slice}
+		if r.DMA50.Valid {
+			p.DMA50 = &r.DMA50.Float64
 		}
-		if dma50.Valid {
-			p.DMA50 = &dma50.Float64
-		}
-		if dma200.Valid {
-			p.DMA200 = &dma200.Float64
+		if r.DMA200.Valid {
+			p.DMA200 = &r.DMA200.Float64
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func store(pool *sql.DB, day string, p Pick, now time.Time) error {
-	_, err := pool.Exec(
-		`INSERT INTO plan_candidates (day, symbol, name, close, ret5, dma50, dma200, slice, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(day, symbol) DO NOTHING`,
-		day, p.Symbol, p.Name, p.Close, p.Ret5, p.DMA50, p.DMA200, sliceOf(p), tstamp.From(now),
-	)
-	return err
+	r := repo.PlanCandidateRow{
+		Symbol: p.Symbol, Name: p.Name, Close: p.Close, Ret5: p.Ret5, Slice: sliceOf(p),
+	}
+	if p.DMA50 != nil {
+		r.DMA50 = sql.NullFloat64{Float64: *p.DMA50, Valid: true}
+	}
+	if p.DMA200 != nil {
+		r.DMA200 = sql.NullFloat64{Float64: *p.DMA200, Valid: true}
+	}
+	return repo.NewPlanCandidates(pool).Store(day, r, tstamp.From(now))
 }
 
 func sliceOf(p Pick) string {

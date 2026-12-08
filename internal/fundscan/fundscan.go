@@ -52,13 +52,12 @@ type Report struct {
 func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (Report, error) {
 	report := Report{}
 	today := schedule.ISTDay(now)
-	var last string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = 'fundscan_last'").Scan(&last)
-	if err == nil && last == today {
-		return report, nil // already ran today
-	}
-	if err != nil && err != sql.ErrNoRows {
+	last, err := repo.NewSettings(pool).Get("fundscan_last")
+	if err != nil {
 		return report, err
+	}
+	if last != nil && *last == today {
+		return report, nil // already ran today
 	}
 
 	type ranked struct {
@@ -95,23 +94,13 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 	// Only a fund you hold gets a chart: a proposal is not in the book, and storing 3,400 points
 	// for one is history nobody asked for.
 	held := map[string]string{}
-	rows, err := pool.Query(
-		`SELECT DISTINCT i.id, i.symbol FROM positions p
-         JOIN instruments i ON i.id = p.instrument_id
-         WHERE i.class = 'mutual_fund'`)
+	funds, err := repo.NewPositions(pool).DistinctFundHoldings()
 	if err != nil {
 		return report, err
 	}
-	for rows.Next() {
-		var id string
-		var symbol string
-		if err := rows.Scan(&id, &symbol); err != nil {
-			rows.Close()
-			return report, err
-		}
-		held[symbol] = id
+	for _, f := range funds {
+		held[f.Symbol] = f.ID
 	}
-	rows.Close()
 	for _, h := range histories {
 		if id, ok := held[h.code]; ok {
 			if err := saveNAVHistory(pool, id, h.history); err != nil {
@@ -148,22 +137,10 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 		return report, nil
 	}
 
-	heldCategories := []string{}
-	catRows, err := pool.Query(
-		`SELECT i.name FROM positions p JOIN instruments i ON i.id = p.instrument_id
-         WHERE p.mode = 'long' AND p.state <> 'closed' AND i.class = 'mutual_fund'`)
+	heldCategories, err := repo.NewPositions(pool).LongFundNames()
 	if err != nil {
 		return report, err
 	}
-	for catRows.Next() {
-		var name string
-		if err := catRows.Scan(&name); err != nil {
-			catRows.Close()
-			return report, err
-		}
-		heldCategories = append(heldCategories, name)
-	}
-	catRows.Close()
 
 	proposedCategories := []string{}
 	limit := TopN
@@ -188,11 +165,8 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 			continue
 		}
 		nav, _ := h.history.Navs[len(h.history.Navs)-1][1].(float64)
-		var already int
-		if err := pool.QueryRow(
-			`SELECT COUNT(*) FROM signals WHERE kind = 'fundscan' AND reason_json LIKE ? AND created_at >= ?`,
-			"%"+h.code+"%", tstamp.From(now),
-		).Scan(&already); err != nil {
+		already, err := repo.NewSignals(pool).CountFundProposals("%"+h.code+"%", tstamp.From(now))
+		if err != nil {
 			return report, err
 		}
 		if already > 0 {
@@ -210,11 +184,7 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 			fmt.Sprintf("%s: +%.1f%% over the window, NAV %.2f — proposed", h.name, h.score, nav))
 	}
 
-	if _, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES ('fundscan_last', ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		today, tstamp.From(now),
-	); err != nil {
+	if err := repo.NewSettings(pool).Put("fundscan_last", today, now); err != nil {
 		return report, err
 	}
 	slog.Info("fund scan complete", "examined", report.Examined, "ranked", report.Ranked,
@@ -241,19 +211,14 @@ func clashes(category string, existing []string) bool {
 // The fund's instrument row, created inactive so the scan never starts polling it.
 func ensureInstrument(pool *sql.DB, code, name string) (string, error) {
 	symbol := "AMFI:" + code
-	var id string
-	err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id)
+	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
 	if err == nil {
 		return id, nil
 	}
 	if err != sql.ErrNoRows {
 		return "", err
 	}
-	err = pool.QueryRow(
-		`INSERT INTO instruments (id, symbol, class, name, currency, active)
-         VALUES (?, ?, 'mutual_fund', ?, 'INR', 0) RETURNING id`, ids.New(), symbol, name,
-	).Scan(&id)
-	return id, err
+	return repo.NewInstruments(pool).CreateFund(ids.New(), symbol, name)
 }
 
 // The NAV series as daily bars. A fund has no OHLC, so every price is the NAV and volume is 0.
@@ -281,13 +246,9 @@ func storeSignal(pool *sql.DB, instrumentID, name, code string, nav, score, amou
 		"scheme_code": code,
 		"amount":      amount,
 	})
-	_, err := pool.Exec(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
-            created_at, confidence, mode, kind, status)
-         VALUES (?, ?, 'BUY', NULL, ?, ?, ?, ?, NULL, 'long', 'fundscan', 'pending')`,
+	return repo.NewSignals(pool).InsertFundProposal(
 		ids.New(), instrumentID, nav, tstamp.From(now.AddDate(0, 0, 7)), reason, tstamp.From(now),
 	)
-	return err
 }
 
 func mustJSON(v any) string {

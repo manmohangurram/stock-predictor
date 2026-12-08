@@ -669,9 +669,5 @@ func getCurrency(pool *sql.DB) (string, error) {
 }
 
 func ledgerHasEntries(pool *sql.DB) (bool, error) {
-	var n int
-	if err := pool.QueryRow("SELECT COUNT(*) FROM cash_ledger WHERE kind <> 'budget'").Scan(&n); err != nil {
-		return false, err
-	}
-	return n > 0, nil
+	return repo.NewCashLedger(pool).HasEntries()
 }

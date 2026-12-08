@@ -2,15 +2,12 @@ package ipo
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"stock-predictor/internal/ids"
-	"stock-predictor/internal/models"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/watchlist"
 )
 
@@ -45,56 +42,15 @@ func SettleDue(pool *sql.DB, now time.Time) (bool, string, error) {
 // settle writes the watch row and then either drops the issue or marks it, in one transaction.
 func settle(pool *sql.DB, row Row, now time.Time) error {
 	symbol := yahoo(*row.Symbol)
-	tx, err := pool.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	if err := watchIn(tx, symbol, row.Name, now); err != nil {
-		return err
-	}
-	if row.AppliedQty == 0 {
-		if _, err := tx.Exec("DELETE FROM ipos WHERE id = ?", row.ID); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
-	if _, err := tx.Exec(
-		`UPDATE ipos SET outcome_reason = ?, picked_at = ?, updated_at = ? WHERE id = ?`,
-		assumedReason, tstamp.From(now), tstamp.From(now), row.ID); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func watchIn(tx *sql.Tx, symbol, name string, now time.Time) error {
-	var instrumentID string
-	err := tx.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&instrumentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = tx.Exec(
-			`INSERT INTO instruments (id, symbol, class, name, currency, active)
-			 VALUES (?, ?, ?, ?, 'INR', 0)`,
-			ids.New(), symbol, string(models.ClassStock), name)
-	}
-	if err != nil {
-		return err
-	}
-	var watched string
-	err = tx.QueryRow("SELECT id FROM watchlist WHERE symbol = ?", symbol).Scan(&watched)
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = tx.Exec(
-			`INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
-			 VALUES (?, ?, ?, ?, 'user', ?, ?, 'watching')`,
-			ids.New(), symbol, name, string(models.ClassStock), tstamp.From(now),
-			tstamp.From(now.Add(watchlist.Lease)))
-		return err
-	default:
-		return err
-	}
+	return repo.NewIPOs(pool).Settle(repo.SettleInput{
+		IPOID:      row.ID,
+		Symbol:     symbol,
+		Name:       row.Name,
+		Remove:     row.AppliedQty == 0,
+		Reason:     assumedReason,
+		LeaseUntil: now.Add(watchlist.Lease),
+		Now:        now,
+	})
 }
 
 // pickDueRows is every issue whose listing day has arrived and which nothing has settled yet.

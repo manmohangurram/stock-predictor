@@ -96,11 +96,11 @@ func Run(pool *sql.DB, source market.MarketSource, now time.Time, gate *Gate) (R
 		}
 		if active {
 			// It was bought: the waiting room is over.
-			n, err := pool.Exec("DELETE FROM watchlist WHERE symbol = ?", c.Symbol)
+			removed, err := repo.NewWatchlist(pool).DeleteBySymbol(c.Symbol)
 			if err != nil {
 				return report, err
 			}
-			if removed, _ := n.RowsAffected(); removed > 0 {
+			if removed > 0 {
 				report.Removed++
 			}
 			continue
@@ -325,14 +325,11 @@ func storeBars(pool *sql.DB, source market.MarketSource, symbol string) {
 }
 
 func instrumentIDOf(pool *sql.DB, symbol string) (string, error) {
-	var id string
-	err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id)
-	return id, err
+	return repo.NewInstruments(pool).IDBySymbolExact(symbol)
 }
 
 func isWatched(pool *sql.DB, symbol string) (bool, error) {
-	var id string
-	err := pool.QueryRow("SELECT id FROM watchlist WHERE symbol = ?", symbol).Scan(&id)
+	_, err := repo.NewWatchlist(pool).IDBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -343,17 +340,14 @@ func isWatched(pool *sql.DB, symbol string) (bool, error) {
 }
 
 func isActive(pool *sql.DB, symbol string) (bool, error) {
-	var active int64
-	var archived sql.NullString
-	err := pool.QueryRow("SELECT active, archived_at FROM instruments WHERE symbol = ?", symbol).
-		Scan(&active, &archived)
+	s, err := repo.NewInstruments(pool).StateBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return active == 1 && !archived.Valid, nil
+	return s.Active == 1 && !s.Archived.Valid, nil
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {

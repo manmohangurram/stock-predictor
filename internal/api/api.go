@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"stock-predictor/internal/config"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -242,8 +243,7 @@ func modeOf(raw string) (models.Mode, *ApiError) {
 }
 
 func instrumentIDBySymbol(pool *sql.DB, symbol string) (string, error) {
-	var id string
-	err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id)
+	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
 	if err == sql.ErrNoRows {
 		return "", notFound("no instrument " + symbol)
 	}
@@ -264,66 +264,28 @@ func pathID(c *gin.Context) (int64, error) {
 // The tag fingerprints the data, not row counts: approving changes no id, editing a fill changes
 // values in place, and archiving flips a flag. Counting rows answered 304 through all three.
 func dashboardETag(pool *sql.DB, mode models.Mode) (string, error) {
-	var pending, instruments int64
-	var signals, trades, ledger, positions, settings string
-	err := pool.QueryRow(
-		`SELECT (SELECT COALESCE(MAX(created_at),'') FROM signals WHERE mode = ?) AS signals,
-                (SELECT COUNT(*) FROM signals WHERE mode = ? AND status = 'pending') AS pending,
-                (SELECT COALESCE(MAX(traded_at),'') FROM trades WHERE mode = ?) AS trades,
-                (SELECT COALESCE(MAX(ts),'') FROM cash_ledger WHERE mode = ?) AS ledger,
-                (SELECT COALESCE(group_concat(id || ':' || qty || ':' || avg_cost || ':'
-                         || COALESCE(stop, '') || ':' || COALESCE(target, '') || ':' || state), '')
-                   FROM positions WHERE mode = ?) AS positions,
-                (SELECT COUNT(*) FROM instruments WHERE active = 1) AS instruments,
-                (SELECT COALESCE(group_concat(key || '=' || value), '') FROM settings) AS settings`,
-		string(mode), string(mode), string(mode), string(mode), string(mode),
-	).Scan(&signals, &pending, &trades, &ledger, &positions, &instruments, &settings)
+	tag, err := repo.NewFingerprints(pool).Dashboard(string(mode))
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%s-%s-%s-%d-%s-%s",
-		signals, pending, trades, ledger, positions, instruments, settings, mode)))
+		tag.Signals, tag.Pending, tag.Trades, tag.Ledger, tag.Positions, tag.Instruments,
+		tag.Settings, mode)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
 // The decisions fingerprint covers what the queue's numbers are made of: the rows, their
 // statuses, and the money the purses hold. A quiet poll answers 304 with no body.
 func decisionsETag(pool *sql.DB, mode models.Mode, status string) (string, error) {
-	var n, pending, approved, rejected int64
-	var maxCreated string
-	err := pool.QueryRow(
-		`SELECT COUNT(*), COALESCE(MAX(created_at), ''),
-                COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0)
-         FROM signals`,
-	).Scan(&n, &maxCreated, &pending, &approved, &rejected)
+	tag, err := repo.NewFingerprints(pool).Decisions()
 	if err != nil {
-		return "", err
-	}
-	var cashMax string
-	var cashSum, ipoSum sql.NullFloat64
-	if err := pool.QueryRow(
-		`SELECT COALESCE(MAX(ts), ''), COALESCE(SUM(amount), 0) FROM cash_ledger`,
-	).Scan(&cashMax, &cashSum); err != nil {
-		return "", err
-	}
-	if err := pool.QueryRow(
-		`SELECT COALESCE(SUM(amount), 0) FROM ipo_applications WHERE status = 'pending'`,
-	).Scan(&ipoSum); err != nil {
 		return "", err
 	}
 	// The pause is part of the body, so it is part of the tag: saving a window must not answer
 	// 304 with a cached body that still says the purse is free.
-	var pause string
-	if err := pool.QueryRow(
-		`SELECT COALESCE(group_concat(key || '=' || value), '') FROM settings WHERE key LIKE 'pause%'`,
-	).Scan(&pause); err != nil {
-		return "", err
-	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s",
-		maxCreated, n, pending, approved, rejected, cashMax, cashSum.Float64, ipoSum.Float64,
-		pause, mode, status)))
+		tag.MaxCreated, tag.Count, tag.Pending, tag.Approved, tag.Rejected, tag.CashMax,
+		tag.CashSum.Float64, tag.IPOSum.Float64, tag.Pause, mode, status)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
