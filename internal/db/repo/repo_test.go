@@ -1,0 +1,99 @@
+package repo
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"stock-predictor/internal/db"
+	"stock-predictor/internal/ids"
+)
+
+func pool(t *testing.T) *sql.DB {
+	t.Helper()
+	p, err := db.ConnectAndMigrate(t.Context(), filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	return p
+}
+
+func instrument(t *testing.T, p *sql.DB, symbol string) string {
+	t.Helper()
+	id, err := NewInstruments(p).CreateStock(symbol, symbol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func headline(t *testing.T, p *sql.DB, id, title, at string) {
+	t.Helper()
+	newsID := ids.New()
+	if _, err := p.Exec(
+		`INSERT INTO news (id, published_at, title, publisher, url) VALUES (?, ?, ?, ?, ?)`,
+		newsID, at, title, "wire", "https://example.test/"+newsID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Exec(`INSERT INTO news_links (news_id, instrument_id, added_by) VALUES (?, ?, 'model')`,
+		newsID, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOneStoryLinksToTwoCompanies(t *testing.T) {
+	p := pool(t)
+	bp := instrument(t, p, "BPCL.NS")
+	sp := instrument(t, p, "SPICEJET.NS")
+	headline(t, p, bp, "Oil spikes on the war", "2026-12-07T06:00:00Z")
+	headline(t, p, sp, "Oil spikes on the war", "2026-12-07T06:00:00Z")
+
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	for _, id := range []string{bp, sp} {
+		rows, err := NewNews(p).Recent(id, now.AddDate(0, 0, -7), 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].Title != "Oil spikes on the war" {
+			t.Fatalf("%s: %+v", id, rows)
+		}
+	}
+}
+
+func TestTheWindowAndTheLimitAreTheCallers(t *testing.T) {
+	p := pool(t)
+	id := instrument(t, p, "INFY.NS")
+	headline(t, p, id, "Old news", "2026-11-01T06:00:00Z")
+	headline(t, p, id, "Newer news", "2026-12-06T06:00:00Z")
+	headline(t, p, id, "Newest news", "2026-12-07T06:00:00Z")
+
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	rows, err := NewNews(p).Recent(id, now.AddDate(0, 0, -3), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Title != "Newest news" || rows[1].Title != "Newer news" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+func TestASettingReadThatWasNeverWrittenIsNil(t *testing.T) {
+	p := pool(t)
+	got, err := NewSettings(p).Get("stock_plan_last")
+	if err != nil || got != nil {
+		t.Fatalf("%v %v", got, err)
+	}
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	if err := NewSettings(p).Put("stock_plan_last", "2026-12-08", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewSettings(p).Put("stock_plan_last", "2026-12-09", now); err != nil {
+		t.Fatal(err)
+	}
+	got, err = NewSettings(p).Get("stock_plan_last")
+	if err != nil || got == nil || *got != "2026-12-09" {
+		t.Fatalf("%v %v", got, err)
+	}
+}

@@ -1,4 +1,4 @@
-package store
+package repo
 
 import (
 	"database/sql"
@@ -44,7 +44,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kept, folded, err := FoldBars(pool, id)
+	kept, folded, err := NewBars(pool).Fold(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 		t.Fatalf("kept %d folded %d", kept, folded)
 	}
 
-	daily, buckets, err := DailyWithBuckets(pool, id, models.DailyFloor, models.BucketKeep)
+	daily, buckets, err := NewBars(pool).DailyWithBuckets(id, models.DailyFloor, models.BucketKeep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 	if dailyRows != models.DailyFloor {
 		t.Fatalf("daily rows in the table: %d", dailyRows)
 	}
-	if again, foldedAgain, err := FoldBars(pool, id); err != nil || foldedAgain != 0 ||
+	if again, foldedAgain, err := NewBars(pool).Fold(id); err != nil || foldedAgain != 0 ||
 		again != models.DailyFloor {
 		t.Fatalf("a second fold must change nothing: kept %d folded %d err %v", again, foldedAgain, err)
 	}

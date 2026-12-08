@@ -1,4 +1,4 @@
-package store
+package repo
 
 import (
 	"database/sql"
@@ -50,7 +50,7 @@ func BenchmarkBarUpsertCold(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if err := Bars(pool, id, bars); err != nil {
+		if err := NewBars(pool).Upsert(id, bars); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -58,13 +58,13 @@ func BenchmarkBarUpsertCold(b *testing.B) {
 
 func BenchmarkBarUpsertTail(b *testing.B) {
 	pool, id := benchPool(b)
-	if err := Bars(pool, id, benchBars(250)); err != nil {
+	if err := NewBars(pool).Upsert(id, benchBars(250)); err != nil {
 		b.Fatal(err)
 	}
 	tail := benchBars(251)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := Bars(pool, id, tail); err != nil {
+		if err := NewBars(pool).Upsert(id, tail); err != nil {
 			b.Fatal(err)
 		}
 	}

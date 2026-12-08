@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/fundscan"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
@@ -20,7 +21,6 @@ import (
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -238,12 +238,20 @@ func refreshAny(pool *sql.DB, id string, symbol, class string, rt *rules.Runtime
 		}
 		return len(fetched), 0, nil
 	}
-	bars, news, err := store.Refresh(pool, id, symbol, source)
-	if err == nil {
-		// A forced read must not leave the day-long cache holding the old history.
-		market.DropDailyCache(symbol)
+	bars, err := source.Bars(symbol)
+	if err != nil {
+		return 0, 0, err
 	}
-	return bars, news, err
+	if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
+		return 0, 0, err
+	}
+	news, _ := source.News(symbol)
+	if err := repo.NewNews(pool).Store(id, news); err != nil {
+		return 0, 0, err
+	}
+	// A forced read must not leave the day-long cache holding the old history.
+	market.DropDailyCache(symbol)
+	return len(bars), len(news), nil
 }
 
 func refreshFund(pool *sql.DB, id string, symbol string, rt *rules.Runtime, cache bool) (int, error) {
@@ -271,7 +279,7 @@ func refreshFund(pool *sql.DB, id string, symbol string, rt *rules.Runtime, cach
 	}
 	bars := fundscan.NAVBars(history)
 	if cache {
-		if err := store.Bars(pool, id, bars); err != nil {
+		if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
 			return 0, err
 		}
 	}

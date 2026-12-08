@@ -33,6 +33,10 @@ func TestTheReadWindowIsAWeekAndNoMore(t *testing.T) {
 	mustExec(t, p,
 		`INSERT INTO news (id, instrument_id, published_at, title, publisher, url)
          VALUES ('01a1f000-0000-7000-8000-000000000001', '01a1f000-0000-7000-8000-000000000010', '2026-11-08T00:00:00Z', 'five days ago', 'Reuters', 'https://example.test/old')`)
+	// A headline reaches a stock through the link, which is what the analyser and the rules write.
+	mustExec(t, p,
+		`INSERT INTO news_links (news_id, instrument_id, added_by)
+         VALUES ('01a1f000-0000-7000-8000-000000000001', '01a1f000-0000-7000-8000-000000000010', 'match')`)
 	kept, err := storedHeadlines(p, "01a1f000-0000-7000-8000-000000000010", now)
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +47,9 @@ func TestTheReadWindowIsAWeekAndNoMore(t *testing.T) {
 	mustExec(t, p,
 		`INSERT INTO news (id, instrument_id, published_at, title, publisher, url)
          VALUES ('01a1f000-0000-7000-8000-000000000002', '01a1f000-0000-7000-8000-000000000010', '2026-11-04T00:00:00Z', 'nine days ago', 'Reuters', 'https://example.test/older')`)
+	mustExec(t, p,
+		`INSERT INTO news_links (news_id, instrument_id, added_by)
+         VALUES ('01a1f000-0000-7000-8000-000000000002', '01a1f000-0000-7000-8000-000000000010', 'match')`)
 	kept, _ = storedHeadlines(p, "01a1f000-0000-7000-8000-000000000010", now)
 	if len(kept) != 1 {
 		t.Fatalf("nine days old is beyond the window: %+v", kept)

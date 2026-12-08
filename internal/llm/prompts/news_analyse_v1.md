@@ -21,8 +21,9 @@ Return JSON only, in this shape:
 
 Rules:
 
-- One item per headline that moves a listed Indian company. A story with no such company is left
-  out — no empty item, no guess.
+- One item per **company** a headline moves, so a story that moves two companies gives two items
+  with the same `i` — one up, one down is the usual case (a war lifts crude and hurts an airline).
+  At most two per headline. A story with no such company is left out — no empty item, no guess.
 - If the headline names a listed company, the item is **that** company. A peer that moves more is
   not the answer: the story belongs to the company it is about, not the one it is good or bad for.
 - `i` is the number of the headline, copied exactly.

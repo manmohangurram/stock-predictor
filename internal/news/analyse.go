@@ -118,6 +118,10 @@ func Analyse(pool *sql.DB, transport llm.Transport, model provider.ModelConfig, 
 			return out, fmt.Errorf("the analyser's answer did not parse: %w", err)
 		}
 		out.Headlines += len(rows)
+		// A headline may name two companies: one story, and one item per company in the answer. The
+		// links are written once per story, or the second item would erase the first.
+		links := map[int][]string{}
+		clear := map[int]bool{}
 		for _, a := range answer.Items {
 			if a.I < 1 || a.I > len(rows) {
 				continue
@@ -131,25 +135,27 @@ func Analyse(pool *sql.DB, transport llm.Transport, model provider.ModelConfig, 
 				slog.Warn("news analyser dropped a name", "symbol", a.Symbol, "name", a.Name)
 				continue
 			}
-			links := []string{}
 			if found.instrumentID != "" {
-				links = append(links, found.instrumentID)
-			}
-			if found.instrumentID != "" || strings.ToLower(a.Confidence) != "low" {
-				if err := ReplaceLinks(pool, rows[a.I-1].ID, links); err != nil {
-					return out, err
-				}
-			}
-			if found.instrumentID != "" {
-				out.Linked++
-			}
-			if found.tracked {
+				links[a.I] = append(links[a.I], found.instrumentID)
 				continue
+			}
+			if strings.ToLower(a.Confidence) != "low" {
+				clear[a.I] = true
 			}
 			out.Suggested = append(out.Suggested, Suggestion{
 				Symbol: found.symbol, Name: found.name, Reason: a.Why,
 				Direction: strings.ToLower(a.Direction), Confidence: strings.ToLower(a.Confidence),
 			})
+		}
+		for at := 1; at <= len(rows); at++ {
+			ids := links[at]
+			if len(ids) == 0 && !clear[at] {
+				continue
+			}
+			if err := ReplaceLinks(pool, rows[at-1].ID, ids); err != nil {
+				return out, err
+			}
+			out.Linked += len(ids)
 		}
 		last = rows[len(rows)-1].PublishedAt
 		if err := putSetting(pool, analyseMarker, last, now); err != nil {
@@ -242,11 +248,15 @@ func lines(rows []pendingRow) string {
 	return b.String()
 }
 
-// book is the one-line summary of what the analyser must not suggest: what is already tracked.
+// book is the one-line summary of what the analyser must not suggest: what is already tracked. A fund
+// has no ticker to suggest, so only stocks are named.
 func book(pool *sql.DB) string {
 	rows, err := pool.Query(
-		`SELECT symbol FROM instruments WHERE active = 1
-		 UNION SELECT symbol FROM watchlist ORDER BY symbol`)
+		`SELECT symbol FROM instruments WHERE active = 1 AND class = 'stock'
+		 UNION SELECT symbol FROM watchlist
+		   JOIN instruments i ON i.symbol = watchlist.symbol
+		  WHERE i.class = 'stock'
+		 ORDER BY symbol`)
 	if err != nil {
 		return "(unavailable)"
 	}

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/screen"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/watchlist"
 )
@@ -317,7 +317,7 @@ func storeBars(pool *sql.DB, source market.MarketSource, symbol string) {
 	// names that mattered, rather than a synthetic one for every row.
 	if instrumentID, err := instrumentIDOf(pool, symbol); err == nil {
 		if bars, err := source.Bars(symbol); err == nil {
-			if err := store.Bars(pool, instrumentID, bars); err != nil {
+			if err := repo.NewBars(pool).Upsert(instrumentID, bars); err != nil {
 				slog.Debug("watch bars not stored", "symbol", symbol, "error", err)
 			}
 		}

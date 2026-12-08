@@ -1,3 +1,5 @@
+// Package secrets encrypts what must not sit in the clear — provider keys, the ntfy token, the
+// proxy password — as `enc:v1:` values that only this package can read back.
 package secrets
 
 import (
