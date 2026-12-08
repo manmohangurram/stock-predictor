@@ -7,30 +7,17 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/secrets"
-	"stock-predictor/internal/tstamp"
 )
 
 func getSetting(pool *sql.DB, key string) (*string, error) {
-	var v string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &v, nil
+	return repo.NewSettings(pool).Get(key)
 }
 
 func putSetting(pool *sql.DB, key, value string, now time.Time) error {
-	_, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, tstamp.From(now),
-	)
-	return err
+	return repo.NewSettings(pool).Put(key, value, now)
 }
 
 func mustJSON(v any) string {

@@ -1,4 +1,4 @@
-package repo
+package repo_test
 
 import (
 	"database/sql"
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 )
@@ -44,7 +45,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	kept, folded, err := NewBars(pool).Fold(id)
+	kept, folded, err := repo.NewBars(pool).Fold(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 		t.Fatalf("kept %d folded %d", kept, folded)
 	}
 
-	daily, buckets, err := NewBars(pool).DailyWithBuckets(id, models.DailyFloor, models.BucketKeep)
+	daily, buckets, err := repo.NewBars(pool).DailyWithBuckets(id, models.DailyFloor, models.BucketKeep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +90,7 @@ func TestFoldingKeepsTheIndicatorsAndOneShape(t *testing.T) {
 	if dailyRows != models.DailyFloor {
 		t.Fatalf("daily rows in the table: %d", dailyRows)
 	}
-	if again, foldedAgain, err := NewBars(pool).Fold(id); err != nil || foldedAgain != 0 ||
+	if again, foldedAgain, err := repo.NewBars(pool).Fold(id); err != nil || foldedAgain != 0 ||
 		again != models.DailyFloor {
 		t.Fatalf("a second fold must change nothing: kept %d folded %d err %v", again, foldedAgain, err)
 	}

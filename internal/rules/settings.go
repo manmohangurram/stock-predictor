@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"stock-predictor/internal/config"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/llm/provider"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/proxyurl"
 	"stock-predictor/internal/secrets"
-	"stock-predictor/internal/tstamp"
 )
 
 type Settings struct {
@@ -286,7 +286,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 		proxy := strings.TrimSpace(*patch.Proxy)
 		if proxy == "" {
 			for _, key := range []string{"proxy", "proxy_user", "proxy_pass"} {
-				if _, err := pool.Exec("DELETE FROM settings WHERE key = ?", key); err != nil {
+				if err := repo.NewSettings(pool).Delete(key); err != nil {
 					return SettingsError{Code: ErrInvalidAmount}
 				}
 			}
@@ -362,10 +362,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 			if locked {
 				return SettingsError{Code: ErrCurrencyLocked}
 			}
-			if _, err := pool.Exec(
-				"INSERT INTO settings (key, value, updated_at) VALUES ('currency', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-				want, tstamp.Now(),
-			); err != nil {
+			if err := putSetting(pool, "currency", want); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
 		}
@@ -539,15 +536,11 @@ func MFAllowance(pool *sql.DB) (float64, error) {
 
 // The key itself, for the client that actually calls the model. Never exposed over HTTP.
 func Setting(pool *sql.DB, key string) (*string, error) {
-	var value string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&value)
-	if err == sql.ErrNoRows || (err == nil && value == "") {
-		return nil, nil
-	}
-	if err != nil {
+	value, err := repo.NewSettings(pool).Get(key)
+	if err != nil || value == nil || *value == "" {
 		return nil, err
 	}
-	return &value, nil
+	return value, nil
 }
 
 // The token itself, for the notifier. Never serialised.
@@ -650,37 +643,29 @@ func DeepseekKey(pool *sql.DB) (*string, error) {
 
 func putSetting(pool *sql.DB, key, value string) error {
 	slog.Debug("setting written", "key", key)
-	_, err := pool.Exec(
-		"INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-		key, value, tstamp.Now(),
-	)
-	return err
+	return repo.NewSettings(pool).Put(key, value, time.Now())
 }
 
 // First boot only: make sure the currency row exists. Everything else — budget, trading
 // pot, keys, ntfy — starts empty and is set in the UI, so there is exactly one source of
 // truth.
 func Seed(pool *sql.DB) error {
-	var n int
-	if err := pool.QueryRow("SELECT COUNT(*) FROM settings WHERE key = 'currency'").Scan(&n); err != nil {
+	currency, err := repo.NewSettings(pool).Get("currency")
+	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if currency == nil {
 		return putSetting(pool, "currency", "INR")
 	}
 	return nil
 }
 
 func getCurrency(pool *sql.DB) (string, error) {
-	var value string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = 'currency'").Scan(&value)
-	if err == sql.ErrNoRows {
-		return "INR", nil
+	value, err := repo.NewSettings(pool).Get("currency")
+	if err != nil || value == nil {
+		return "INR", err
 	}
-	if err != nil {
-		return "", err
-	}
-	return value, nil
+	return *value, nil
 }
 
 func ledgerHasEntries(pool *sql.DB) (bool, error) {

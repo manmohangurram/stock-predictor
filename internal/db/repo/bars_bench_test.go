@@ -1,4 +1,4 @@
-package repo
+package repo_test
 
 import (
 	"database/sql"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 )
@@ -50,7 +51,7 @@ func BenchmarkBarUpsertCold(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if err := NewBars(pool).Upsert(id, bars); err != nil {
+		if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -58,13 +59,13 @@ func BenchmarkBarUpsertCold(b *testing.B) {
 
 func BenchmarkBarUpsertTail(b *testing.B) {
 	pool, id := benchPool(b)
-	if err := NewBars(pool).Upsert(id, benchBars(250)); err != nil {
+	if err := repo.NewBars(pool).Upsert(id, benchBars(250)); err != nil {
 		b.Fatal(err)
 	}
 	tail := benchBars(251)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if err := NewBars(pool).Upsert(id, tail); err != nil {
+		if err := repo.NewBars(pool).Upsert(id, tail); err != nil {
 			b.Fatal(err)
 		}
 	}

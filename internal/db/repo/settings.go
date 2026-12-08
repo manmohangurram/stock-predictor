@@ -31,3 +31,17 @@ func (s *Settings) Put(key, value string, now time.Time) error {
 		key, value, tstamp.From(now))
 	return err
 }
+
+// Time reads a marker stored as a timestamp: the zero time when the key was never written.
+func (s *Settings) Time(key string) (time.Time, error) {
+	v, err := s.Get(key)
+	if err != nil || v == nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, *v)
+}
+
+func (s *Settings) Delete(key string) error {
+	_, err := s.db.Exec("DELETE FROM settings WHERE key = ?", key)
+	return err
+}
