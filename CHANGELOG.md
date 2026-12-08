@@ -1,3 +1,29 @@
+## v1.9.0
+
+The monthly rotation writes the plan it meant to write, and every query in the app now lives in one
+package. The second half is a refactor with no intended behaviour change; the first half is a fix.
+
+### Fixed
+
+- **A monthly rotation stored its two signals one column out of step.** The insert named
+  `(id, instrument_id, action, qty, entry, …)` but passed `qty, price, …`, so the quantity was
+  written into the `id` column, the price into `qty`, the expiry into `entry`, and the generated
+  uuid into `confidence`. The pair still came back with ids, which is why nothing looked broken —
+  the plan it produced was nonsense. Both legs now bind in order, with a test that fails if a
+  rotation row's `id`, `qty`, `entry`, `confidence` or `pair_id` lands anywhere but its own column.
+
+### Changed
+
+- **One package owns every query.** `internal/db/repo` now holds all of them — one file per table
+  family (`news`, `bars`, `trades`, `engine`, `api`, `wire`, `ipo`, `auth`, `rules_llm`, `jobs`,
+  `runs`, `watchlist`, `candidates`, `settings`) — and no domain package opens a query of its own.
+  Transactions moved whole: a fill, a plan approval, an IPO allotment, an archive and a month reset
+  each commit inside the method that owns them. No behaviour is intended to change.
+- **A test holds the line.** `TestNoSQLOutsideTheRepository` walks `internal/` and fails the build if
+  a `Query`, `QueryRow`, `Exec` or `Prepare` carrying SQL appears outside the repository.
+
+---
+
 ## v1.8.4
 
 One setting, one way in and out; the news wire and the suggestions come through the repository too,
