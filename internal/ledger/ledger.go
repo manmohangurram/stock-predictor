@@ -32,7 +32,7 @@ type PositionRow struct {
 // Positions returns open and closed rows. Archiving an instrument is the only thing that
 // removes a row from the ledger; a full sale only flips its state.
 func Positions(pool *sql.DB, mode models.Mode) ([]PositionRow, error) {
-	rows, err := repo.NewPositions(pool).LedgerRows(string(mode))
+	rows, err := repo.For(pool).Positions.LedgerRows(string(mode))
 	if err != nil {
 		return nil, err
 	}

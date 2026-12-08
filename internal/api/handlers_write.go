@@ -29,7 +29,7 @@ func httpxClientFor(rt *rules.Runtime) (*http.Client, error) {
 
 func archiveInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	instruments := repo.NewInstruments(st.Pool)
+	instruments := st.Repo.Instruments
 	state, err := instruments.StateBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
@@ -64,7 +64,7 @@ func archiveInstrument(c *gin.Context, st *AppState) {
 // deleteInstrument erases one instrument and everything recorded against it, and returns its cash to the pot.
 func deleteInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	instruments := repo.NewInstruments(st.Pool)
+	instruments := st.Repo.Instruments
 	id, classRaw, err := instruments.IDAndClassBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
@@ -130,12 +130,12 @@ func deleteInstrument(c *gin.Context, st *AppState) {
 
 func restoreInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	id, err := instrumentIDBySymbol(st.Pool, symbol)
+	id, err := instrumentIDBySymbol(st, symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
 	}
-	res, err := repo.NewInstruments(st.Pool).RestoreArchived(id)
+	res, err := st.Repo.Instruments.RestoreArchived(id)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -156,7 +156,7 @@ func setTargetProfit(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, c.Param("symbol"))
+	id, err := instrumentIDBySymbol(st, c.Param("symbol"))
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -179,7 +179,7 @@ func setTargetProfit(c *gin.Context, st *AppState) {
 			return
 		}
 	}
-	if err := repo.NewInstruments(st.Pool).SetTargetProfit(id, body.TargetProfitPct); err != nil {
+	if err := st.Repo.Instruments.SetTargetProfit(id, body.TargetProfitPct); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -215,7 +215,7 @@ func recordTrade(c *gin.Context, st *AppState) {
 		}
 		mode = m
 	}
-	id, err := instrumentIDBySymbol(st.Pool, c.Param("symbol"))
+	id, err := instrumentIDBySymbol(st, c.Param("symbol"))
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -288,7 +288,7 @@ func postPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("qty and avg_cost must be positive"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, body.Symbol)
+	id, err := instrumentIDBySymbol(st, body.Symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -304,7 +304,7 @@ func postPosition(c *gin.Context, st *AppState) {
 		return
 	}
 	now := time.Now()
-	if err := repo.NewPositions(st.Pool).Add(repo.PositionInsert{
+	if err := st.Repo.Positions.Add(repo.PositionInsert{
 		InstrumentID: id, Qty: body.Qty, AvgCost: body.AvgCost, Stop: body.Stop,
 		Target: body.Target, Now: now,
 	}, func(tx *sql.Tx) error {
@@ -345,7 +345,7 @@ func patchPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	oldQty, avgCost, err := repo.NewPositions(st.Pool).QtyAndCost(id)
+	oldQty, avgCost, err := st.Repo.Positions.QtyAndCost(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no position"))
 		return
@@ -353,7 +353,7 @@ func patchPosition(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if err := repo.NewPositions(st.Pool).Patch(id, oldQty,
+	if err := st.Repo.Positions.Patch(id, oldQty,
 		repo.PositionPatch{Qty: body.Qty, Stop: body.Stop, Target: body.Target, State: body.State},
 		func(tx *sql.Tx, sold float64, classRaw string, hasClass bool) error {
 			bucket := ""
@@ -382,7 +382,7 @@ func postIPO(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	id, err := instrumentIDBySymbol(st.Pool, body.Symbol)
+	id, err := instrumentIDBySymbol(st, body.Symbol)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -412,7 +412,7 @@ func approveSignal(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
-	planID, err := repo.NewSignals(st.Pool).PlanID(id)
+	planID, err := st.Repo.Signals.PlanID(id)
 	if err != nil && err != sql.ErrNoRows {
 		respondErr(c, internalErr(err))
 		return
@@ -422,7 +422,7 @@ func approveSignal(c *gin.Context, st *AppState) {
 		return
 	}
 
-	sig, err := repo.NewSignals(st.Pool).ApprovalInput(id)
+	sig, err := st.Repo.Signals.ApprovalInput(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no decision "+id))
 		return
@@ -482,14 +482,14 @@ func approveSignal(c *gin.Context, st *AppState) {
 		return
 	}
 	note := fmt.Sprintf("decision %s", id)
-	_, err = repo.NewFills(st.Pool).TradedNote(note, sig.InstrumentID)
+	_, err = st.Repo.Fills.TradedNote(note, sig.InstrumentID)
 	recorded := err == sql.ErrNoRows
 	if err == sql.ErrNoRows {
 		if rerr := trades.Record(st.Pool, sig.InstrumentID, side, fillQty, fillPrice, &note, &when, mode); rerr != nil {
 			respondErr(c, badRequest(rerr.Error()))
 			return
 		}
-		if aerr := repo.NewPositions(st.Pool).ApplyExit(sig.InstrumentID, string(mode),
+		if aerr := st.Repo.Positions.ApplyExit(sig.InstrumentID, string(mode),
 			nullFloat(sig.Stop), nullFloat(sig.Target)); aerr != nil {
 			respondErr(c, internalErr(aerr))
 			return
@@ -498,7 +498,7 @@ func approveSignal(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	if err := repo.NewSignals(st.Pool).Approve(id, fillQty, fillPrice, time.Now()); err != nil {
+	if err := st.Repo.Signals.Approve(id, fillQty, fillPrice, time.Now()); err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
@@ -522,7 +522,7 @@ type planLeg struct {
 }
 
 func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody) {
-	stored, err := repo.NewSignals(st.Pool).PendingLegs(plan)
+	stored, err := st.Repo.Signals.PendingLegs(plan)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -598,7 +598,7 @@ func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody
 		}
 	}
 	bucket := ""
-	if classRaw, cerr := repo.NewInstruments(st.Pool).ClassByID(legs[0].InstrumentID); cerr == nil {
+	if classRaw, cerr := st.Repo.Instruments.ClassByID(legs[0].InstrumentID); cerr == nil {
 		class, _ := models.ParseAssetClass(classRaw)
 		bucket = rules.BucketFor(class)
 	}
@@ -645,7 +645,7 @@ func approvePlan(c *gin.Context, st *AppState, id, plan string, body approveBody
 	}
 
 	// One transaction for the whole plan: a leg that cannot post undoes the legs before it.
-	posted, err := repo.NewSignals(st.Pool).PostPlan(legsToPost, when, time.Now(), string(mode),
+	posted, err := st.Repo.Signals.PostPlan(legsToPost, when, time.Now(), string(mode),
 		func(tx *sql.Tx, leg repo.PlanLegPost) error {
 			return trades.RecordOn(tx, leg.InstrumentID, trades.Side(leg.Side), leg.Qty, leg.Price,
 				&leg.Note, &when, mode)
@@ -669,7 +669,7 @@ func rejectSignal(c *gin.Context, st *AppState) {
 		Reason *string `json:"reason"`
 	}
 	_ = c.ShouldBindJSON(&body)
-	planID, err := repo.NewSignals(st.Pool).PlanID(id)
+	planID, err := st.Repo.Signals.PlanID(id)
 	if err != nil && err != sql.ErrNoRows {
 		respondErr(c, internalErr(err))
 		return
@@ -684,9 +684,9 @@ func rejectSignal(c *gin.Context, st *AppState) {
 	// Rejecting one leg of a plan rejects the plan: half its moves gone is not a plan.
 	var n int64
 	if planID.Valid && planID.String != "" {
-		n, err = repo.NewSignals(st.Pool).RejectWithPlan(id, planID.String, reason, time.Now())
+		n, err = st.Repo.Signals.RejectWithPlan(id, planID.String, reason, time.Now())
 	} else {
-		n, err = repo.NewSignals(st.Pool).RejectOne(id, reason, time.Now())
+		n, err = st.Repo.Signals.RejectOne(id, reason, time.Now())
 	}
 	if err != nil {
 		respondErr(c, internalErr(err))
@@ -747,7 +747,7 @@ func startRun(c *gin.Context, st *AppState) {
 	}
 	if symbol != nil {
 		// Fail before writing a run row for an instrument that does not exist.
-		if _, err := instrumentIDBySymbol(st.Pool, *symbol); err != nil {
+		if _, err := instrumentIDBySymbol(st, *symbol); err != nil {
 			respondErr(c, err)
 			return
 		}

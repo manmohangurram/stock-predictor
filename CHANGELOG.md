@@ -26,6 +26,10 @@ package. The second half is a refactor with no intended behaviour change; the fi
   each commit inside the method that owns them. No behaviour is intended to change.
 - **A test holds the line.** `TestNoSQLOutsideTheRepository` walks `internal/` and fails the build if
   a `Query`, `QueryRow`, `Exec` or `Prepare` carrying SQL appears outside the repository.
+- **One set of repositories, built once.** `repo.For(pool)` hands back the same pointers for a
+  connection instead of a fresh object per call, so the poll and every handler work from one object
+  graph. `TestThePoolGetsOneSetOfRepositories` checks it. The transaction wrappers are still built
+  per transaction, because they belong to one `*sql.Tx`.
 
 ---
 

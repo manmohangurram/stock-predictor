@@ -154,11 +154,11 @@ func underCap(count, cap int64) bool {
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {
-	return repo.NewSettings(pool).Time(key)
+	return repo.For(pool).Settings.Time(key)
 }
 
 func settingValue(pool *sql.DB, key string) (string, error) {
-	v, err := repo.NewSettings(pool).Get(key)
+	v, err := repo.For(pool).Settings.Get(key)
 	if err != nil || v == nil {
 		return "", err
 	}
@@ -177,12 +177,12 @@ func putMarker(pool *sql.DB, key string, now time.Time) error {
 }
 
 func putSetting(pool *sql.DB, key, value string, now time.Time) error {
-	return repo.NewSettings(pool).Put(key, value, now)
+	return repo.For(pool).Settings.Put(key, value, now)
 }
 
 // The active book and every watched name, one target per stock.
 func loadTargets(pool *sql.DB) ([]Target, error) {
-	found, err := repo.NewNewsInstruments(pool).Targets()
+	found, err := repo.For(pool).NewsInstruments.Targets()
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func loadTargets(pool *sql.DB) ([]Target, error) {
 }
 
 func watchOnly(pool *sql.DB) []Target {
-	found, err := repo.NewNewsInstruments(pool).Watched()
+	found, err := repo.For(pool).NewsInstruments.Watched()
 	if err != nil {
 		slog.Debug("news watch targets unavailable", "error", err)
 		return nil
@@ -216,7 +216,7 @@ func save(pool *sql.DB, h models.Headline, links []string) (int, error) {
 	if len(links) == 1 {
 		single = links[0]
 	}
-	return repo.NewNewsStories(pool).Save(h, single, links)
+	return repo.For(pool).NewsStories.Save(h, single, links)
 }
 
 // Words that appear in half the market's names. A headline that says "Bank" names no bank.

@@ -31,7 +31,7 @@ func TestARefusedDailySeriesFallsBackToTheStoredOne(t *testing.T) {
 	}
 	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
         VALUES (?, 'X.NS', 'stock', 'X', 'INR', 1)`, instrument.ID)
-	if err := repo.NewBars(p).Upsert(instrument.ID, []models.Bar{
+	if err := repo.For(p).Bars.Upsert(instrument.ID, []models.Bar{
 		{Ts: "2026-11-10T00:00:00.000000000+00:00", Open: 100, High: 101, Low: 99, Close: 100},
 	}); err != nil {
 		t.Fatal(err)

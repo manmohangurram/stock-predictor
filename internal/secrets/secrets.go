@@ -141,7 +141,7 @@ func IsEncrypted(value string) bool {
 
 // Encrypt any secret still sitting in the clear. Idempotent; runs on every boot.
 func Migrate(db *sql.DB) (int, error) {
-	stored, err := repo.NewSettings(db).All()
+	stored, err := repo.For(db).Settings.All()
 	if err != nil {
 		return 0, err
 	}
@@ -155,7 +155,7 @@ func Migrate(db *sql.DB) (int, error) {
 		if err != nil {
 			return changed, err
 		}
-		if err := repo.NewSettings(db).Update(k, sealed); err != nil {
+		if err := repo.For(db).Settings.Update(k, sealed); err != nil {
 			return changed, err
 		}
 		changed++
@@ -165,7 +165,7 @@ func Migrate(db *sql.DB) (int, error) {
 
 // Read a secret, decrypting when needed. Old plaintext rows still work.
 func GetSecret(db *sql.DB, name string) (string, error) {
-	stored, err := repo.NewSettings(db).Get(name)
+	stored, err := repo.For(db).Settings.Get(name)
 	if err != nil {
 		return "", err
 	}
@@ -189,12 +189,12 @@ func PutSecret(db *sql.DB, name, plaintext string) error {
 	if err != nil {
 		return err
 	}
-	return repo.NewSettings(db).Put(name, sealed, time.Now())
+	return repo.For(db).Settings.Put(name, sealed, time.Now())
 }
 
 // True when a value is stored for this key but cannot be opened — the SECRET_KEY changed.
 func Unreadable(db *sql.DB, name string) (bool, error) {
-	stored, err := repo.NewSettings(db).Get(name)
+	stored, err := repo.For(db).Settings.Get(name)
 	if err != nil {
 		return false, err
 	}

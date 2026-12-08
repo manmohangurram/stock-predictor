@@ -33,6 +33,7 @@ type ManualRequest struct {
 
 type AppState struct {
 	Pool   *sql.DB
+	Repo   *repo.Repos
 	Cfg    *config.Config
 	Manual chan ManualRequest
 
@@ -75,7 +76,7 @@ func (st *AppState) AMFIText() *string {
 }
 
 func NewState(pool *sql.DB, cfg *config.Config) *AppState {
-	return &AppState{Pool: pool, Cfg: cfg}
+	return &AppState{Pool: pool, Repo: repo.For(pool), Cfg: cfg}
 }
 
 type ApiError struct {
@@ -242,8 +243,8 @@ func modeOf(raw string) (models.Mode, *ApiError) {
 	return "", badRequest(fmt.Sprintf("mode must be long or trade, got %q", raw))
 }
 
-func instrumentIDBySymbol(pool *sql.DB, symbol string) (string, error) {
-	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+func instrumentIDBySymbol(st *AppState, symbol string) (string, error) {
+	id, err := st.Repo.Instruments.IDBySymbolExact(symbol)
 	if err == sql.ErrNoRows {
 		return "", notFound("no instrument " + symbol)
 	}
@@ -263,8 +264,8 @@ func pathID(c *gin.Context) (int64, error) {
 
 // The tag fingerprints the data, not row counts: approving changes no id, editing a fill changes
 // values in place, and archiving flips a flag. Counting rows answered 304 through all three.
-func dashboardETag(pool *sql.DB, mode models.Mode) (string, error) {
-	tag, err := repo.NewFingerprints(pool).Dashboard(string(mode))
+func dashboardETag(st *AppState, mode models.Mode) (string, error) {
+	tag, err := st.Repo.Fingerprints.Dashboard(string(mode))
 	if err != nil {
 		return "", err
 	}
@@ -276,8 +277,8 @@ func dashboardETag(pool *sql.DB, mode models.Mode) (string, error) {
 
 // The decisions fingerprint covers what the queue's numbers are made of: the rows, their
 // statuses, and the money the purses hold. A quiet poll answers 304 with no body.
-func decisionsETag(pool *sql.DB, mode models.Mode, status string) (string, error) {
-	tag, err := repo.NewFingerprints(pool).Decisions()
+func decisionsETag(st *AppState, mode models.Mode, status string) (string, error) {
+	tag, err := st.Repo.Fingerprints.Decisions()
 	if err != nil {
 		return "", err
 	}

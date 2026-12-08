@@ -9,7 +9,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ipo"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
@@ -38,7 +37,7 @@ func listIPOs(c *gin.Context, st *AppState) {
 	c.JSON(http.StatusOK, gin.H{
 		"rows":      out,
 		"today":     today,
-		"synced_at": syncedAt(st.Pool),
+		"synced_at": syncedAt(st),
 	})
 }
 
@@ -235,8 +234,8 @@ func ipoErr(err error) error {
 	return badRequest(err.Error())
 }
 
-func syncedAt(pool *sql.DB) string {
-	at, _ := repo.NewNSEIssues(pool).SyncedAt()
+func syncedAt(st *AppState) string {
+	at, _ := st.Repo.NSEIssues.SyncedAt()
 	if !at.Valid {
 		return ""
 	}

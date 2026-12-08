@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 )
 
@@ -33,7 +34,7 @@ func TestANewTradePlanRetiresTheOneItReplaces(t *testing.T) {
 	keep := ids.New()
 	insert(keep, "pending", "trade", now)
 
-	if err := supersedePendingPlans(p, keep, now); err != nil {
+	if err := supersedePendingPlans(repo.For(p), keep, now); err != nil {
 		t.Fatal(err)
 	}
 

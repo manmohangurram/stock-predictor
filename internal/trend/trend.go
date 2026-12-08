@@ -130,7 +130,7 @@ func (c candidate) disagreesWith(lastClose *float64) string {
 
 // SweepGlances drops the names a plan call looked at and never used.
 func SweepGlances(pool *sql.DB) (int64, error) {
-	dropped, err := repo.NewInstruments(pool).SweepUnusedGlances()
+	dropped, err := repo.For(pool).Instruments.SweepUnusedGlances()
 	if err != nil {
 		return dropped, err
 	}
@@ -206,7 +206,7 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			slog.Debug("trade candidate skipped: no quote", "symbol", g.symbol, "error", err)
 			continue
 		}
-		if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
+		if err := repo.For(pool).Bars.Upsert(id, bars); err != nil {
 			continue
 		}
 		last := bars[len(bars)-1].Close
@@ -231,10 +231,10 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			continue
 		}
 		if news, err := m.News(g.symbol); err == nil && len(news) > 0 {
-			_ = repo.NewNews(pool).Store(id, news)
+			_ = repo.For(pool).News.Store(id, news)
 		}
 		var knownName *string
-		if name, err := repo.NewInstruments(pool).NameByID(id); err == nil {
+		if name, err := repo.For(pool).Instruments.NameByID(id); err == nil {
 			if strings.TrimSpace(name) != "" && !strings.EqualFold(g.shortName(), strings.TrimSpace(name)) {
 				knownName = &name
 			}
@@ -347,7 +347,7 @@ func rupeesMoved(c candidate) float64 {
 // price.
 func tradeState(pool *sql.DB) map[string]bool {
 	out := map[string]bool{}
-	symbols, err := repo.NewInstruments(pool).TradeBook()
+	symbols, err := repo.For(pool).Instruments.TradeBook()
 	if err != nil {
 		return out
 	}
@@ -489,7 +489,7 @@ func derefPct(v *float64) float64 {
 // loadCandidates reads the day's list once it has been asked: the names are fixed for the day, the
 // prices are not, and the evidence block re-reads those on every ask.
 func loadCandidates(pool *sql.DB, day string) ([]candidate, error) {
-	stored, err := repo.NewCandidates(pool).List(day)
+	stored, err := repo.For(pool).Candidates.List(day)
 	if err != nil {
 		return nil, err
 	}
@@ -504,20 +504,20 @@ func loadCandidates(pool *sql.DB, day string) ([]candidate, error) {
 }
 
 func storeCandidate(pool *sql.DB, day string, c candidate, now time.Time) error {
-	return repo.NewCandidates(pool).Store(day, repo.Candidate{
+	return repo.For(pool).Candidates.Store(day, repo.Candidate{
 		Symbol: c.symbol, Source: c.source, Why: c.why,
 		LTP: c.ltp, ChangePct: c.changePct, PreviousClose: c.previousClose, Turnover: c.turnover,
 	}, now)
 }
 
 func setMarker(pool *sql.DB, key, value string) error {
-	return repo.NewSettings(pool).Put(key, value, time.Now())
+	return repo.For(pool).Settings.Put(key, value, time.Now())
 }
 
 // The instrument for a discovered symbol: found, or created for this tick only. The bool says the
 // row is available to use; a symbol already held in the trade pot returns false.
 func ensureInstrument(pool *sql.DB, yahooSymbol, shortName string) (string, bool, error) {
-	instruments := repo.NewInstruments(pool)
+	instruments := repo.For(pool).Instruments
 	id, err := instruments.IDBySymbol(yahooSymbol)
 	if err == nil {
 		held, herr := instruments.TradeHeldQty(id)
@@ -537,12 +537,12 @@ func ensureInstrument(pool *sql.DB, yahooSymbol, shortName string) (string, bool
 }
 
 func loadBars(pool *sql.DB, instrumentID string) ([]models.Bar, error) {
-	return repo.NewBars(pool).Recent(instrumentID, 60)
+	return repo.For(pool).Bars.Recent(instrumentID, 60)
 }
 
 func recentHeadlines(pool *sql.DB, instrumentID string, now time.Time) ([][2]string, error) {
 	since := now.AddDate(0, 0, -int(NewsWindowDays))
-	rows, err := repo.NewNews(pool).Recent(instrumentID, since, 4)
+	rows, err := repo.For(pool).News.Recent(instrumentID, since, 4)
 	if err != nil {
 		return nil, err
 	}

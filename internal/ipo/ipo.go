@@ -95,14 +95,14 @@ func Save(pool *sql.DB, key string, in Input, now time.Time) (Row, error) {
 		return Row{}, ErrRouted
 	case err == nil:
 		stored := storedIPO(existing.ID, f)
-		if err := repo.NewIPOs(pool).Update(stored, now); err != nil {
+		if err := repo.For(pool).IPOs.Update(stored, now); err != nil {
 			return Row{}, err
 		}
 		return Get(pool, f.name)
 	case !errors.Is(err, sql.ErrNoRows):
 		return Row{}, err
 	}
-	if err := repo.NewIPOs(pool).Insert(storedIPO(ids.New(), f), now); err != nil {
+	if err := repo.For(pool).IPOs.Insert(storedIPO(ids.New(), f), now); err != nil {
 		return Row{}, err
 	}
 	return Get(pool, f.name)
@@ -132,7 +132,7 @@ func Mark(pool *sql.DB, key, outcome string, qty float64, now time.Time) (Row, e
 			return Row{}, err
 		}
 	case StatusNotAllotted:
-		if err := repo.NewIPOs(pool).MarkNotAllotted(row.ID, StatusNotAllotted, now); err != nil {
+		if err := repo.For(pool).IPOs.MarkNotAllotted(row.ID, StatusNotAllotted, now); err != nil {
 			return Row{}, err
 		}
 	default:
@@ -157,7 +157,7 @@ func allot(pool *sql.DB, row Row, qty float64, now time.Time) error {
 	}
 	symbol := yahoo(*row.Symbol)
 	note := "IPO allotment at the applied price"
-	return repo.NewIPOs(pool).Allot(repo.AllotInput{
+	return repo.For(pool).IPOs.Allot(repo.AllotInput{
 		IPOID: row.ID, Symbol: symbol, Name: row.Name, Qty: qty, Price: price,
 		Status: StatusAllotted, Now: now,
 	}, func(tx *sql.Tx, instrumentID string) error {
@@ -167,7 +167,7 @@ func allot(pool *sql.DB, row Row, qty float64, now time.Time) error {
 }
 
 func Get(pool *sql.DB, key string) (Row, error) {
-	stored, err := repo.NewIPOs(pool).GetByName(strings.TrimSpace(key))
+	stored, err := repo.For(pool).IPOs.GetByName(strings.TrimSpace(key))
 	if err != nil {
 		return Row{}, err
 	}
@@ -175,7 +175,7 @@ func Get(pool *sql.DB, key string) (Row, error) {
 }
 
 func GetByID(pool *sql.DB, id string) (Row, error) {
-	stored, err := repo.NewIPOs(pool).GetByID(id)
+	stored, err := repo.For(pool).IPOs.GetByID(id)
 	if err != nil {
 		return Row{}, err
 	}
@@ -184,7 +184,7 @@ func GetByID(pool *sql.DB, id string) (Row, error) {
 
 // List is every issue, soonest listing first, because the listing is the deadline that matters.
 func List(pool *sql.DB) ([]Row, error) {
-	stored, err := repo.NewIPOs(pool).List()
+	stored, err := repo.For(pool).IPOs.List()
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func OutcomeDue(r Row, today string) bool {
 }
 
 func Remove(pool *sql.DB, key string) error {
-	n, err := repo.NewIPOs(pool).RemoveByName(strings.TrimSpace(key))
+	n, err := repo.For(pool).IPOs.RemoveByName(strings.TrimSpace(key))
 	if err != nil {
 		return err
 	}

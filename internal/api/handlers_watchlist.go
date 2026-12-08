@@ -1,14 +1,12 @@
 package api
 
 import (
-	"database/sql"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/watchlist"
@@ -49,7 +47,7 @@ func postWatchlist(c *gin.Context, st *AppState) {
 	}
 	// A missed refresh is not a failed add: the next scan fills the tape in.
 	if rt, err := rules.LoadRuntime(st.Pool); err == nil {
-		refreshWatchBars(st.Pool, &rt, row.Symbol)
+		refreshWatchBars(st, &rt, row.Symbol)
 	}
 	if fresh, err := watchlist.List(st.Pool); err == nil {
 		for _, r := range fresh {
@@ -71,7 +69,7 @@ func removeWatchlist(c *gin.Context, st *AppState) {
 
 // refreshWatchBars stores a fresh daily series under the name's inactive instrument so the row's
 // tape and the overview chart have something to draw.
-func refreshWatchBars(pool *sql.DB, rt *rules.Runtime, symbol string) {
+func refreshWatchBars(st *AppState, rt *rules.Runtime, symbol string) {
 	source, err := market.NewYahooSource(rt)
 	if err != nil {
 		return
@@ -80,12 +78,12 @@ func refreshWatchBars(pool *sql.DB, rt *rules.Runtime, symbol string) {
 	if err != nil || len(bars) == 0 {
 		return
 	}
-	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	id, err := st.Repo.Instruments.IDBySymbolExact(symbol)
 	if err != nil {
 		return
 	}
-	if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
+	if err := st.Repo.Bars.Upsert(id, bars); err != nil {
 		return
 	}
-	_ = watchlist.RefreshMetrics(pool, symbol)
+	_ = watchlist.RefreshMetrics(st.Pool, symbol)
 }

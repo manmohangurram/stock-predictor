@@ -55,7 +55,7 @@ func Cost(qty, price float64, class models.AssetClass) float64 {
 }
 
 func BudgetTotalIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	sum, err := repo.NewCashLedger(pool).BudgetTotal(string(mode))
+	sum, err := repo.For(pool).CashLedger.BudgetTotal(string(mode))
 	if err != nil {
 		return 0, fmt.Errorf("sum budget: %w", err)
 	}
@@ -68,14 +68,14 @@ func Committed(pool *sql.DB) (float64, error) {
 }
 
 func CommittedIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	pos, err := repo.NewPositions(pool).CommittedCost(string(mode))
+	pos, err := repo.For(pool).Positions.CommittedCost(string(mode))
 	if err != nil {
 		return 0, fmt.Errorf("sum positions: %w", err)
 	}
 	// IPO applications are a long-term instrument; trading never reserves for them.
 	var ipo float64
 	if mode == models.ModeLong {
-		if ipo, err = repo.NewIPOApplications(pool).PendingTotal(); err != nil {
+		if ipo, err = repo.For(pool).IPOApplications.PendingTotal(); err != nil {
 			return 0, fmt.Errorf("sum ipo reservations: %w", err)
 		}
 	}
@@ -90,7 +90,7 @@ func CashIn(pool *sql.DB, mode models.Mode) (float64, error) {
 
 // Cash in one purse. "" is the pot's main purse; "mf" is the mutual-fund purse.
 func CashInBucket(pool *sql.DB, mode models.Mode, bucket string) (float64, error) {
-	sum, err := repo.NewCashLedger(pool).SumInBucket(string(mode), bucket)
+	sum, err := repo.For(pool).CashLedger.SumInBucket(string(mode), bucket)
 	if err != nil {
 		return 0, fmt.Errorf("sum cash: %w", err)
 	}
@@ -116,7 +116,7 @@ func AvailableIn(pool *sql.DB, mode models.Mode) (float64, error) {
 	var ipo float64
 	if mode == models.ModeLong {
 		var err error
-		if ipo, err = repo.NewIPOApplications(pool).PendingTotal(); err != nil {
+		if ipo, err = repo.For(pool).IPOApplications.PendingTotal(); err != nil {
 			return 0, fmt.Errorf("sum ipo reservations: %w", err)
 		}
 	}
@@ -154,7 +154,7 @@ func RecordAt(pool *sql.DB, entry NewCashEntry, ts string) error {
 }
 
 func RecordAtMode(pool *sql.DB, entry NewCashEntry, ts string, mode models.Mode) error {
-	return recordEntry(repo.NewCashLedger(pool).Insert, entry, ts, mode)
+	return recordEntry(repo.For(pool).CashLedger.Insert, entry, ts, mode)
 }
 
 // The same insert on a transaction, so a fill can post its money in the same transaction
@@ -178,7 +178,7 @@ func recordEntry(insert cashInsert, entry NewCashEntry, ts string, mode models.M
 
 func ReserveIPO(pool *sql.DB, instrumentID string, qty, price float64) error {
 	amount := Cost(qty, price, models.ClassIpo)
-	if err := repo.NewIPOApplications(pool).Reserve(instrumentID, qty, amount, time.Now()); err != nil {
+	if err := repo.For(pool).IPOApplications.Reserve(instrumentID, qty, amount, time.Now()); err != nil {
 		return fmt.Errorf("insert ipo application: %w", err)
 	}
 	return nil

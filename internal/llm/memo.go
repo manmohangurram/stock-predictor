@@ -28,7 +28,7 @@ func Fingerprint(headlines []models.Headline) string {
 
 // True when the model has already answered for exactly this headline set.
 func Unchanged(pool *sql.DB, instrumentID string, fp string) (bool, error) {
-	stored, ok, err := repo.NewMemos(pool).Fingerprint(instrumentID)
+	stored, ok, err := repo.For(pool).Memos.Fingerprint(instrumentID)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -49,7 +49,7 @@ func ShouldCall(pool *sql.DB, instrumentID string, price float64, now time.Time,
 	if headlinesChanged {
 		return true, nil
 	}
-	state, ok, err := repo.NewMemos(pool).State(instrumentID)
+	state, ok, err := repo.For(pool).Memos.State(instrumentID)
 	if err != nil {
 		return false, err
 	}
@@ -69,9 +69,9 @@ func ShouldCall(pool *sql.DB, instrumentID string, price float64, now time.Time,
 // Recorded after every attempt, success or failure: a failing call must not loop every
 // tick.
 func RecordMemoCall(pool *sql.DB, instrumentID string, price float64, now time.Time, headlineFP string) error {
-	return repo.NewMemos(pool).RecordCall(instrumentID, headlineFP, price, now)
+	return repo.For(pool).Memos.RecordCall(instrumentID, headlineFP, price, now)
 }
 
 func Remember(pool *sql.DB, instrumentID string, fp string) error {
-	return repo.NewMemos(pool).Remember(instrumentID, fp, time.Now())
+	return repo.For(pool).Memos.Remember(instrumentID, fp, time.Now())
 }

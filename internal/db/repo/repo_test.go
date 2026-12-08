@@ -98,3 +98,17 @@ func TestASettingReadThatWasNeverWrittenIsNil(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+func TestThePoolGetsOneSetOfRepositories(t *testing.T) {
+	p := pool(t)
+	first, second := repo.For(p), repo.For(p)
+	if first != second {
+		t.Fatal("For built a second set for the same pool")
+	}
+	if first.News != second.News || first.Signals != second.Signals {
+		t.Fatal("the fields are not the same pointers")
+	}
+	if first.Pool() != p {
+		t.Fatal("Pool did not return the connection it was built on")
+	}
+}

@@ -27,7 +27,7 @@ type ApiCallRow struct {
 }
 
 func RecordCall(pool *sql.DB, row ApiCallRow) error {
-	return repo.NewAPICalls(pool).Record(repo.APICallRecord{
+	return repo.For(pool).APICalls.Record(repo.APICallRecord{
 		ConversationID: row.ConversationID, Round: row.Round, Endpoint: row.Endpoint,
 		Trigger: row.Trigger, Purpose: row.Purpose, PromptTemplate: row.PromptTemplate,
 		PromptHash: row.PromptHash, RequestJSON: row.RequestJSON, ResponseJSON: row.ResponseJSON,
@@ -41,5 +41,5 @@ func RecordCall(pool *sql.DB, row ApiCallRow) error {
 // the file and nothing reads them.
 func PruneCalls(pool *sql.DB, days int64) (int64, error) {
 	cutoff := time.Now().UTC().AddDate(0, 0, -int(days)).Format("2006-01-02T15:04:05.000000000+00:00")
-	return repo.NewAPICalls(pool).PruneBefore(cutoff)
+	return repo.For(pool).APICalls.PruneBefore(cutoff)
 }

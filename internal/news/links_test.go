@@ -121,5 +121,5 @@ func TestAReadReplacesItsOwnLinksAndKeepsOurs(t *testing.T) {
 
 func linksForTest(t *testing.T, pool *sql.DB, newsID string) (map[string]string, error) {
 	t.Helper()
-	return repo.NewNewsLinks(pool).For(newsID)
+	return repo.For(pool).NewsLinks.For(newsID)
 }

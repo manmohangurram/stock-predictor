@@ -321,7 +321,7 @@ func LimitsBlock(limits rules.Limits, pot, alreadySpent float64) string {
 
 func DailyChatCalls(db *sql.DB) (int64, error) {
 	start := time.Now().UTC().Format("2006-01-02")
-	return repo.NewAPICalls(db).ChatCountSince(start)
+	return repo.For(db).APICalls.ChatCountSince(start)
 }
 
 func truncateChars(s string, n int) string {

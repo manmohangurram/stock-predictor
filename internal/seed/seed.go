@@ -136,7 +136,7 @@ func Run(pool *sql.DB, client *http.Client, withPositions bool) (Report, error) 
 }
 
 func insertInstrument(pool *sql.DB, symbol string, class models.AssetClass, name string) (int, error) {
-	n, err := repo.NewInstruments(pool).InsertIfAbsent(ids.New(), symbol, string(class), name)
+	n, err := repo.For(pool).Instruments.InsertIfAbsent(ids.New(), symbol, string(class), name)
 	if err != nil {
 		return 0, err
 	}
@@ -144,11 +144,11 @@ func insertInstrument(pool *sql.DB, symbol string, class models.AssetClass, name
 }
 
 func instrumentID(pool *sql.DB, symbol string) (string, error) {
-	return repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	return repo.For(pool).Instruments.IDBySymbolExact(symbol)
 }
 
 func hasPosition(pool *sql.DB, instrumentID string) (bool, error) {
-	n, err := repo.NewPositions(pool).OpenCount(instrumentID)
+	n, err := repo.For(pool).Positions.OpenCount(instrumentID)
 	return n > 0, err
 }
 

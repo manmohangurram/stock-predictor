@@ -96,7 +96,7 @@ func Run(pool *sql.DB, source market.MarketSource, now time.Time, gate *Gate) (R
 		}
 		if active {
 			// It was bought: the waiting room is over.
-			removed, err := repo.NewWatchlist(pool).DeleteBySymbol(c.Symbol)
+			removed, err := repo.For(pool).Watchlist.DeleteBySymbol(c.Symbol)
 			if err != nil {
 				return report, err
 			}
@@ -317,7 +317,7 @@ func storeBars(pool *sql.DB, source market.MarketSource, symbol string) {
 	// names that mattered, rather than a synthetic one for every row.
 	if instrumentID, err := instrumentIDOf(pool, symbol); err == nil {
 		if bars, err := source.Bars(symbol); err == nil {
-			if err := repo.NewBars(pool).Upsert(instrumentID, bars); err != nil {
+			if err := repo.For(pool).Bars.Upsert(instrumentID, bars); err != nil {
 				slog.Debug("watch bars not stored", "symbol", symbol, "error", err)
 			}
 		}
@@ -325,11 +325,11 @@ func storeBars(pool *sql.DB, source market.MarketSource, symbol string) {
 }
 
 func instrumentIDOf(pool *sql.DB, symbol string) (string, error) {
-	return repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	return repo.For(pool).Instruments.IDBySymbolExact(symbol)
 }
 
 func isWatched(pool *sql.DB, symbol string) (bool, error) {
-	_, err := repo.NewWatchlist(pool).IDBySymbol(symbol)
+	_, err := repo.For(pool).Watchlist.IDBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -340,7 +340,7 @@ func isWatched(pool *sql.DB, symbol string) (bool, error) {
 }
 
 func isActive(pool *sql.DB, symbol string) (bool, error) {
-	s, err := repo.NewInstruments(pool).StateBySymbol(symbol)
+	s, err := repo.For(pool).Instruments.StateBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -351,11 +351,11 @@ func isActive(pool *sql.DB, symbol string) (bool, error) {
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {
-	return repo.NewSettings(pool).Time(key)
+	return repo.For(pool).Settings.Time(key)
 }
 
 func readCursor(pool *sql.DB, n int) int {
-	v, err := repo.NewSettings(pool).Get(cursorKey)
+	v, err := repo.For(pool).Settings.Get(cursorKey)
 	if err != nil || v == nil {
 		return 0
 	}
@@ -374,5 +374,5 @@ func nextCursor(start, end, n int) int {
 }
 
 func putSetting(pool *sql.DB, key, value string) error {
-	return repo.NewSettings(pool).Put(key, value, time.Now())
+	return repo.For(pool).Settings.Put(key, value, time.Now())
 }

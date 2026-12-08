@@ -192,7 +192,7 @@ func run(debug bool) error {
 
 	if flag("--ask") {
 		symbol := flagValue("--ask", "")
-		id, classRaw, name, err := repo.NewInstruments(pool).IDClassAndName(symbol)
+		id, classRaw, name, err := repo.For(pool).Instruments.IDClassAndName(symbol)
 		if err != nil {
 			return fmt.Errorf("no instrument %s — add it first", symbol)
 		}

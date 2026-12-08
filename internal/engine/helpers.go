@@ -12,12 +12,12 @@ import (
 	"stock-predictor/internal/secrets"
 )
 
-func getSetting(pool *sql.DB, key string) (*string, error) {
-	return repo.NewSettings(pool).Get(key)
+func getSetting(repos *repo.Repos, key string) (*string, error) {
+	return repos.Settings.Get(key)
 }
 
-func putSetting(pool *sql.DB, key, value string, now time.Time) error {
-	return repo.NewSettings(pool).Put(key, value, now)
+func putSetting(repos *repo.Repos, key, value string, now time.Time) error {
+	return repos.Settings.Put(key, value, now)
 }
 
 func mustJSON(v any) string {

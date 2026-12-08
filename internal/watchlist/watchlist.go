@@ -76,10 +76,11 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 	if by != "model" {
 		by = "user"
 	}
+	r := repo.For(pool)
 	var id string
 	var active int64
 	var archived sql.NullString
-	state, err := repo.NewInstruments(pool).StateBySymbol(symbol)
+	state, err := r.Instruments.StateBySymbol(symbol)
 	id, active, archived = state.ID, state.Active, state.Archived
 	switch {
 	case err == nil && active == 1 && !archived.Valid:
@@ -94,24 +95,24 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 			class = string(models.ClassStock)
 		}
 		id = ids.New()
-		if err := repo.NewInstruments(pool).CreateInactive(id, symbol, class, name); err != nil {
+		if err := r.Instruments.CreateInactive(id, symbol, class, name); err != nil {
 			return Row{}, err
 		}
 	case err != nil:
 		return Row{}, err
 	}
 
-	if _, err := repo.NewWatchlist(pool).IDBySymbol(symbol); err == nil {
+	if _, err := r.Watchlist.IDBySymbol(symbol); err == nil {
 		return Row{}, ErrWatched
 	} else if err != sql.ErrNoRows {
 		return Row{}, err
 	}
-	name, class, err := repo.NewInstruments(pool).NameAndClass(symbol)
+	name, class, err := r.Instruments.NameAndClass(symbol)
 	if err != nil {
 		return Row{}, err
 	}
 	rowID := ids.New()
-	if err := repo.NewWatchlist(pool).Insert(rowID, symbol, name, class, by, now, now.Add(Lease)); err != nil {
+	if err := r.Watchlist.Insert(rowID, symbol, name, class, by, now, now.Add(Lease)); err != nil {
 		return Row{}, err
 	}
 	if m != nil {
@@ -135,7 +136,7 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 
 // Remove forgets a watched name. The inactive instrument stays: it is the price cache, not the row.
 func Remove(pool *sql.DB, id string) error {
-	n, err := repo.NewWatchlist(pool).RemoveID(id)
+	n, err := repo.For(pool).Watchlist.RemoveID(id)
 	if err != nil {
 		return err
 	}
@@ -147,7 +148,7 @@ func Remove(pool *sql.DB, id string) error {
 
 // List reads every watched row, newest first, with the tape decoded.
 func List(pool *sql.DB) ([]Row, error) {
-	stored, err := repo.NewWatchlist(pool).List()
+	stored, err := repo.For(pool).Watchlist.List()
 	if err != nil {
 		return nil, err
 	}
@@ -174,14 +175,15 @@ func List(pool *sql.DB) ([]Row, error) {
 // RefreshMetrics recomputes a row's fall, sessions, tape and state from the stored bars. A name
 // without bars keeps whatever it had.
 func RefreshMetrics(pool *sql.DB, symbol string) error {
-	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	r := repo.For(pool)
+	id, err := r.Instruments.IDBySymbolExact(symbol)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil
 		}
 		return err
 	}
-	bars, err := repo.NewBars(pool).ChartSeries(id, "daily", 400)
+	bars, err := r.Bars.ChartSeries(id, "daily", 400)
 	if err != nil || len(bars) < 2 {
 		return nil
 	}
@@ -195,7 +197,7 @@ func RefreshMetrics(pool *sql.DB, symbol string) error {
 // SetMetrics writes a row's numbers.
 func SetMetrics(pool *sql.DB, symbol string, m Metrics) error {
 	tape, _ := json.Marshal(m.Tape)
-	return repo.NewWatchlist(pool).SetMetrics(symbol, m.Fell, int64(m.Sessions), m.State, string(tape))
+	return repo.For(pool).Watchlist.SetMetrics(symbol, m.Fell, int64(m.Sessions), m.State, string(tape))
 }
 
 // MeasureMetrics is the fall from the year's high, how long ago it was, the state a row shows and

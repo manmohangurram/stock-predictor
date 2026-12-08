@@ -11,7 +11,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ledger"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
@@ -92,7 +91,7 @@ func dashboardHandler(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err5))
 		return
 	}
-	etag, err7 := dashboardETag(st.Pool, mode)
+	etag, err7 := dashboardETag(st, mode)
 	if err7 != nil {
 		respondErr(c, internalErr(err7))
 		return
@@ -251,7 +250,7 @@ func analysisHandler(c *gin.Context, st *AppState) {
 // its span deserves.
 func chartHandler(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	id, class, err := repo.NewInstruments(st.Pool).IDAndClassBySymbol(symbol)
+	id, class, err := st.Repo.Instruments.IDAndClassBySymbol(symbol)
 	if err != nil {
 		respondErr(c, notFound("no such instrument"))
 		return
@@ -270,7 +269,7 @@ func chartHandler(c *gin.Context, st *AppState) {
 
 func chartSeries(st *AppState, id, symbol, class, rng, from, to string) ([]models.Bar, string, error) {
 	stored := func(resolution string, limit int) ([]models.Bar, string, error) {
-		bars, err := repo.NewBars(st.Pool).ChartSeries(id, resolution, limit)
+		bars, err := st.Repo.Bars.ChartSeries(id, resolution, limit)
 		return bars, resolution, err
 	}
 	switch rng {
@@ -285,12 +284,12 @@ func chartSeries(st *AppState, id, symbol, class, rng, from, to string) ([]model
 	case "3m":
 		return stored("daily", models.DailyFloor)
 	case "6m":
-		if bars, err := repo.NewBars(st.Pool).ChartSeries(id, "bucket", 12); err == nil && len(bars) > 0 {
+		if bars, err := st.Repo.Bars.ChartSeries(id, "bucket", 12); err == nil && len(bars) > 0 {
 			return bars, "bucket", nil
 		}
 		return stored("daily", models.DailyFloor)
 	case "1y":
-		if bars, err := repo.NewBars(st.Pool).ChartSeries(id, "bucket", models.BucketKeep); err == nil && len(bars) > 0 {
+		if bars, err := st.Repo.Bars.ChartSeries(id, "bucket", models.BucketKeep); err == nil && len(bars) > 0 {
 			return bars, "bucket", nil
 		}
 		return stored("daily", models.DailyFloor)
@@ -345,7 +344,7 @@ func instrumentDetail(c *gin.Context, st *AppState) {
 }
 
 func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Analysis, error) {
-	detail, err := repo.NewInstruments(st.Pool).DetailBySymbol(symbol)
+	detail, err := st.Repo.Instruments.DetailBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		return nil, notFound("no instrument " + symbol)
 	}
@@ -366,17 +365,17 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 		inst.TargetProfitPct = &detail.TargetProfit.Float64
 	}
 
-	bars, err := loadBarsFor(st.Pool, inst.ID, 400)
+	bars, err := loadBarsFor(st, inst.ID, 400)
 	if err != nil {
 		return nil, internalErr(err)
 	}
-	headlines, err := loadHeadlines(st.Pool, inst.ID, 10)
+	headlines, err := loadHeadlines(st, inst.ID, 10)
 	if err != nil {
 		return nil, internalErr(err)
 	}
 	allSignals := []SignalRow{}
 	for _, mode := range []models.Mode{models.ModeLong, models.ModeTrade} {
-		rows, err := loadSignals(st.Pool, mode, "everything")
+		rows, err := loadSignals(st, mode, "everything")
 		if err != nil {
 			return nil, err
 		}
@@ -475,12 +474,12 @@ func trailingReturn(bars []models.Bar, days int) *float64 {
 	return &value
 }
 
-func loadBarsFor(pool *sql.DB, instrumentID string, limit int) ([]models.Bar, error) {
-	return repo.NewBars(pool).Stored(instrumentID, limit)
+func loadBarsFor(st *AppState, instrumentID string, limit int) ([]models.Bar, error) {
+	return st.Repo.Bars.Stored(instrumentID, limit)
 }
 
-func loadHeadlines(pool *sql.DB, instrumentID string, limit int) ([]HeadlineRow, error) {
-	stored, err := repo.NewNews(pool).Headlines(instrumentID, limit)
+func loadHeadlines(st *AppState, instrumentID string, limit int) ([]HeadlineRow, error) {
+	stored, err := st.Repo.News.Headlines(instrumentID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -496,14 +495,14 @@ func loadHeadlines(pool *sql.DB, instrumentID string, limit int) ([]HeadlineRow,
 	return out, nil
 }
 
-func loadSignals(pool *sql.DB, mode models.Mode, status string) ([]SignalRow, error) {
-	return loadSignalPage(pool, mode, status, "", "", 50)
+func loadSignals(st *AppState, mode models.Mode, status string) ([]SignalRow, error) {
+	return loadSignalPage(st, mode, status, "", "", 50)
 }
 
 // A page of the queue, in creation order, starting below the cursor. The id is the tiebreak inside
 // one instant, so a plan whose legs share a timestamp still pages deterministically.
-func loadSignalPage(pool *sql.DB, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
-	stored, err := repo.NewSignals(pool).Page(mode, status, cursorAt, cursorID, limit)
+func loadSignalPage(st *AppState, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
+	stored, err := st.Repo.Signals.Page(mode, status, cursorAt, cursorID, limit)
 	if err != nil {
 		return nil, internalErr(err)
 	}
@@ -641,7 +640,7 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		cursorAt, cursorID = parts[0], parts[1]
 	}
 
-	etag, err := decisionsETag(st.Pool, mode, status)
+	etag, err := decisionsETag(st, mode, status)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -652,7 +651,7 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		return
 	}
 
-	rows, err := loadSignalPage(st.Pool, mode, status, cursorAt, cursorID, limit+1)
+	rows, err := loadSignalPage(st, mode, status, cursorAt, cursorID, limit+1)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -679,12 +678,12 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		cur := last.CreatedAt + "|" + last.ID
 		next = &cur
 	}
-	counts, err := decisionCounts(st.Pool, mode)
+	counts, err := decisionCounts(st, mode)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
 	}
-	needed, err := pendingNeeded(st.Pool, mode)
+	needed, err := pendingNeeded(st, mode)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -707,8 +706,8 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 }
 
 // The status counts behind the tabs, for the purse filter the page is on.
-func decisionCounts(pool *sql.DB, mode models.Mode) (map[string]int64, error) {
-	counts, err := repo.NewSignals(pool).Counts(mode)
+func decisionCounts(st *AppState, mode models.Mode) (map[string]int64, error) {
+	counts, err := st.Repo.Signals.Counts(mode)
 	if err != nil {
 		return nil, err
 	}
@@ -719,8 +718,8 @@ func decisionCounts(pool *sql.DB, mode models.Mode) (map[string]int64, error) {
 
 // What the pending queue would take out of its purse: each decision is one group, and its own
 // sells pay for its own buys before the purse is touched.
-func pendingNeeded(pool *sql.DB, mode models.Mode) (float64, error) {
-	return repo.NewSignals(pool).PendingNeeded(mode)
+func pendingNeeded(st *AppState, mode models.Mode) (float64, error) {
+	return st.Repo.Signals.PendingNeeded(mode)
 }
 
 func purses(pool *sql.DB) (map[string]float64, error) {
@@ -752,7 +751,7 @@ type ArchivedRow struct {
 }
 
 func archivedInstruments(c *gin.Context, st *AppState) {
-	stored, err := repo.NewInstruments(st.Pool).Archived()
+	stored, err := st.Repo.Instruments.Archived()
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -782,7 +781,7 @@ func allTrades(c *gin.Context, st *AppState) {
 }
 
 func instrumentTrades(c *gin.Context, st *AppState) {
-	id, err := instrumentIDBySymbol(st.Pool, c.Param("symbol"))
+	id, err := instrumentIDBySymbol(st, c.Param("symbol"))
 	if err != nil {
 		respondErr(c, err)
 		return

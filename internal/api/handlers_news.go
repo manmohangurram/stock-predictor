@@ -1,9 +1,7 @@
 package api
 
 import (
-	"database/sql"
 	"net/http"
-	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/news"
 	"strconv"
@@ -44,7 +42,7 @@ func newsHandler(c *gin.Context, st *AppState) {
 	}
 
 	filter := strings.ToLower(strings.TrimSpace(c.Query("filter")))
-	stories, total, err := repo.NewNewsStories(st.Pool).Page(filter, limit, offset)
+	stories, total, err := st.Repo.NewsStories.Page(filter, limit, offset)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -59,7 +57,7 @@ func newsHandler(c *gin.Context, st *AppState) {
 		ids = append(ids, story.ID)
 	}
 
-	links, err := linksFor(st.Pool, ids)
+	links, err := linksFor(st, ids)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -74,8 +72,8 @@ func newsHandler(c *gin.Context, st *AppState) {
 }
 
 // linksFor reads the chips for one page of stories in a single query.
-func linksFor(pool *sql.DB, ids []string) (map[string][]NewsLink, error) {
-	chips, err := repo.NewNewsLinks(pool).Chips(ids)
+func linksFor(st *AppState, ids []string) (map[string][]NewsLink, error) {
+	chips, err := st.Repo.NewsLinks.Chips(ids)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +115,7 @@ func addNewsLink(c *gin.Context, st *AppState) {
 func removeNewsLink(c *gin.Context, st *AppState) {
 	id := strings.TrimSpace(c.Param("id"))
 	symbol := models.NormalizeSymbol(c.Param("symbol"))
-	instrumentID, err := repo.NewInstruments(st.Pool).IDBySymbolExact(symbol)
+	instrumentID, err := st.Repo.Instruments.IDBySymbolExact(symbol)
 	if err != nil {
 		respondErr(c, badRequest("no such instrument"))
 		return
@@ -130,7 +128,7 @@ func removeNewsLink(c *gin.Context, st *AppState) {
 }
 
 func respondLinks(c *gin.Context, st *AppState, newsID string) {
-	links, err := linksFor(st.Pool, []string{newsID})
+	links, err := linksFor(st, []string{newsID})
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return

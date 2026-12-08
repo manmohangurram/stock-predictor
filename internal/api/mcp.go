@@ -130,7 +130,7 @@ func audited(st *AppState, key *apikeys.Key, tool string, args any, fn func() (j
 		status, errText = "error", err.Error()
 	}
 	raw, _ := json.Marshal(redact(args))
-	calls := repo.NewMcpCalls(st.Pool)
+	calls := st.Repo.McpCalls
 	if aerr := calls.Insert(repo.McpCallInsert{
 		ID: ids.New(), TS: tstamp.Now(), KeyID: key.ID, Tool: tool, ArgsJSON: string(raw),
 		Status: status, Error: nullIfEmptyString(errText), Millis: time.Since(started).Milliseconds(),

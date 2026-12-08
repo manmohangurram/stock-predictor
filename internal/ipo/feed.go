@@ -88,7 +88,7 @@ func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 			Status:    issue.Status,
 		})
 	}
-	if err := repo.NewNSEIssues(pool).ReplaceAll(issues, now); err != nil {
+	if err := repo.For(pool).NSEIssues.ReplaceAll(issues, now); err != nil {
 		return 0, err
 	}
 	return len(merged), nil
@@ -104,7 +104,7 @@ func Lookup(pool *sql.DB, query string, limit int) ([]Hit, error) {
 		limit = 8
 	}
 	like := "%" + strings.ToLower(q) + "%"
-	stored, err := repo.NewNSEIssues(pool).Lookup(like, strings.ToLower(q), limit)
+	stored, err := repo.For(pool).NSEIssues.Lookup(like, strings.ToLower(q), limit)
 	if err != nil {
 		return nil, err
 	}

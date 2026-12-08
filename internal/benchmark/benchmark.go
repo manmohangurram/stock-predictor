@@ -292,7 +292,7 @@ func DailyList(pool *sql.DB, m market.MarketSource, now time.Time) ([]Pick, erro
 }
 
 func getMarker(pool *sql.DB) string {
-	v, _ := repo.NewSettings(pool).Get("plan_candidates_last")
+	v, _ := repo.For(pool).Settings.Get("plan_candidates_last")
 	if v == nil {
 		return ""
 	}
@@ -300,7 +300,7 @@ func getMarker(pool *sql.DB) string {
 }
 
 func load(pool *sql.DB, day string) ([]Pick, error) {
-	rows, err := repo.NewPlanCandidates(pool).ForDay(day)
+	rows, err := repo.For(pool).PlanCandidates.ForDay(day)
 	if err != nil {
 		return nil, err
 	}
@@ -328,7 +328,7 @@ func store(pool *sql.DB, day string, p Pick, now time.Time) error {
 	if p.DMA200 != nil {
 		r.DMA200 = sql.NullFloat64{Float64: *p.DMA200, Valid: true}
 	}
-	return repo.NewPlanCandidates(pool).Store(day, r, tstamp.From(now))
+	return repo.For(pool).PlanCandidates.Store(day, r, tstamp.From(now))
 }
 
 func sliceOf(p Pick) string {
@@ -339,7 +339,7 @@ func sliceOf(p Pick) string {
 }
 
 func setMarker(pool *sql.DB, day string, now time.Time) error {
-	return repo.NewSettings(pool).Put("plan_candidates_last", day, now)
+	return repo.For(pool).Settings.Put("plan_candidates_last", day, now)
 }
 
 func isNaN(v float64) bool { return v != v }

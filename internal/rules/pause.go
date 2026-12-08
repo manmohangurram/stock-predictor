@@ -165,5 +165,5 @@ func orEmpty(p *string) string {
 }
 
 func deleteSetting(pool *sql.DB, key string) error {
-	return repo.NewSettings(pool).Delete(key)
+	return repo.For(pool).Settings.Delete(key)
 }

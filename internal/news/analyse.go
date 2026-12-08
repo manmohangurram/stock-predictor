@@ -180,7 +180,7 @@ type resolved struct {
 // one must be found in the market before it is believed, so an invented ticker is dropped.
 func resolve(pool *sql.DB, client *http.Client, a Answer) (resolved, error) {
 	if symbol := models.NormalizeSymbol(a.Symbol); symbol != "" {
-		id, name, err := repo.NewNewsInstruments(pool).SymbolAndName(symbol)
+		id, name, err := repo.For(pool).NewsInstruments.SymbolAndName(symbol)
 		switch {
 		case err == nil:
 			return resolved{instrumentID: id, symbol: bare(symbol), name: name, tracked: true}, nil
@@ -221,7 +221,7 @@ type pendingRow struct {
 }
 
 func pending(pool *sql.DB, since string) ([]pendingRow, error) {
-	found, err := repo.NewNewsStories(pool).Pending(since, analyseBatch)
+	found, err := repo.For(pool).NewsStories.Pending(since, analyseBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func lines(rows []pendingRow) string {
 // book is the one-line summary of what the analyser must not suggest: what is already tracked. A fund
 // has no ticker to suggest, so only stocks are named.
 func book(pool *sql.DB) string {
-	symbols, err := repo.NewNewsInstruments(pool).TrackedStockSymbols()
+	symbols, err := repo.For(pool).NewsInstruments.TrackedStockSymbols()
 	if err != nil {
 		return "(unavailable)"
 	}

@@ -53,13 +53,13 @@ func EnsureMonth(pool *sql.DB, mode models.Mode, bucket string, allowance float6
 	month := ISTMonth(now)
 	gKey := grantedKey(mode, bucket)
 
-	seen, err := repo.NewSettings(pool).Get(monthKey(mode, bucket))
+	seen, err := repo.For(pool).Settings.Get(monthKey(mode, bucket))
 	if err != nil {
 		return MonthReport{}, err
 	}
 	found := seen != nil
 	var granted float64
-	if gv, err := repo.NewSettings(pool).Get(gKey); err == nil && gv != nil {
+	if gv, err := repo.For(pool).Settings.Get(gKey); err == nil && gv != nil {
 		if f, perr := strconv.ParseFloat(strings.TrimSpace(*gv), 64); perr == nil {
 			granted = f
 		}
@@ -103,7 +103,7 @@ func EnsureMonth(pool *sql.DB, mode models.Mode, bucket string, allowance float6
 		{Key: monthKey(mode, bucket), Value: month},
 		{Key: gKey, Value: TrimNumber(allowance)},
 	}
-	if err := repo.NewCashLedger(pool).PostMonth(entries, markers, now); err != nil {
+	if err := repo.For(pool).CashLedger.PostMonth(entries, markers, now); err != nil {
 		return MonthReport{}, err
 	}
 

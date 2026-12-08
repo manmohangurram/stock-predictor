@@ -42,7 +42,8 @@ func googleRedirect(url string) bool {
 // Run does one read of the wire and stores it. A day with nothing material costs one call.
 func Run(d *Deps) (Read, error) {
 	now := d.Now
-	held, watched, portfolio, err := bookLines(d.Pool)
+	repos := repo.For(d.Pool)
+	held, watched, portfolio, err := bookLines(repos)
 	if err != nil {
 		return Read{}, err
 	}
@@ -137,7 +138,7 @@ func Run(d *Deps) (Read, error) {
 		return Read{}, err
 	}
 	for _, w := range watches {
-		name := instrumentName(d.Pool, w.Symbol)
+		name := instrumentName(repos, w.Symbol)
 		if w.Confidence == "medium" || w.Confidence == "high" {
 			if err := AddWatch(d.Pool, w.Symbol, name, w.Note, now); err != nil {
 				slog.Warn("wire watch add failed", "symbol", w.Symbol, "error", err)
@@ -156,11 +157,12 @@ func Run(d *Deps) (Read, error) {
 
 // Headlines is the seven-day wire, held and watched names first, deduped by title, capped at 50.
 func Headlines(pool *sql.DB, since time.Time, held, watched []string) ([]Headline, error) {
-	all, err := repo.NewNews(pool).Since(since)
+	repos := repo.For(pool)
+	all, err := repos.News.Since(since)
 	if err != nil {
 		return nil, err
 	}
-	linked, err := repo.NewNews(pool).LinkedIDs(since, append(append([]string{}, held...), watched...))
+	linked, err := repos.News.LinkedIDs(since, append(append([]string{}, held...), watched...))
 	if err != nil {
 		linked = map[string]bool{}
 	}
@@ -257,8 +259,8 @@ func readArticle(d *Deps, h Headline, body, portfolio string, allowed map[string
 	return r, nil
 }
 
-func bookLines(pool *sql.DB) (held, watched []string, portfolio string, err error) {
-	open, err := repo.NewPositions(pool).Open()
+func bookLines(repos *repo.Repos) (held, watched []string, portfolio string, err error) {
+	open, err := repos.Positions.Open()
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -274,13 +276,13 @@ func bookLines(pool *sql.DB) (held, watched []string, portfolio string, err erro
 		rs = append(rs, row{symbol: h.Symbol, name: h.Name, qty: h.Qty, avg: h.AvgCost, id: h.InstrumentID})
 		total += h.Qty * h.AvgCost
 	}
-	watched, _ = repo.NewWatchlist(pool).Symbols()
+	watched, _ = repos.Watchlist.Symbols()
 	var b strings.Builder
 	if len(rs) == 0 {
 		b.WriteString("book is empty\n")
 	} else {
 		for _, r := range rs {
-			last, ok := lastClose(pool, r.id)
+			last, ok := lastClose(repos, r.id)
 			if !ok {
 				last = r.avg
 			}
@@ -291,7 +293,7 @@ func bookLines(pool *sql.DB) (held, watched []string, portfolio string, err erro
 			}
 			fmt.Fprintf(&b, "%s %s: %.0f @ %.2f, last %.2f, value %.0f, unrealised %+.0f, %.1f%% of book, ATR %.1f%%\n",
 				r.symbol, r.name, r.qty, r.avg, last, value,
-				value-r.qty*r.avg, weight, atrPct(pool, r.id))
+				value-r.qty*r.avg, weight, atrPct(repos, r.id))
 		}
 	}
 	if len(watched) > 0 {
@@ -382,19 +384,19 @@ func rank(conf string) int {
 	return 1
 }
 
-func instrumentName(pool *sql.DB, symbol string) string {
-	if name, ok := repo.NewInstruments(pool).NameBySymbol(symbol); ok {
+func instrumentName(repos *repo.Repos, symbol string) string {
+	if name, ok := repos.Instruments.NameBySymbol(symbol); ok {
 		return name
 	}
 	return symbol
 }
 
-func lastClose(pool *sql.DB, instrumentID string) (float64, bool) {
-	return repo.NewBars(pool).Latest(instrumentID)
+func lastClose(repos *repo.Repos, instrumentID string) (float64, bool) {
+	return repos.Bars.Latest(instrumentID)
 }
 
-func atrPct(pool *sql.DB, instrumentID string) float64 {
-	bars, err := repo.NewBars(pool).LastN(instrumentID, 15)
+func atrPct(repos *repo.Repos, instrumentID string) float64 {
+	bars, err := repos.Bars.LastN(instrumentID, 15)
 	if err != nil {
 		return 0
 	}

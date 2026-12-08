@@ -52,7 +52,7 @@ type Report struct {
 func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (Report, error) {
 	report := Report{}
 	today := schedule.ISTDay(now)
-	last, err := repo.NewSettings(pool).Get("fundscan_last")
+	last, err := repo.For(pool).Settings.Get("fundscan_last")
 	if err != nil {
 		return report, err
 	}
@@ -94,7 +94,7 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 	// Only a fund you hold gets a chart: a proposal is not in the book, and storing 3,400 points
 	// for one is history nobody asked for.
 	held := map[string]string{}
-	funds, err := repo.NewPositions(pool).DistinctFundHoldings()
+	funds, err := repo.For(pool).Positions.DistinctFundHoldings()
 	if err != nil {
 		return report, err
 	}
@@ -137,7 +137,7 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 		return report, nil
 	}
 
-	heldCategories, err := repo.NewPositions(pool).LongFundNames()
+	heldCategories, err := repo.For(pool).Positions.LongFundNames()
 	if err != nil {
 		return report, err
 	}
@@ -165,7 +165,7 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 			continue
 		}
 		nav, _ := h.history.Navs[len(h.history.Navs)-1][1].(float64)
-		already, err := repo.NewSignals(pool).CountFundProposals("%"+h.code+"%", tstamp.From(now))
+		already, err := repo.For(pool).Signals.CountFundProposals("%"+h.code+"%", tstamp.From(now))
 		if err != nil {
 			return report, err
 		}
@@ -184,7 +184,7 @@ func Run(pool *sql.DB, rt *rules.Runtime, client *http.Client, now time.Time) (R
 			fmt.Sprintf("%s: +%.1f%% over the window, NAV %.2f — proposed", h.name, h.score, nav))
 	}
 
-	if err := repo.NewSettings(pool).Put("fundscan_last", today, now); err != nil {
+	if err := repo.For(pool).Settings.Put("fundscan_last", today, now); err != nil {
 		return report, err
 	}
 	slog.Info("fund scan complete", "examined", report.Examined, "ranked", report.Ranked,
@@ -211,19 +211,19 @@ func clashes(category string, existing []string) bool {
 // The fund's instrument row, created inactive so the scan never starts polling it.
 func ensureInstrument(pool *sql.DB, code, name string) (string, error) {
 	symbol := "AMFI:" + code
-	id, err := repo.NewInstruments(pool).IDBySymbolExact(symbol)
+	id, err := repo.For(pool).Instruments.IDBySymbolExact(symbol)
 	if err == nil {
 		return id, nil
 	}
 	if err != sql.ErrNoRows {
 		return "", err
 	}
-	return repo.NewInstruments(pool).CreateFund(ids.New(), symbol, name)
+	return repo.For(pool).Instruments.CreateFund(ids.New(), symbol, name)
 }
 
 // The NAV series as daily bars. A fund has no OHLC, so every price is the NAV and volume is 0.
 func saveNAVHistory(pool *sql.DB, instrumentID string, h market.FundHistory) error {
-	return repo.NewBars(pool).Upsert(instrumentID, NAVBars(h))
+	return repo.For(pool).Bars.Upsert(instrumentID, NAVBars(h))
 }
 
 func NAVBars(h market.FundHistory) []models.Bar {
@@ -246,7 +246,7 @@ func storeSignal(pool *sql.DB, instrumentID, name, code string, nav, score, amou
 		"scheme_code": code,
 		"amount":      amount,
 	})
-	return repo.NewSignals(pool).InsertFundProposal(
+	return repo.For(pool).Signals.InsertFundProposal(
 		ids.New(), instrumentID, nav, tstamp.From(now.AddDate(0, 0, 7)), reason, tstamp.From(now),
 	)
 }

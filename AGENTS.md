@@ -180,10 +180,14 @@ package needs it, not a default.
 
 ### SQL rules
 
-`internal/db/repo` is the only place a query is written. One struct per table family — `News`,
-`Instruments`, `Settings`, `Candidates`, `Bars` — built by `repo.New(pool)`, and a method per query
-that takes the values it needs as arguments. A domain package composes those methods; it does not
-open a query of its own.
+`internal/db/repo` is the only place a query is written. One struct per table family, all of them
+built once per connection by `repo.For(pool)` — one file per family under `internal/db/repo` — and a
+method per query that takes the values it needs as arguments. A domain package composes those
+methods; it does not open a query of its own.
+
+- **One set per connection.** `repo.For(pool)` returns the same pointers every time; `repo.NewX(pool)`
+  in a call path is the defect this replaces. The transaction wrappers (`NewFillTx`,
+  `NewCashLedgerTx`, `NewHousekeepingTx`) are the exception — they wrap an open `*sql.Tx`.
 
 - **A new query is a new method** on the struct for its table. A `pool.Query`, `pool.QueryRow` or
   `pool.Exec` outside `internal/db/repo` is a defect, not a style choice.

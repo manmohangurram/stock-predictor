@@ -74,7 +74,7 @@ func ParseWhen(input string, now time.Time) (time.Time, error) {
 }
 
 func Record(pool *sql.DB, instrumentID string, side Side, qty, price float64, note *string, at *time.Time, mode models.Mode) error {
-	err := repo.NewFills(pool).Record(func(tx *sql.Tx) error {
+	err := repo.For(pool).Fills.Record(func(tx *sql.Tx) error {
 		if err := RecordOn(tx, instrumentID, side, qty, price, note, at, mode); err != nil {
 			slog.Warn("fill refused", "instrument", instrumentID, "side", side, "qty", qty,
 				"price", price, "mode", mode, "error", err)
@@ -221,7 +221,7 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 // An edit on an archived instrument brings it back into the book: correcting a fill is working
 // the name again, and leaving it archived would hide the very row that was just corrected.
 func Edit(pool *sql.DB, id string, qty, price *float64, at *time.Time) error {
-	err := repo.NewFills(pool).Edit(func(tx *sql.Tx) error {
+	err := repo.For(pool).Fills.Edit(func(tx *sql.Tx) error {
 		if err := EditOn(tx, id, qty, price, at); err != nil {
 			slog.Warn("fill edit refused", "id", id, "error", err)
 			return err
@@ -340,7 +340,7 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 // the money difference is posted as its own adjust entry, and a decision the fill satisfied
 // returns to pending.
 func Delete(pool *sql.DB, id string) error {
-	err := repo.NewFills(pool).Delete(func(tx *sql.Tx) error {
+	err := repo.For(pool).Fills.Delete(func(tx *sql.Tx) error {
 		if err := DeleteOn(tx, id); err != nil {
 			slog.Warn("fill delete refused", "id", id, "error", err)
 			return err
@@ -444,7 +444,7 @@ func History(pool *sql.DB, instrumentID *string, mode *models.Mode, limit int64)
 		m := string(*mode)
 		modeArg = &m
 	}
-	stored, err := repo.NewFills(pool).History(instrumentID, modeArg, limit)
+	stored, err := repo.For(pool).Fills.History(instrumentID, modeArg, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -472,7 +472,7 @@ func History(pool *sql.DB, instrumentID *string, mode *models.Mode, limit int64)
 }
 
 func RealisedIn(pool *sql.DB, mode models.Mode) (float64, error) {
-	return repo.NewFills(pool).RealisedTotal(string(mode))
+	return repo.For(pool).Fills.RealisedTotal(string(mode))
 }
 
 func noteColumn(note *string) sql.NullString {

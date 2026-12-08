@@ -42,7 +42,7 @@ func SettleDue(pool *sql.DB, now time.Time) (bool, string, error) {
 // settle writes the watch row and then either drops the issue or marks it, in one transaction.
 func settle(pool *sql.DB, row Row, now time.Time) error {
 	symbol := yahoo(*row.Symbol)
-	return repo.NewIPOs(pool).Settle(repo.SettleInput{
+	return repo.For(pool).IPOs.Settle(repo.SettleInput{
 		IPOID:      row.ID,
 		Symbol:     symbol,
 		Name:       row.Name,

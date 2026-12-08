@@ -252,7 +252,7 @@ func SplitLegacyProxy(raw string) (string, *string, *string) {
 
 // One query per poll. Missing keys take their defaults, so an empty table is a working app.
 func LoadRuntime(pool *sql.DB) (Runtime, error) {
-	m, err := repo.NewSettings(pool).All()
+	m, err := repo.For(pool).Settings.All()
 	if err != nil {
 		return Runtime{}, err
 	}

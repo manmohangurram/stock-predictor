@@ -50,7 +50,7 @@ type Report struct {
 func Run(pool *sql.DB, now time.Time) (Report, error) {
 	report := Report{}
 	day := schedule.ISTDay(now)
-	last, _ := repo.NewSettings(pool).Get(housekeepingKey)
+	last, _ := repo.For(pool).Settings.Get(housekeepingKey)
 	if last != nil && *last == day {
 		return report, nil
 	}

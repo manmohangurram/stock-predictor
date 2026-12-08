@@ -60,7 +60,7 @@ func SigningKey(secret string) []byte {
 }
 
 func NeedsSetup(pool *sql.DB) (bool, error) {
-	n, err := repo.NewAuth(pool).AdminCount()
+	n, err := repo.For(pool).Auth.AdminCount()
 	if err != nil {
 		return false, err
 	}
@@ -68,7 +68,7 @@ func NeedsSetup(pool *sql.DB) (bool, error) {
 }
 
 func Current(pool *sql.DB) (*Admin, error) {
-	stored, err := repo.NewAuth(pool).CurrentAdmin()
+	stored, err := repo.For(pool).Auth.CurrentAdmin()
 	if err == sql.ErrNoRows {
 		return nil, ErrNoAdmin
 	}
@@ -96,7 +96,7 @@ func Create(pool *sql.DB, username, password string, now time.Time) (*Admin, err
 		return nil, err
 	}
 	a := &Admin{ID: ids.New(), Username: name, PasswordHash: string(hash), CreatedAt: tstamp.From(now)}
-	created, err := repo.NewAuth(pool).CreateAdmin(repo.Admin{
+	created, err := repo.For(pool).Auth.CreateAdmin(repo.Admin{
 		ID: a.ID, Username: a.Username, PasswordHash: a.PasswordHash, CreatedAt: a.CreatedAt,
 	})
 	if err != nil {
@@ -144,7 +144,7 @@ func ChangePassword(pool *sql.DB, current, next string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return repo.NewAuth(pool).SetPassword(a.ID, string(hash), now)
+	return repo.For(pool).Auth.SetPassword(a.ID, string(hash), now)
 }
 
 // Rename changes the sign-in name. The password is asked for because the name is half the door,
@@ -161,7 +161,7 @@ func Rename(pool *sql.DB, password, username string) (*Admin, error) {
 	if name == "" || len(name) > 64 {
 		return nil, ErrBadUsername
 	}
-	if err := repo.NewAuth(pool).SetUsername(a.ID, name); err != nil {
+	if err := repo.For(pool).Auth.SetUsername(a.ID, name); err != nil {
 		return nil, err
 	}
 	a.Username = name
@@ -180,7 +180,7 @@ func Issue(pool *sql.DB, key []byte, a *Admin, userAgent string, now time.Time) 
 	}
 	refresh := base64.RawURLEncoding.EncodeToString(raw)
 	expires := now.Add(RefreshLife)
-	if err := repo.NewAuth(pool).InsertRefreshToken(repo.RefreshToken{
+	if err := repo.For(pool).Auth.InsertRefreshToken(repo.RefreshToken{
 		ID: ids.New(), AdminID: a.ID, TokenHash: hashToken(refresh), CreatedAt: tstamp.From(now),
 		ExpiresAt: tstamp.From(expires), UserAgent: userAgent,
 	}); err != nil {
@@ -228,7 +228,7 @@ func VerifyAccess(key []byte, token string, now time.Time) (string, error) {
 // Rotate spends the presented refresh token and returns the replacement. A token that has already
 // been spent means the cookie was replayed, so every token of that admin is revoked.
 func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time) (*Admin, Tokens, error) {
-	stored, ok, err := repo.NewAuth(pool).RefreshTokenByHash(hashToken(presented))
+	stored, ok, err := repo.For(pool).Auth.RefreshTokenByHash(hashToken(presented))
 	if err != nil {
 		return nil, Tokens{}, err
 	}
@@ -236,7 +236,7 @@ func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time
 		return nil, Tokens{}, ErrTokenInvalid
 	}
 	if stored.Revoked {
-		if _, err := repo.NewAuth(pool).RevokeAll(stored.AdminID, now); err != nil {
+		if _, err := repo.For(pool).Auth.RevokeAll(stored.AdminID, now); err != nil {
 			return nil, Tokens{}, err
 		}
 		return nil, Tokens{}, ErrTokenReused
@@ -252,15 +252,15 @@ func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time
 	if err != nil {
 		return nil, Tokens{}, err
 	}
-	replacement, _ := repo.NewAuth(pool).TokenID(hashToken(tokens.Refresh))
-	if err := repo.NewAuth(pool).RevokeReplaced(stored.ID, replacement, now); err != nil {
+	replacement, _ := repo.For(pool).Auth.TokenID(hashToken(tokens.Refresh))
+	if err := repo.For(pool).Auth.RevokeReplaced(stored.ID, replacement, now); err != nil {
 		return nil, Tokens{}, err
 	}
 	return a, tokens, nil
 }
 
 func Revoke(pool *sql.DB, presented string, now time.Time) error {
-	return repo.NewAuth(pool).Revoke(hashToken(presented), now)
+	return repo.For(pool).Auth.Revoke(hashToken(presented), now)
 }
 
 // Session is one live refresh token: a browser that signed in, and when it expires.
@@ -278,7 +278,7 @@ func Sessions(pool *sql.DB, adminID, presented string, now time.Time) ([]Session
 	if presented != "" {
 		current = hashToken(presented)
 	}
-	stored, err := repo.NewAuth(pool).Sessions(adminID, now)
+	stored, err := repo.For(pool).Auth.Sessions(adminID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +294,7 @@ func Sessions(pool *sql.DB, adminID, presented string, now time.Time) ([]Session
 
 // RevokeAllCount ends every live session and says how many it ended.
 func RevokeAllCount(pool *sql.DB, adminID string, now time.Time) (int64, error) {
-	return repo.NewAuth(pool).RevokeAll(adminID, now)
+	return repo.For(pool).Auth.RevokeAll(adminID, now)
 }
 
 func hashToken(token string) string {

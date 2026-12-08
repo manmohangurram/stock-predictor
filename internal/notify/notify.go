@@ -248,7 +248,7 @@ func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
 		slog.Debug("push skipped: no channel configured", "title", n.Title)
 		return false, nil
 	}
-	_, err := repo.NewNotifications(pool).IDByDedupeKey(n.DedupeKey)
+	_, err := repo.For(pool).Notifications.IDByDedupeKey(n.DedupeKey)
 	if err == nil {
 		slog.Debug("push skipped: already sent", "dedupe_key", n.DedupeKey)
 		return false, nil
@@ -263,7 +263,7 @@ func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
 	}
 	slog.Info("push sent", "title", n.Title, "priority", n.Priority, "symbol", n.Symbol)
 
-	if err := repo.NewNotifications(pool).Insert(ids.New(), n.SignalID, tstamp.Now(), n.DedupeKey); err != nil {
+	if err := repo.For(pool).Notifications.Insert(ids.New(), n.SignalID, tstamp.Now(), n.DedupeKey); err != nil {
 		return false, err
 	}
 	return true, nil

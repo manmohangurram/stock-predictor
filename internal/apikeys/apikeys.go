@@ -78,7 +78,7 @@ func New(pool *sql.DB, name string, scope Scope, days *int, now time.Time) (stri
 		ID: ids.New(), Name: clean, Scope: scope, Prefix: prefix,
 		CreatedAt: tstamp.From(now), ExpiresAt: expires,
 	}
-	if err := repo.NewAPIKeys(pool).Insert(repo.APIKeyRow{
+	if err := repo.For(pool).APIKeys.Insert(repo.APIKeyRow{
 		ID: key.ID, Name: key.Name, Scope: string(key.Scope), Prefix: key.Prefix,
 		CreatedAt: key.CreatedAt, ExpiresAt: nullString(key.ExpiresAt),
 	}, hash); err != nil {
@@ -93,7 +93,7 @@ func Verify(pool *sql.DB, token string, now time.Time) (*Key, error) {
 		return nil, ErrUnknown
 	}
 	sum := sha256.Sum256([]byte(token))
-	stored, err := repo.NewAPIKeys(pool).ByHash(hex.EncodeToString(sum[:]))
+	stored, err := repo.For(pool).APIKeys.ByHash(hex.EncodeToString(sum[:]))
 	if err == sql.ErrNoRows {
 		return nil, ErrUnknown
 	}
@@ -125,11 +125,11 @@ func Touch(pool *sql.DB, key *Key, now time.Time) {
 			return
 		}
 	}
-	_ = repo.NewAPIKeys(pool).Touch(key.ID, tstamp.From(now))
+	_ = repo.For(pool).APIKeys.Touch(key.ID, tstamp.From(now))
 }
 
 func List(pool *sql.DB) ([]Key, error) {
-	stored, err := repo.NewAPIKeys(pool).List()
+	stored, err := repo.For(pool).APIKeys.List()
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func List(pool *sql.DB) ([]Key, error) {
 
 // Revoke is a timestamp, never a delete: the audit trail keeps pointing at a key that is gone.
 func Revoke(pool *sql.DB, id string, now time.Time) (bool, error) {
-	return repo.NewAPIKeys(pool).Revoke(id, tstamp.From(now))
+	return repo.For(pool).APIKeys.Revoke(id, tstamp.From(now))
 }
 
 func nullString(s *string) sql.NullString {

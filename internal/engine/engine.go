@@ -75,10 +75,11 @@ type resolved struct {
 
 func PollOnce(deps *EngineDeps, now time.Time) (PollReport, error) {
 	report := PollReport{}
-	if err := putSetting(deps.Pool, "poll_last", tstamp.From(now), now); err != nil {
+	repos := repo.For(deps.Pool)
+	if err := putSetting(repos, "poll_last", tstamp.From(now), now); err != nil {
 		slog.Warn("could not stamp the poll", "error", err)
 	}
-	instruments, err := loadInstruments(deps.Pool)
+	instruments, err := loadInstruments(repos)
 	if err != nil {
 		return report, err
 	}
@@ -118,8 +119,8 @@ func PollOnce(deps *EngineDeps, now time.Time) (PollReport, error) {
 // The headlines the model reads: the last week, newest first, joined through the links so a story
 // that names two companies reaches both. So today's search is preferred simply by being newest, and
 // a holiday week falls back to whatever that week did carry.
-func storedHeadlines(pool *sql.DB, instrumentID string, now time.Time) ([]models.Headline, error) {
-	rows, err := repo.NewNews(pool).Recent(instrumentID, now.AddDate(0, 0, -7), 8)
+func storedHeadlines(repos *repo.Repos, instrumentID string, now time.Time) ([]models.Headline, error) {
+	rows, err := repos.News.Recent(instrumentID, now.AddDate(0, 0, -7), 8)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,8 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 		return 0, nil
 	}
 	day := schedule.ISTDay(now)
-	last, err := getSetting(deps.Pool, "news_search_last")
+	repos := repo.For(deps.Pool)
+	last, err := getSetting(repos, "news_search_last")
 	if err != nil {
 		return 0, err
 	}
@@ -147,11 +149,11 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	instruments, err := loadInstruments(deps.Pool)
+	instruments, err := loadInstruments(repos)
 	if err != nil {
 		return 0, err
 	}
-	targets, err := newsTargets(deps.Pool)
+	targets, err := newsTargets(repos)
 	if err != nil {
 		return 0, err
 	}
@@ -174,19 +176,19 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 			kept[i].ID = int64(i) + 1
 		}
 		stored += len(kept)
-		if err := repo.NewNews(deps.Pool).Store(instrument.ID, kept); err != nil {
+		if err := repos.News.Store(instrument.ID, kept); err != nil {
 			return stored, err
 		}
 	}
-	if err := putSetting(deps.Pool, "news_search_last", day, now); err != nil {
+	if err := putSetting(repos, "news_search_last", day, now); err != nil {
 		return stored, err
 	}
 	return stored, nil
 }
 
 // The whole tracked set, so one shared word cannot link a story to the wrong company.
-func newsTargets(pool *sql.DB) ([]news.Target, error) {
-	stored, err := repo.NewInstruments(pool).AllTargets()
+func newsTargets(repos *repo.Repos) ([]news.Target, error) {
+	stored, err := repos.Instruments.AllTargets()
 	if err != nil {
 		return nil, err
 	}
@@ -207,17 +209,17 @@ func namesInstrument(ids []string, want string) bool {
 }
 
 // True once per IST day per reason: the same band edge must not buy ninety-six calls.
-func bandTriggerFires(pool *sql.DB, instrument models.Instrument, reason string, now time.Time) (bool, error) {
+func bandTriggerFires(repos *repo.Repos, instrument models.Instrument, reason string, now time.Time) (bool, error) {
 	marker := schedule.ISTDay(now) + "-" + reason
 	key := fmt.Sprintf("stock_band_trigger_%s", instrument.ID)
-	v, err := getSetting(pool, key)
+	v, err := getSetting(repos, key)
 	if err != nil {
 		return false, err
 	}
 	if v != nil && *v == marker {
 		return false, nil
 	}
-	if err := putSetting(pool, key, marker, now); err != nil {
+	if err := putSetting(repos, key, marker, now); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -241,6 +243,7 @@ func planBook(deps *EngineDeps, now time.Time, scope llm.Scope, run *string) (bo
 // The second return is why nothing was planned: a run that skipped must say so, or the audit page
 // looks like a model that looked and passed.
 func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string, extra string, force bool) (bool, string, error) {
+	repos := repo.For(deps.Pool)
 	manual := run != nil
 	sched, err := rules.PlanScheduleOf(deps.Pool)
 	if err != nil {
@@ -270,7 +273,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		today := schedule.ISTDay(now)
 		slot = today
 		if !manual && !force {
-			last, err := getSetting(deps.Pool, marker)
+			last, err := getSetting(repos, marker)
 			if err != nil {
 				return false, "", err
 			}
@@ -293,7 +296,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		slot = s
 	}
 	if !manual && !force {
-		last, err := getSetting(deps.Pool, marker)
+		last, err := getSetting(repos, marker)
 		if err != nil {
 			return false, "", err
 		}
@@ -302,7 +305,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			return skip("skipped: this slot was already asked")
 		}
 	}
-	funds, err := fundSymbols(deps.Pool)
+	funds, err := fundSymbols(repos)
 	if err != nil {
 		return false, "", err
 	}
@@ -311,7 +314,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		mode = models.ModeTrade
 	}
 	refreshBook(deps, mode)
-	allHoldings, err := loadHoldings(deps.Pool, mode)
+	allHoldings, err := loadHoldings(repos, mode)
 	if err != nil {
 		return false, "", err
 	}
@@ -380,7 +383,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			candidates, quotes = deps.CandidateBlock(deps.Pool, deps.Market, deps.Transport, now)
 		}
 	case scope.IsFund():
-		candidates, err = candidatesForPlan(deps.Pool, settings.Currency, scope)
+		candidates, err = candidatesForPlan(repos, settings.Currency, scope)
 		if err != nil {
 			return false, "", err
 		}
@@ -404,7 +407,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 	}
 	if !scope.IsFund() {
-		addHeldQuotes(deps.Pool, book, quotes, now)
+		addHeldQuotes(repos, book, quotes, now)
 	}
 	if scope.IsTrade() && len(book) == 0 && trimSpace(candidates) == "" {
 		return skip("skipped: nothing held and nothing offered") // no call worth paying for
@@ -498,7 +501,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 
 	if !manual && !force {
-		if err := putSetting(deps.Pool, marker, slot, now); err != nil {
+		if err := putSetting(repos, marker, slot, now); err != nil {
 			return false, "", err
 		}
 	}
@@ -593,7 +596,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	}
 	if err := llm.ValidatePlan(plan, book, cash, limitsFor, settings.Currency, now, funds, scope, quotes, deps.Runtime.LimitBandATR); err != nil {
 		slog.Warn("plan refused by the validator", "error", err)
-		if err := recordPlanRefusal(deps.Pool, err.Error(), now, &conversation, scope); err != nil {
+		if err := recordPlanRefusal(repos, err.Error(), now, &conversation, scope); err != nil {
 			return false, "", err
 		}
 		if !manual {
@@ -627,7 +630,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		if scope.IsTrade() {
 			moveMode = models.ModeTrade
 		}
-		id, err := repo.NewSignals(deps.Pool).InsertPlanLeg(repo.PlanLeg{
+		id, err := repos.Signals.InsertPlanLeg(repo.PlanLeg{
 			Action: string(m.Action), Qty: m.Qty, Entry: m.Price, Stop: m.Stop, Target: m.Target,
 			ValidUntil: validUntil, ReasonJSON: reasonJSON, CreatedAt: now,
 			Confidence: m.ConfidenceWord(), Mode: string(moveMode), PlanID: planID,
@@ -635,7 +638,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		})
 		if err == sql.ErrNoRows {
 			why := fmt.Sprintf("%s is not in the book, so the plan cannot be stored", m.Symbol)
-			if err := recordPlanRefusal(deps.Pool, why, now, &conversation, scope); err != nil {
+			if err := recordPlanRefusal(repos, why, now, &conversation, scope); err != nil {
 				return false, "", err
 			}
 			if !manual {
@@ -648,14 +651,14 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 		// The first leg is its own group: every later leg points at it, and so does it.
 		if planID == nil {
-			if err := repo.NewSignals(deps.Pool).SetPlanID(id, id); err != nil {
+			if err := repos.Signals.SetPlanID(id, id); err != nil {
 				return false, "", err
 			}
 			planID = &id
 		}
 	}
 	if scope.IsTrade() && planID != nil {
-		if err := supersedePendingPlans(deps.Pool, *planID, now); err != nil {
+		if err := supersedePendingPlans(repos, *planID, now); err != nil {
 			return false, "", err
 		}
 	}
@@ -679,13 +682,13 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 
 // One live plan per purse: the newest trade plan retires the one it replaces, or the queue counts
 // the same cash twice and an older plan can be approved after a newer one already moved the book.
-func supersedePendingPlans(pool *sql.DB, keep string, now time.Time) error {
-	return repo.NewSignals(pool).SupersedePendingPlans(string(models.ModeTrade), keep, now)
+func supersedePendingPlans(repos *repo.Repos, keep string, now time.Time) error {
+	return repos.Signals.SupersedePendingPlans(string(models.ModeTrade), keep, now)
 }
 
 // A refused plan is a decision too: it is recorded with the reason, so the ledger can say why
 // nothing happened, the way a blocked single proposal already does.
-func recordPlanRefusal(pool *sql.DB, why string, now time.Time, conversationID *string, scope llm.Scope) error {
+func recordPlanRefusal(repos *repo.Repos, why string, now time.Time, conversationID *string, scope llm.Scope) error {
 	reason := mustJSON(map[string]any{"blocked": "plan_refused", "reasons": []string{why}})
 	mode := models.ModeLong
 	if scope.IsTrade() {
@@ -695,7 +698,7 @@ func recordPlanRefusal(pool *sql.DB, why string, now time.Time, conversationID *
 	if scope.IsFund() {
 		fund = 1
 	}
-	return repo.NewSignals(pool).InsertPlanRefusal(repo.PlanRefusal{
+	return repos.Signals.InsertPlanRefusal(repo.PlanRefusal{
 		ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now,
 		Mode: string(mode), Conversation: conversationID, Fund: fund,
 	})
@@ -708,7 +711,7 @@ func PlanStock(deps *EngineDeps, now time.Time, run *string) (bool, string, erro
 
 // One instrument, asked on its own — the precise version of a poll.
 func DecideOne(deps *EngineDeps, symbol string, now time.Time) (*string, error) {
-	instruments, err := loadInstruments(deps.Pool)
+	instruments, err := loadInstruments(repo.For(deps.Pool))
 	if err != nil {
 		return nil, err
 	}
@@ -725,7 +728,8 @@ func DecideOne(deps *EngineDeps, symbol string, now time.Time) (*string, error) 
 //
 // One SELL per open position, and none while one is already waiting to be approved.
 func ExpireTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
-	items, err := repo.NewPositions(pool).TradeExpiries(now)
+	repos := repo.For(pool)
+	items, err := repos.Positions.TradeExpiries(now)
 	if err != nil {
 		return nil, err
 	}
@@ -740,7 +744,7 @@ func ExpireTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
 		if e.Close != nil {
 			entry = *e.Close
 		}
-		if err := repo.NewSignals(pool).InsertExpiry(repo.ExpirySignal{
+		if err := repos.Signals.InsertExpiry(repo.ExpirySignal{
 			InstrumentID: e.InstrumentID, Qty: e.Qty, Entry: entry,
 			ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now,
 		}); err != nil {
@@ -789,12 +793,13 @@ func notifyPlan(deps *EngineDeps, scope llm.Scope, plan llm.Plan, planID *string
 	if deps.Notifier == nil || planID == nil || len(plan.Moves) == 0 {
 		return
 	}
+	repos := repo.For(deps.Pool)
 	lines := make([]string, 0, len(plan.Moves))
 	high := false
 	symbol := ""
 	for _, m := range plan.Moves {
 		name := m.Symbol
-		if got, err := instrumentName(deps.Pool, m.Symbol); err == nil && got != "" {
+		if got, err := instrumentName(repos, m.Symbol); err == nil && got != "" {
 			name = got
 		}
 		qty, price := 0.0, 0.0
@@ -842,22 +847,22 @@ func notifyPlan(deps *EngineDeps, scope llm.Scope, plan llm.Plan, planID *string
 	}
 }
 
-func instrumentName(pool *sql.DB, symbol string) (string, error) {
-	return repo.NewInstruments(pool).InstrumentName(symbol)
+func instrumentName(repos *repo.Repos, symbol string) (string, error) {
+	return repos.Instruments.InstrumentName(symbol)
 }
 
 // The symbols that are mutual funds, so the plan's money can be counted per purse.
-func fundSymbols(pool *sql.DB) ([]string, error) {
-	return repo.NewInstruments(pool).MutualFundSymbols()
+func fundSymbols(repos *repo.Repos) ([]string, error) {
+	return repos.Instruments.MutualFundSymbols()
 }
 
 // The fund plan's list: the active funds and their last two NAVs.
-func candidatesForPlan(pool *sql.DB, currency string, scope llm.Scope) (string, error) {
+func candidatesForPlan(repos *repo.Repos, currency string, scope llm.Scope) (string, error) {
 	fund := 0
 	if scope.IsFund() {
 		fund = 1
 	}
-	candidates, err := repo.NewInstruments(pool).FundCandidates(fund)
+	candidates, err := repos.Instruments.FundCandidates(fund)
 	if err != nil {
 		return "", err
 	}
@@ -909,6 +914,7 @@ func (g gathered) lastClose() float64 {
 }
 
 func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gathered, error) {
+	repos := repo.For(deps.Pool)
 	bars, staleDaily, err := loadDaily(deps, instrument)
 	if err != nil {
 		return nil, err
@@ -924,7 +930,7 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	}
 	// The daily series is fetched once a day; today's candle is what the tape says it is.
 	bars = mergeTape(bars, intraday, now)
-	if err := repo.NewBars(deps.Pool).Upsert(instrument.ID, bars); err != nil {
+	if err := repos.Bars.Upsert(instrument.ID, bars); err != nil {
 		return nil, err
 	}
 	ind, err := indicatorsFor(deps, instrument, bars, staleDaily)
@@ -933,11 +939,11 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 		slog.Debug("not enough history for indicators", "symbol", instrument.Symbol, "bars", len(bars))
 	}
 	// The morning's search already stored what the web said; a tick reads it, it does not re-ask.
-	news, err := storedHeadlines(deps.Pool, instrument.ID, now)
+	news, err := storedHeadlines(repos, instrument.ID, now)
 	if err != nil {
 		return nil, err
 	}
-	position, err := loadPosition(deps.Pool, instrument.ID)
+	position, err := loadPosition(repos, instrument.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -953,11 +959,11 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	if err != nil {
 		return nil, err
 	}
-	exposure, err := loadExposure(deps.Pool, instrument.ID)
+	exposure, err := loadExposure(repos, instrument.ID)
 	if err != nil {
 		return nil, err
 	}
-	targetProfit, err := loadTargetProfit(deps.Pool, instrument.ID)
+	targetProfit, err := loadTargetProfit(repos, instrument.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -965,15 +971,15 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	if targetProfit != nil {
 		required = math.Min(math.Max(*targetProfit, limits.MinProfitPct), limits.MaxProfitPct)
 	}
-	holdings, err := loadHoldings(deps.Pool, models.ModeLong)
+	holdings, err := loadHoldings(repos, models.ModeLong)
 	if err != nil {
 		return nil, err
 	}
-	recent, err := loadRecentTrades(deps.Pool, instrument.ID, now)
+	recent, err := loadRecentTrades(repos, instrument.ID, now)
 	if err != nil {
 		return nil, err
 	}
-	lastDecision, err := loadLastDecision(deps.Pool, instrument.ID)
+	lastDecision, err := loadLastDecision(repos, instrument.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -1025,7 +1031,7 @@ func indicatorsFor(deps *EngineDeps, instrument models.Instrument, bars []models
 	if !stale {
 		return rules.ComputeIndicators(bars)
 	}
-	daily, buckets, err := repo.NewBars(deps.Pool).DailyWithBuckets(instrument.ID, rules.DailyFloor, rules.BucketKeep)
+	daily, buckets, err := repo.For(deps.Pool).Bars.DailyWithBuckets(instrument.ID, rules.DailyFloor, rules.BucketKeep)
 	if err != nil || len(buckets) == 0 {
 		return rules.ComputeIndicators(bars)
 	}
@@ -1046,7 +1052,7 @@ func loadDaily(deps *EngineDeps, instrument models.Instrument) ([]models.Bar, bo
 	if err == nil {
 		return bars, false, nil
 	}
-	stored, serr := storedBars(deps.Pool, instrument.ID, 400)
+	stored, serr := storedBars(repo.For(deps.Pool), instrument.ID, 400)
 	if serr != nil {
 		return nil, false, serr
 	}
@@ -1058,8 +1064,8 @@ func loadDaily(deps *EngineDeps, instrument models.Instrument) ([]models.Bar, bo
 	return stored, true, nil
 }
 
-func storedBars(pool *sql.DB, instrumentID string, limit int) ([]models.Bar, error) {
-	return repo.NewBars(pool).Stored(instrumentID, limit)
+func storedBars(repos *repo.Repos, instrumentID string, limit int) ([]models.Bar, error) {
+	return repos.Bars.Stored(instrumentID, limit)
 }
 
 // mergeTape folds today's tape into the daily series: replace today's candle when the daily fetch
@@ -1104,6 +1110,7 @@ func mergeTape(daily, tape []models.Bar, now time.Time) []models.Bar {
 }
 
 func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Time, report *PollReport) error {
+	repos := repo.For(deps.Pool)
 	if instrument.Class == models.ClassMutualFund && !contains(instrument.Symbol, ".") {
 		report.Notes = append(report.Notes, fmt.Sprintf(
 			"%s: AMFI scheme code, no price series — hold it, but add the Yahoo code to get advice",
@@ -1129,7 +1136,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		next := rules.TrailedStop(g.position.Stop, g.position.AvgCost, close, g.ind.ATR14)
 		if !samePtr(next, g.position.Stop) {
 			if next != nil {
-				if err := repo.NewPositions(deps.Pool).SetStop(g.position.ID, *next); err != nil {
+				if err := repos.Positions.SetStop(g.position.ID, *next); err != nil {
 					return err
 				}
 			}
@@ -1199,7 +1206,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		}
 		reason := rules.BandReason(g.position.Stop, g.position.AvgCost, close, settings.LimitsLong.MaxProfitPct)
 		if reason == "ceiling" {
-			fires, err := bandTriggerFires(deps.Pool, instrument, "ceiling", now)
+			fires, err := bandTriggerFires(repos, instrument, "ceiling", now)
 			if err != nil {
 				return err
 			}
@@ -1257,7 +1264,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	shortContext := shortCard(instrument, g.bars, g.tape, now)
 
 	// Why this call is being made, in words a person can read later in the audit trail.
-	previousPrice, _ := repo.NewMemos(deps.Pool).LastPrice(instrument.ID)
+	previousPrice, _ := repos.Memos.LastPrice(instrument.ID)
 	var gateReason *string
 	switch {
 	case deps.Force:
@@ -1290,7 +1297,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 				instrument.Symbol, gate.MinMove))
 			report.NotAsked = append(report.NotAsked, instrument.Symbol)
 			// The decision stands, but its price should not age: refresh the entry only.
-			_, err := reuseModelSignal(deps.Pool, instrument.ID, candidate.Entry, g.ind.ATR14, now)
+			_, err := reuseModelSignal(repos, instrument.ID, candidate.Entry, g.ind.ATR14, now)
 			return err
 		}
 	}
@@ -1377,7 +1384,7 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 		return nil
 	}
 	if res.action != models.ActionBuy && res.action != models.ActionSell && refused != nil {
-		if err := recordRefused(deps.Pool, instrument, refused.Proposal, refused.Error.Error(), now, &decision.ConversationID); err != nil {
+		if err := recordRefused(repos, instrument, refused.Proposal, refused.Error.Error(), now, &decision.ConversationID); err != nil {
 			return err
 		}
 		report.Blocked++
@@ -1458,6 +1465,7 @@ type finished struct {
 }
 
 func finish(deps *EngineDeps, instrument models.Instrument, done finished, report *PollReport) error {
+	repos := repo.For(deps.Pool)
 	r := done.resolved
 	// A HOLD is the absence of a decision, not a decision to record.
 	if r.action != models.ActionBuy && r.action != models.ActionSell {
@@ -1470,7 +1478,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 			return err
 		}
 		if !fits {
-			if err := recordBlocked(deps.Pool, instrument, r, done.sizing.available, done.now, done.conversationID); err != nil {
+			if err := recordBlocked(repos, instrument, r, done.sizing.available, done.now, done.conversationID); err != nil {
 				return err
 			}
 			report.Blocked++
@@ -1491,7 +1499,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 		instrument.Symbol, r.action, r.qty, r.entry, fmtPtr(r.stop), fmtPtr(r.target), until, rationale))
 
 	if r.rationale == nil {
-		reused, err := reuseModelSignal(deps.Pool, instrument.ID, r.entry, done.sizing.atr, done.now)
+		reused, err := reuseModelSignal(repos, instrument.ID, r.entry, done.sizing.atr, done.now)
 		if err != nil {
 			return err
 		}
@@ -1501,7 +1509,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 	}
 
 	if !deps.Force {
-		prev, err := latestSignal(deps.Pool, instrument.ID)
+		prev, err := latestSignal(repos, instrument.ID)
 		if err != nil {
 			return err
 		}
@@ -1511,7 +1519,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 				stopRound(prev.Target) == stopRound(r.target)
 			if sameShape {
 				if prev.Entry != nil && math.Abs(*prev.Entry-r.entry) >= 0.005 {
-					if err := repo.NewSignals(deps.Pool).SetEntry(prev.ID, r.entry); err != nil {
+					if err := repos.Signals.SetEntry(prev.ID, r.entry); err != nil {
 						return err
 					}
 				}
@@ -1520,7 +1528,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 		}
 	}
 
-	signalID, err := insertSignal(deps.Pool, instrument.ID, r, done.now, done.conversationID)
+	signalID, err := insertSignal(repos, instrument.ID, r, done.now, done.conversationID)
 	if err != nil {
 		return err
 	}
@@ -1600,8 +1608,8 @@ func fromProposal(candidate models.Candidate, p *llm.Proposal, fallbackUntil str
 	}
 }
 
-func loadInstruments(pool *sql.DB) ([]models.Instrument, error) {
-	rows, err := repo.NewInstruments(pool).Active()
+func loadInstruments(repos *repo.Repos) ([]models.Instrument, error) {
+	rows, err := repos.Instruments.Active()
 	if err != nil {
 		return nil, err
 	}
@@ -1646,22 +1654,22 @@ func clampToLimits(c models.Candidate, limits rules.Limits, pot, exposure float6
 	return c, true
 }
 
-func loadExposure(pool *sql.DB, instrumentID string) (float64, error) {
-	return repo.NewPositions(pool).LongExposure(instrumentID)
+func loadExposure(repos *repo.Repos, instrumentID string) (float64, error) {
+	return repos.Positions.LongExposure(instrumentID)
 }
 
-func loadTargetProfit(pool *sql.DB, instrumentID string) (*float64, error) {
-	return repo.NewInstruments(pool).TargetProfitPct(instrumentID)
+func loadTargetProfit(repos *repo.Repos, instrumentID string) (*float64, error) {
+	return repos.Instruments.TargetProfitPct(instrumentID)
 }
 
-func loadPosition(pool *sql.DB, instrumentID string) (*models.Position, error) {
-	return repo.NewPositions(pool).OpenFor(instrumentID)
+func loadPosition(repos *repo.Repos, instrumentID string) (*models.Position, error) {
+	return repos.Positions.OpenFor(instrumentID)
 }
 
 // Refresh the entry on the last signal when it is still a live model decision. Returns false
 // when the stored signal was rules-only, has expired, or the price left the band.
-func reuseModelSignal(pool *sql.DB, instrumentID string, price, atr float64, now time.Time) (bool, error) {
-	m, ok, err := repo.NewSignals(pool).LastForReuse(instrumentID)
+func reuseModelSignal(repos *repo.Repos, instrumentID string, price, atr float64, now time.Time) (bool, error) {
+	m, ok, err := repos.Signals.LastForReuse(instrumentID)
 	if err != nil {
 		return false, err
 	}
@@ -1683,7 +1691,7 @@ func reuseModelSignal(pool *sql.DB, instrumentID string, price, atr float64, now
 	}
 	insideBand := m.Entry.Valid && math.Abs(price-m.Entry.Float64) <= math.Max(math.Abs(atr), 1e-9)
 	if fromModel && stillValid && insideBand {
-		err := repo.NewSignals(pool).SetEntry(m.ID, price)
+		err := repos.Signals.SetEntry(m.ID, price)
 		return err == nil, err
 	}
 	return false, nil
@@ -1705,8 +1713,8 @@ type lastSignal struct {
 	Target *float64
 }
 
-func latestSignal(pool *sql.DB, instrumentID string) (*lastSignal, error) {
-	row, ok, err := repo.NewSignals(pool).Latest(instrumentID)
+func latestSignal(repos *repo.Repos, instrumentID string) (*lastSignal, error) {
+	row, ok, err := repos.Signals.Latest(instrumentID)
 	if err != nil {
 		return nil, err
 	}
@@ -1718,22 +1726,22 @@ func latestSignal(pool *sql.DB, instrumentID string) (*lastSignal, error) {
 	}, nil
 }
 
-func insertSignal(pool *sql.DB, instrumentID string, r resolved, now time.Time, conversationID *string) (string, error) {
+func insertSignal(repos *repo.Repos, instrumentID string, r resolved, now time.Time, conversationID *string) (string, error) {
 	reason := mustJSON(map[string]any{"reasons": r.reasons, "rationale": r.rationale})
-	return repo.NewSignals(pool).Insert(repo.SignalInsert{
+	return repos.Signals.Insert(repo.SignalInsert{
 		InstrumentID: instrumentID, Action: string(r.action), Qty: r.qty, Entry: r.entry,
 		Stop: r.stop, Target: r.target, ValidUntil: r.validUntil, ReasonJSON: reason,
 		CreatedAt: now, Confidence: r.confidence, Conversation: conversationID,
 	})
 }
 
-func recordBlocked(pool *sql.DB, instrument models.Instrument, r resolved, available float64, now time.Time, conversationID *string) error {
+func recordBlocked(repos *repo.Repos, instrument models.Instrument, r resolved, available float64, now time.Time, conversationID *string) error {
 	cost := r.qty * r.entry
 	reason := mustJSON(map[string]any{
 		"blocked": "insufficient_cash", "cost": cost, "available": available,
 		"shortfall": cost - available, "reasons": r.reasons,
 	})
-	return repo.NewSignals(pool).InsertBlocked(repo.BlockedSignal{
+	return repos.Signals.InsertBlocked(repo.BlockedSignal{
 		InstrumentID: instrument.ID, Qty: r.qty, Entry: r.entry, Stop: r.stop,
 		Target: r.target, ValidUntil: r.validUntil, ReasonJSON: reason,
 		CreatedAt: now, Conversation: conversationID,
@@ -1742,7 +1750,7 @@ func recordBlocked(pool *sql.DB, instrument models.Instrument, r resolved, avail
 
 // A proposal the validator refused: recorded as not-actionable with the reason the model was
 // told, so Audit and the ledger agree about what happened. No push — nothing to approve.
-func recordRefused(pool *sql.DB, instrument models.Instrument, p *llm.Proposal, why string, now time.Time, conversationID *string) error {
+func recordRefused(repos *repo.Repos, instrument models.Instrument, p *llm.Proposal, why string, now time.Time, conversationID *string) error {
 	reason := mustJSON(map[string]any{
 		"blocked": "the model's proposal was refused",
 		"detail":  why,
@@ -1751,7 +1759,7 @@ func recordRefused(pool *sql.DB, instrument models.Instrument, p *llm.Proposal, 
 			"stop": p.Stop, "target": p.Target, "rationale": p.Rationale,
 		},
 	})
-	return repo.NewSignals(pool).InsertRefused(repo.RefusedSignal{
+	return repos.Signals.InsertRefused(repo.RefusedSignal{
 		InstrumentID: instrument.ID, Qty: p.Qty, Entry: p.Entry, Stop: p.Stop,
 		Target: p.Target, ValidUntil: p.ValidUntil, ReasonJSON: reason,
 		CreatedAt: now, Confidence: string(p.Confidence), Conversation: conversationID,
@@ -1795,12 +1803,13 @@ func wireBlock(pool *sql.DB, now time.Time) string {
 
 // WireRead runs the day's read of the wire when the slot is open, or on demand.
 func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	repos := repo.For(deps.Pool)
 	day := schedule.ISTDay(now)
 	if !force {
 		if !wireSlotDue(now) {
 			return skip("skipped: the wire read is not due")
 		}
-		last, err := getSetting(deps.Pool, "wire_read_last")
+		last, err := getSetting(repos, "wire_read_last")
 		if err != nil {
 			return false, "", err
 		}
@@ -1826,10 +1835,10 @@ func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	if err != nil {
 		return false, "", err
 	}
-	if err := putSetting(deps.Pool, "wire_read_last", day, now); err != nil {
+	if err := putSetting(repos, "wire_read_last", day, now); err != nil {
 		return false, "", err
 	}
-	if err := putSetting(deps.Pool, "wire_read_at", tstamp.From(now), now); err != nil {
+	if err := putSetting(repos, "wire_read_at", tstamp.From(now), now); err != nil {
 		return false, "", err
 	}
 	_, _ = wire.PruneSuggestions(deps.Pool, now)
@@ -1841,12 +1850,13 @@ func WireRead(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 // SyncIPOs pulls NSE's issue list when the day's slot is open, or on demand. The list is a cache
 // and nothing else.
 func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error) {
+	repos := repo.For(deps.Pool)
 	day := schedule.ISTDay(now)
 	if !force {
 		if !schedule.IPOSlotDue(now) {
 			// The slot gates the daily refresh, not the first one: an empty cache leaves search
 			// with nothing to answer from.
-			cached, err := repo.NewNSEIssues(deps.Pool).Count()
+			cached, err := repos.NSEIssues.Count()
 			if err != nil {
 				return false, "", err
 			}
@@ -1854,7 +1864,7 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 				return skip("skipped: the IPO list is not due")
 			}
 		}
-		last, err := getSetting(deps.Pool, ipo.SyncMarker)
+		last, err := getSetting(repos, ipo.SyncMarker)
 		if err != nil {
 			return false, "", err
 		}
@@ -1866,7 +1876,7 @@ func SyncIPOs(deps *EngineDeps, now time.Time, force bool) (bool, string, error)
 	if err != nil {
 		return false, "", err
 	}
-	if err := putSetting(deps.Pool, ipo.SyncMarker, day, now); err != nil {
+	if err := putSetting(repos, ipo.SyncMarker, day, now); err != nil {
 		return false, "", err
 	}
 	return true, fmt.Sprintf("ipo list: %d issues", n), nil
@@ -1995,8 +2005,8 @@ func FormatBook(rows []llm.HoldingLine, current string) string {
 	return out
 }
 
-func loadRecentTrades(pool *sql.DB, instrumentID string, now time.Time) (string, error) {
-	entries, err := repo.NewPositions(pool).RecentSince(instrumentID, now.AddDate(0, 0, -7))
+func loadRecentTrades(repos *repo.Repos, instrumentID string, now time.Time) (string, error) {
+	entries, err := repos.Positions.RecentSince(instrumentID, now.AddDate(0, 0, -7))
 	if err != nil {
 		return "", err
 	}
@@ -2014,8 +2024,8 @@ func loadRecentTrades(pool *sql.DB, instrumentID string, now time.Time) (string,
 	return join(parts, "; "), nil
 }
 
-func loadLastDecision(pool *sql.DB, instrumentID string) (string, error) {
-	d, ok, err := repo.NewSignals(pool).LastDecision(instrumentID)
+func loadLastDecision(repos *repo.Repos, instrumentID string) (string, error) {
+	d, ok, err := repos.Signals.LastDecision(instrumentID)
 	if err != nil {
 		return "", err
 	}
@@ -2089,7 +2099,8 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 	if deps.Market == nil {
 		return
 	}
-	list, err := repo.NewPositions(deps.Pool).HeldActiveStocks(string(mode))
+	repos := repo.For(deps.Pool)
+	list, err := repos.Positions.HeldActiveStocks(string(mode))
 	if err != nil {
 		slog.Warn("book refresh skipped", "error", err)
 		return
@@ -2100,12 +2111,12 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 			slog.Debug("book refresh refused", "symbol", h.Symbol, "error", err)
 			continue
 		}
-		if err := repo.NewBars(deps.Pool).Upsert(h.ID, bars); err != nil {
+		if err := repos.Bars.Upsert(h.ID, bars); err != nil {
 			slog.Debug("book refresh refused", "symbol", h.Symbol, "error", err)
 			continue
 		}
 		news, _ := deps.Market.News(h.Symbol)
-		_ = repo.NewNews(deps.Pool).Store(h.ID, news)
+		_ = repos.News.Store(h.ID, news)
 	}
 }
 
@@ -2196,12 +2207,12 @@ func quotedSymbols(picks []benchmark.Pick, quotes map[string]llm.Quote) []string
 
 // Held names are quoted from the bars refreshBook just wrote, so a sell is checked against
 // the same minute as a buy.
-func addHeldQuotes(pool *sql.DB, book []llm.HoldingLine, quotes map[string]llm.Quote, now time.Time) {
+func addHeldQuotes(repos *repo.Repos, book []llm.HoldingLine, quotes map[string]llm.Quote, now time.Time) {
 	for _, h := range book {
 		if _, ok := quotes[h.Symbol]; ok {
 			continue
 		}
-		bars, err := dailyBySymbol(pool, h.Symbol)
+		bars, err := dailyBySymbol(repos, h.Symbol)
 		if err != nil || len(bars) == 0 {
 			if h.LTP != nil {
 				quotes[h.Symbol] = llm.Quote{Price: *h.LTP, At: now}
@@ -2217,8 +2228,8 @@ func addHeldQuotes(pool *sql.DB, book []llm.HoldingLine, quotes map[string]llm.Q
 	}
 }
 
-func dailyBySymbol(pool *sql.DB, symbol string) ([]models.Bar, error) {
-	return repo.NewBars(pool).DailyBySymbol(symbol)
+func dailyBySymbol(repos *repo.Repos, symbol string) ([]models.Bar, error) {
+	return repos.Bars.DailyBySymbol(symbol)
 }
 
 // The number a limit order is placed at: the quote plus a small allowance, so it fills
@@ -2323,8 +2334,8 @@ func capLine(available float64, paused bool, currency string) string {
 	return llm.CapLine(available, currency)
 }
 
-func loadHoldings(pool *sql.DB, mode models.Mode) ([]llm.HoldingLine, error) {
-	rows, err := repo.NewPositions(pool).HoldingLines(string(mode))
+func loadHoldings(repos *repo.Repos, mode models.Mode) ([]llm.HoldingLine, error) {
+	rows, err := repos.Positions.HoldingLines(string(mode))
 	if err != nil {
 		return nil, err
 	}
@@ -2340,6 +2351,7 @@ func loadHoldings(pool *sql.DB, mode models.Mode) ([]llm.HoldingLine, error) {
 
 // Ask for a swap when a buy is right but the cash is not there.
 func rotateForCash(deps *EngineDeps, instrument models.Instrument, candidate models.Candidate, now time.Time) ([]string, error) {
+	repos := repo.For(deps.Pool)
 	if candidate.Action != models.ActionBuy {
 		return nil, nil
 	}
@@ -2351,7 +2363,7 @@ func rotateForCash(deps *EngineDeps, instrument models.Instrument, candidate mod
 	if cost <= available+1e-9 {
 		return nil, nil // it fits; nothing to sell
 	}
-	holdings, err := loadHoldings(deps.Pool, models.ModeLong)
+	holdings, err := loadHoldings(repos, models.ModeLong)
 	if err != nil {
 		return nil, err
 	}
@@ -2422,7 +2434,7 @@ func rotateForCash(deps *EngineDeps, instrument models.Instrument, candidate mod
 	if sell.Why != nil {
 		why = *sell.Why
 	}
-	sellID, err := repo.NewSignals(deps.Pool).InsertRotationSell(repo.RotationSell{
+	sellID, err := repos.Signals.InsertRotationSell(repo.RotationSell{
 		Qty: sell.Qty, Price: sell.Price, ValidUntil: validUntil,
 		ReasonJSON: mustJSON(map[string]any{"reasons": []string{why}}),
 		CreatedAt:  now, Confidence: sell.Confidence, Symbol: sell.Symbol,
@@ -2430,7 +2442,7 @@ func rotateForCash(deps *EngineDeps, instrument models.Instrument, candidate mod
 	if err != nil {
 		return nil, err
 	}
-	buyID, err := repo.NewSignals(deps.Pool).InsertRotationBuy(repo.RotationBuy{
+	buyID, err := repos.Signals.InsertRotationBuy(repo.RotationBuy{
 		Qty: buy.Qty, Price: buy.Price, Stop: buy.Stop, Target: buy.Target,
 		ValidUntil: validUntil,
 		ReasonJSON: mustJSON(map[string]any{

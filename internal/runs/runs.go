@@ -69,7 +69,7 @@ func Start(pool *sql.DB, prompt Prompt, trigger Trigger, symbol *string) (string
 		summary = &s
 	}
 	id := ids.New()
-	err := repo.NewRuns(pool).Start(id, string(prompt), string(trigger), time.Now(), summary)
+	err := repo.For(pool).Runs.Start(id, string(prompt), string(trigger), time.Now(), summary)
 	if err == nil {
 		slog.Info("run started", "id", id, "prompt", prompt, "trigger", trigger)
 	}
@@ -79,12 +79,12 @@ func Start(pool *sql.DB, prompt Prompt, trigger Trigger, symbol *string) (string
 // Attach points a run at the conversation its call used, so the run and the call can be found
 // from each other and Finish's nil does not clear it.
 func Attach(pool *sql.DB, id, conversationID string) error {
-	return repo.NewRuns(pool).Attach(id, conversationID)
+	return repo.For(pool).Runs.Attach(id, conversationID)
 }
 
 // Close a run with one line a person can read.
 func Finish(pool *sql.DB, id string, summary string, conversationID *string) error {
-	err := repo.NewRuns(pool).Finish(id, summary, conversationID, time.Now())
+	err := repo.For(pool).Runs.Finish(id, summary, conversationID, time.Now())
 	if err == nil {
 		slog.Info("run finished", "id", id, "summary", summary)
 	}
@@ -93,7 +93,7 @@ func Finish(pool *sql.DB, id string, summary string, conversationID *string) err
 
 // Close a run that broke. The error is kept: a run that failed is still a thing that happened.
 func Fail(pool *sql.DB, id string, failure string) error {
-	err := repo.NewRuns(pool).Fail(id, failure, time.Now())
+	err := repo.For(pool).Runs.Fail(id, failure, time.Now())
 	if err == nil {
 		slog.Warn("run failed", "id", id, "error", failure)
 	}
@@ -103,12 +103,12 @@ func Fail(pool *sql.DB, id string, failure string) error {
 // A run still marked running when the process died is not running any more. Called at boot so
 // the page never shows a spinner that will not stop.
 func CloseOrphans(pool *sql.DB, now time.Time) (int64, error) {
-	return repo.NewRuns(pool).CloseOrphans(now)
+	return repo.For(pool).Runs.CloseOrphans(now)
 }
 
 // Recent runs, newest first, optionally only one prompt's. A nil prompt is every kind.
 func Recent(pool *sql.DB, prompt *string, limit int64) ([]Run, error) {
-	stored, err := repo.NewRuns(pool).Recent(prompt, limit)
+	stored, err := repo.For(pool).Runs.Recent(prompt, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func Recent(pool *sql.DB, prompt *string, limit int64) ([]Run, error) {
 func TodayCount(pool *sql.DB) (int64, error) {
 	ist := time.Now().UTC().Add(330 * time.Minute)
 	midnight := time.Date(ist.Year(), ist.Month(), ist.Day(), 0, 0, 0, 0, time.UTC).Add(-330 * time.Minute)
-	return repo.NewRuns(pool).CountSince(midnight)
+	return repo.For(pool).Runs.CountSince(midnight)
 }
 
 // The most recent run of each prompt — one row per scheduled kind, however long ago it ran.
@@ -127,7 +127,7 @@ func TodayCount(pool *sql.DB) (int64, error) {
 // By started_at, not by MAX(id): the uuid rewrite gave every older run a random id, so the key
 // was not a clock and "last ran" kept showing an older run after a successful one.
 func LatestByPrompt(pool *sql.DB) ([]Run, error) {
-	stored, err := repo.NewRuns(pool).LatestByPrompt()
+	stored, err := repo.For(pool).Runs.LatestByPrompt()
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func LatestByPrompt(pool *sql.DB) ([]Run, error) {
 }
 
 func Running(pool *sql.DB) (int64, error) {
-	return repo.NewRuns(pool).Running()
+	return repo.For(pool).Runs.Running()
 }
 
 func toRuns(stored []repo.Run) []Run {

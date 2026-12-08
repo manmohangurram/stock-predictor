@@ -138,13 +138,13 @@ func addInstrument(c *gin.Context, st *AppState) {
 		}
 	}
 
-	id, uid, aerr := addOrPromote(st.Pool, code, string(class), name)
+	id, uid, aerr := addOrPromote(st, code, string(class), name)
 	if aerr != nil {
 		respondErr(c, aerr)
 		return
 	}
 	// A failed refresh must not fail the add — the instrument exists either way.
-	if bars, news, rerr := refreshAny(st.Pool, id, code, string(class), &rt, true); rerr != nil {
+	if bars, news, rerr := refreshAny(st, id, code, string(class), &rt, true); rerr != nil {
 		slog.Warn("add-time refresh failed", "symbol", code, "error", rerr)
 	} else {
 		slog.Info("instrument added", "symbol", code, "class", class, "id", id,
@@ -158,8 +158,8 @@ func addInstrument(c *gin.Context, st *AppState) {
 
 // Adding is an act of intent, so it makes the row active — including a row the short-term scan
 // already created as a candidate. A genuinely archived instrument is not revived by it.
-func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error) {
-	instruments := repo.NewInstruments(pool)
+func addOrPromote(st *AppState, code, class, name string) (string, string, error) {
+	instruments := st.Repo.Instruments
 	archived, err := instruments.ArchivedAt(code)
 	if err == nil && archived.Valid {
 		return "", "", badRequest(code + " is archived — restore it from its own page")
@@ -175,7 +175,7 @@ func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error
 		return "", "", internalErr(err)
 	}
 	// The name is in the book now, so the waiting room lets it go.
-	if err := repo.NewWatchlist(pool).RemoveSymbol(code); err != nil {
+	if err := st.Repo.Watchlist.RemoveSymbol(code); err != nil {
 		return "", "", internalErr(err)
 	}
 	return id, id, nil
@@ -183,7 +183,7 @@ func addOrPromote(pool *sql.DB, code, class, name string) (string, string, error
 
 func refreshInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
-	id, classRaw, active, err := repo.NewInstruments(st.Pool).RefreshInfo(symbol)
+	id, classRaw, active, err := st.Repo.Instruments.RefreshInfo(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
 		return
@@ -197,7 +197,7 @@ func refreshInstrument(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	bars, news, rerr := refreshAny(st.Pool, id, symbol, classRaw, &rt, active != 0)
+	bars, news, rerr := refreshAny(st, id, symbol, classRaw, &rt, active != 0)
 	if rerr != nil {
 		respondErr(c, badRequest(fmt.Sprintf("%s (%s): %v", symbol, classRaw, rerr)))
 		return
@@ -209,9 +209,9 @@ func refreshInstrument(c *gin.Context, st *AppState) {
 
 // refreshAny fetches prices and headlines. An archived book is not priced, and a read must not
 // rebuild what archiving cleared.
-func refreshAny(pool *sql.DB, id string, symbol, class string, rt *rules.Runtime, cache bool) (int, int, error) {
+func refreshAny(st *AppState, id string, symbol, class string, rt *rules.Runtime, cache bool) (int, int, error) {
 	if class == string(models.ClassMutualFund) {
-		bars, err := refreshFund(pool, id, symbol, rt, cache)
+		bars, err := refreshFund(st, id, symbol, rt, cache)
 		if err == nil {
 			return bars, 0, nil
 		}
@@ -234,11 +234,11 @@ func refreshAny(pool *sql.DB, id string, symbol, class string, rt *rules.Runtime
 	if err != nil {
 		return 0, 0, err
 	}
-	if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
+	if err := st.Repo.Bars.Upsert(id, bars); err != nil {
 		return 0, 0, err
 	}
 	news, _ := source.News(symbol)
-	if err := repo.NewNews(pool).Store(id, news); err != nil {
+	if err := st.Repo.News.Store(id, news); err != nil {
 		return 0, 0, err
 	}
 	// A forced read must not leave the day-long cache holding the old history.
@@ -246,12 +246,12 @@ func refreshAny(pool *sql.DB, id string, symbol, class string, rt *rules.Runtime
 	return len(bars), len(news), nil
 }
 
-func refreshFund(pool *sql.DB, id string, symbol string, rt *rules.Runtime, cache bool) (int, error) {
+func refreshFund(st *AppState, id string, symbol string, rt *rules.Runtime, cache bool) (int, error) {
 	code := ""
 	if symbol != "" && allDigits(symbol) {
 		code = symbol
 	} else {
-		stored, _ := repo.NewSignals(pool).SchemeCode(id)
+		stored, _ := st.Repo.Signals.SchemeCode(id)
 		if !stored.Valid || stored.String == "" {
 			return 0, fmt.Errorf("no AMFI scheme code — add this fund by its AMFI code instead")
 		}
@@ -267,7 +267,7 @@ func refreshFund(pool *sql.DB, id string, symbol string, rt *rules.Runtime, cach
 	}
 	bars := fundscan.NAVBars(history)
 	if cache {
-		if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
+		if err := st.Repo.Bars.Upsert(id, bars); err != nil {
 			return 0, err
 		}
 	}
@@ -350,7 +350,7 @@ func calls(c *gin.Context, st *AppState) {
 		Review:       given("review"),
 	}
 
-	callsAPI := repo.NewAPICalls(st.Pool)
+	callsAPI := st.Repo.APICalls
 	total, err := callsAPI.Count(filter)
 	if err != nil {
 		respondErr(c, internalErr(err))
@@ -431,7 +431,7 @@ func blockedReason(raw string) *string {
 
 func callDetail(c *gin.Context, st *AppState) {
 	id := c.Param("id")
-	callsAPI := repo.NewAPICalls(st.Pool)
+	callsAPI := st.Repo.APICalls
 	detail, err := callsAPI.ByID(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no call "+id))
@@ -470,7 +470,7 @@ func nullInt(v sql.NullInt64) *int64 {
 }
 
 func callFacets(c *gin.Context, st *AppState) {
-	callsAPI := repo.NewAPICalls(st.Pool)
+	callsAPI := st.Repo.APICalls
 	c.JSON(http.StatusOK, gin.H{
 		"prompts": callsAPI.Prompts(),
 		"calls":   callsAPI.Endpoints(),
@@ -485,7 +485,7 @@ func marketState(c *gin.Context, st *AppState) {
 	minutes := ist.Hour()*60 + ist.Minute()
 
 	// Only a traded price says the exchange is working; a fund NAV is published after the close.
-	latest, _ := repo.NewBars(st.Pool).LastStockTs()
+	latest, _ := st.Repo.Bars.LastStockTs()
 	pricedToday := false
 	if latest.Valid {
 		if d, err := time.Parse(time.RFC3339, latest.String); err == nil {
@@ -564,7 +564,7 @@ func scheduleView(c *gin.Context, st *AppState) {
 	now := time.Now().UTC()
 	today := schedule.ISTDay(now)
 	marker := func(key string) *string {
-		if v, err := repo.NewSettings(st.Pool).Get(key); err == nil {
+		if v, err := st.Repo.Settings.Get(key); err == nil {
 			return v
 		}
 		return nil

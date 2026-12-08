@@ -286,7 +286,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 		proxy := strings.TrimSpace(*patch.Proxy)
 		if proxy == "" {
 			for _, key := range []string{"proxy", "proxy_user", "proxy_pass"} {
-				if err := repo.NewSettings(pool).Delete(key); err != nil {
+				if err := repo.For(pool).Settings.Delete(key); err != nil {
 					return SettingsError{Code: ErrInvalidAmount}
 				}
 			}
@@ -536,7 +536,7 @@ func MFAllowance(pool *sql.DB) (float64, error) {
 
 // The key itself, for the client that actually calls the model. Never exposed over HTTP.
 func Setting(pool *sql.DB, key string) (*string, error) {
-	value, err := repo.NewSettings(pool).Get(key)
+	value, err := repo.For(pool).Settings.Get(key)
 	if err != nil || value == nil || *value == "" {
 		return nil, err
 	}
@@ -643,14 +643,14 @@ func DeepseekKey(pool *sql.DB) (*string, error) {
 
 func putSetting(pool *sql.DB, key, value string) error {
 	slog.Debug("setting written", "key", key)
-	return repo.NewSettings(pool).Put(key, value, time.Now())
+	return repo.For(pool).Settings.Put(key, value, time.Now())
 }
 
 // First boot only: make sure the currency row exists. Everything else — budget, trading
 // pot, keys, ntfy — starts empty and is set in the UI, so there is exactly one source of
 // truth.
 func Seed(pool *sql.DB) error {
-	currency, err := repo.NewSettings(pool).Get("currency")
+	currency, err := repo.For(pool).Settings.Get("currency")
 	if err != nil {
 		return err
 	}
@@ -661,7 +661,7 @@ func Seed(pool *sql.DB) error {
 }
 
 func getCurrency(pool *sql.DB) (string, error) {
-	value, err := repo.NewSettings(pool).Get("currency")
+	value, err := repo.For(pool).Settings.Get("currency")
 	if err != nil || value == nil {
 		return "INR", err
 	}
@@ -669,5 +669,5 @@ func getCurrency(pool *sql.DB) (string, error) {
 }
 
 func ledgerHasEntries(pool *sql.DB) (bool, error) {
-	return repo.NewCashLedger(pool).HasEntries()
+	return repo.For(pool).CashLedger.HasEntries()
 }

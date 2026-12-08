@@ -5,8 +5,6 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-
-	"stock-predictor/internal/db/repo"
 )
 
 // The MCP tool calls: what an assistant asked the book to do, and how it went. The table keeps the
@@ -40,7 +38,7 @@ func mcpCalls(c *gin.Context, st *AppState) {
 	if limit > mcpCallKeep {
 		limit = mcpCallKeep
 	}
-	calls := repo.NewMcpCalls(st.Pool)
+	calls := st.Repo.McpCalls
 	if err := calls.Prune(mcpCallKeep - 1); err != nil {
 		respondErr(c, internalErr(err))
 		return

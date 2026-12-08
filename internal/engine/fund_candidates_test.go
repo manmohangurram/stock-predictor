@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/llm"
 )
 
@@ -23,11 +24,11 @@ func TestTheFundListDoesNotReOfferWhatYouHold(t *testing.T) {
 	mustExec(t, p, `INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, state, mode) VALUES
 		('01a1f000-0000-7000-8000-0000000000b1', '01a1f000-0000-7000-8000-0000000000a1', 10, 90, '2026-11-01T00:00:00Z', 'open', 'long')`)
 
-	out, err := candidatesForPlan(p, "INR", llm.ScopeFund)
+	out, err := candidatesForPlan(repo.For(p), "INR", llm.ScopeFund)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out, "HELD.BO") {
+	if strings.Contains(out, "HELD") {
 		t.Fatalf("a fund you already hold is not a candidate:\n%s", out)
 	}
 	if !strings.Contains(out, "NEW.BO New Fund at 51.00 INR, +2.00% today") {
@@ -47,7 +48,7 @@ func TestWithNothingNewTheFundListSaysSo(t *testing.T) {
 	mustExec(t, p, `INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, state, mode) VALUES
 		('01a1f000-0000-7000-8000-0000000000d1', '01a1f000-0000-7000-8000-0000000000c1', 5, 38, '2026-11-01T00:00:00Z', 'open', 'long')`)
 
-	out, err := candidatesForPlan(p, "INR", llm.ScopeFund)
+	out, err := candidatesForPlan(repo.For(p), "INR", llm.ScopeFund)
 	if err != nil {
 		t.Fatal(err)
 	}
