@@ -141,6 +141,30 @@ func (r *Instruments) StateBySymbol(symbol string) (InstrumentState, error) {
 	return s, err
 }
 
+// Symbol is the instrument's own symbol for a name the caller supplied loosely: an exact match
+// first, then the NSE listing, then any other exchange holding that bare ticker — a watchlist row
+// can name SPICEJET while the instrument it belongs to is SPICEJET.BSE.
+func (r *Instruments) Symbol(symbol string) (string, error) {
+	bare := models.NormalizeSymbol(symbol)
+	if idx := strings.Index(bare, "."); idx >= 0 {
+		bare = bare[:idx]
+	}
+	var found string
+	err := r.db.QueryRow(
+		`SELECT symbol FROM instruments
+          WHERE symbol = ? OR substr(symbol, 1, ?) = ?
+          ORDER BY CASE
+                     WHEN symbol = ? THEN 0
+                     WHEN symbol = ? || '.NS' THEN 1
+                     WHEN symbol = ? || '.BO' THEN 2
+                     ELSE 3
+                   END, active DESC, id DESC
+          LIMIT 1`,
+		models.NormalizeSymbol(symbol), len(bare)+1, bare+".", bare, bare, bare,
+	).Scan(&found)
+	return found, err
+}
+
 func (r *Instruments) DetailBySymbol(symbol string) (InstrumentDetail, error) {
 	var d InstrumentDetail
 	err := r.db.QueryRow(

@@ -244,6 +244,9 @@ func modeOf(raw string) (models.Mode, *ApiError) {
 }
 
 func instrumentIDBySymbol(st *AppState, symbol string) (string, error) {
+	if resolved, err := st.Repo.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	}
 	id, err := st.Repo.Instruments.IDBySymbolExact(symbol)
 	if err == sql.ErrNoRows {
 		return "", notFound("no instrument " + symbol)

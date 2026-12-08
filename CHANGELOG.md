@@ -1,3 +1,19 @@
+## v1.9.2
+
+The name on the watchlist opens its instrument whatever exchange it is listed on.
+
+### Fixed
+
+- **A watched name listed on another exchange answered "no instrument".** `SPICEJET` was on the
+  watchlist while the instrument row said `SPICEJET.BSE`, and every lookup was an exact string
+  compare, so the analysis page could not find it. `Instruments.Symbol` now resolves a loose name:
+  an exact match first, then the NSE listing, then any other exchange holding that bare ticker — and
+  the analysis, chart and decision handlers resolve through it. The glance sweep uses the same rule,
+  so a watch row naming the bare ticker protects the listing it resolves to instead of watching its
+  instrument be deleted.
+
+---
+
 ## v1.9.1
 
 The name you click in the watchlist opens again.
