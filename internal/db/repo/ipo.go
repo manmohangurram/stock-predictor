@@ -269,6 +269,7 @@ func (p *IPOs) Settle(in SettleInput) error {
 }
 
 func instrumentInTx(tx *sql.Tx, symbol, name string) (string, error) {
+	symbol = models.ExchangeSymbol(symbol)
 	var id string
 	err := tx.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -282,6 +283,7 @@ func instrumentInTx(tx *sql.Tx, symbol, name string) (string, error) {
 }
 
 func watchInTx(tx *sql.Tx, symbol, name string, addedAt, leaseUntil time.Time) error {
+	symbol = models.ExchangeSymbol(symbol)
 	var watched string
 	err := tx.QueryRow("SELECT id FROM watchlist WHERE symbol = ?", symbol).Scan(&watched)
 	switch {

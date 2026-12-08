@@ -107,6 +107,22 @@ func NormalizeSymbol(symbol string) string {
 	return strings.ToUpper(strings.TrimSpace(symbol))
 }
 
+// ExchangeSymbol is the NSE symbol for a bare ticker: a name the model or an issue supplied without
+// its exchange still has a series. A symbol that already names one, and a fund scheme code, are left
+// as they are.
+func ExchangeSymbol(symbol string) string {
+	s := NormalizeSymbol(symbol)
+	if s == "" || strings.Contains(s, ".") {
+		return s
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return s + ".NS"
+		}
+	}
+	return s
+}
+
 type Position struct {
 	ID           string   `json:"id"`
 	InstrumentID string   `json:"instrument_id"`

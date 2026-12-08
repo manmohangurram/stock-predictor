@@ -43,6 +43,16 @@ func (w *Watchlist) SetNote(symbol, note string) error {
 	return err
 }
 
+func (w *Watchlist) NameAndClass(symbol string) (string, string, bool, error) {
+	var name, class string
+	err := w.db.QueryRow("SELECT name, class FROM watchlist WHERE symbol = ?", symbol).
+		Scan(&name, &class)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	return name, class, err == nil, err
+}
+
 type WatchRecord struct {
 	ID, Symbol, Name, Class, AddedBy, AddedAt, LeaseUntil, State string
 	FellPct                                                      *float64

@@ -164,3 +164,21 @@ func TestYahooSearchKeepsOnlyTradableTypes(t *testing.T) {
 		t.Fatalf("%+v", hits)
 	}
 }
+
+// A name the model or an issue supplied without its exchange still has a price.
+func TestABareNameGetsTheExchangeYahooKnows(t *testing.T) {
+	cases := map[string]string{
+		"INDIGOPNTS":   "INDIGOPNTS.NS",
+		" spicejet ":   "SPICEJET.NS",
+		"INFY.NS":      "INFY.NS",
+		"INFY.BO":      "INFY.BO",
+		"120503":       "120503",
+		"":             "",
+		"BAJAJ-AUTO":   "BAJAJ-AUTO.NS",
+	}
+	for in, want := range cases {
+		if got := Ticker(in); got != want {
+			t.Fatalf("Ticker(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

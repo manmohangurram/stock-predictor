@@ -29,6 +29,7 @@ import { clock, day, dayTime, money, today, units } from "../format";
 import DeleteInstrument from "../components/DeleteInstrument.vue";
 import PriceChart from "../components/PriceChart.vue";
 import { renderConfidence } from "../components/confidence";
+import AppBack from "../components/ui/AppBack.vue";
 import AppDateField from "../components/ui/AppDateField.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 import AppSegment from "../components/ui/AppSegment.vue";
@@ -425,9 +426,7 @@ const gone = (): void => void router.push("/archived");
 
     <div v-else-if="a && inst" class="pg dossier">
         <div class="pg-sticky">
-            <RouterLink :to="archived ? '/archived' : '/'" class="back"
-                >← {{ archived ? "Archived" : "Book" }}</RouterLink
-            >
+            <AppBack />
 
             <header class="pg-top">
                 <div class="pg-main">
@@ -1128,18 +1127,6 @@ const gone = (): void => void router.push("/archived");
 </template>
 
 <style scoped>
-.back {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 10px;
-    color: var(--ink-secondary);
-    font-size: 12px;
-    text-decoration: none;
-}
-.back:hover {
-    color: var(--brand);
-}
 .pg-sticky {
     position: sticky;
     top: -24px;

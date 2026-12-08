@@ -599,17 +599,21 @@ func NewYahooSource(rt *rules.Runtime) (*YahooSource, error) {
 }
 
 func (y *YahooSource) Bars(symbol string) ([]models.Bar, error) {
-	return FetchBars(y.client, symbol)
+	return FetchBars(y.client, Ticker(symbol))
 }
 
 func (y *YahooSource) Intraday(symbol, interval, rangeStr string) ([]models.Bar, error) {
-	return FetchIntraday(y.client, symbol, interval, rangeStr)
+	return FetchIntraday(y.client, Ticker(symbol), interval, rangeStr)
 }
 
 // A window from the chart's custom range: live, never stored.
 func (y *YahooSource) Between(symbol, interval string, from, to time.Time) ([]models.Bar, error) {
-	return fetchChartBetween(y.client, symbol, interval, from, to)
+	return fetchChartBetween(y.client, Ticker(symbol), interval, from, to)
 }
+
+// Ticker is the symbol Yahoo knows: a bare NSE name gets its exchange, a symbol that already names
+// one and a fund scheme code are left alone.
+func Ticker(symbol string) string { return models.ExchangeSymbol(symbol) }
 
 func (y *YahooSource) News(symbol string) ([]models.Headline, error) {
 	return FetchYahooNews(y.client, symbol)

@@ -69,7 +69,14 @@ func Add(pool *sql.DB, in Input, by string, now time.Time) (Row, error) {
 
 // AddWith is Add with the numbers a scan already computed.
 func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row, error) {
+	class := in.Class
+	if class == "" {
+		class = string(models.ClassStock)
+	}
 	symbol := models.NormalizeSymbol(in.Symbol)
+	if class == string(models.ClassStock) {
+		symbol = models.ExchangeSymbol(symbol)
+	}
 	if symbol == "" {
 		return Row{}, fmt.Errorf("symbol is required")
 	}
@@ -89,10 +96,6 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 		name := strings.TrimSpace(in.Name)
 		if name == "" {
 			name = symbol
-		}
-		class := in.Class
-		if class == "" {
-			class = string(models.ClassStock)
 		}
 		id = ids.New()
 		if err := r.Instruments.CreateInactive(id, symbol, class, name); err != nil {
@@ -132,6 +135,24 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 		}
 	}
 	return Row{}, fmt.Errorf("watchlist row vanished after insert")
+}
+
+// EnsureInstrument gives a watched name its instrument row back. The glance sweep removed inactive
+// instruments that no fill, signal or position held, and a watchlist row did not protect one, so a
+// name the page still offered answered "no instrument".
+func EnsureInstrument(pool *sql.DB, symbol string) error {
+	symbol = models.ExchangeSymbol(symbol)
+	r := repo.For(pool)
+	if _, err := r.Instruments.IDBySymbolExact(symbol); err == nil {
+		return nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	name, class, ok, err := r.Watchlist.NameAndClass(symbol)
+	if err != nil || !ok {
+		return err
+	}
+	return r.Instruments.CreateInactive(ids.New(), symbol, class, name)
 }
 
 // Remove forgets a watched name. The inactive instrument stays: it is the price cache, not the row.

@@ -134,3 +134,38 @@ func TestRemoveForgetsTheRowAndLeavesThePriceCache(t *testing.T) {
 		t.Fatal("the inactive instrument was removed with the row")
 	}
 }
+
+// The watchlist row outlives the instrument it was added with, so the page it still offers has to
+// get the row back rather than answer "no instrument".
+func TestAWatchRowGivesANameItsInstrumentBack(t *testing.T) {
+	pool := setup(t)
+	now := time.Now().UTC()
+	if _, err := Add(pool, Input{Symbol: "spicejet", Name: "SPICEJET", Class: "stock"}, "model", now); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := pool.QueryRow("SELECT symbol FROM watchlist").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "SPICEJET.NS" {
+		t.Fatalf("a bare stock name is stored with its exchange, got %q", stored)
+	}
+	if _, err := pool.Exec("DELETE FROM instruments WHERE symbol = 'SPICEJET.NS'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureInstrument(pool, "spicejet"); err != nil {
+		t.Fatal(err)
+	}
+	var id, name, class string
+	var active int64
+	if err := pool.QueryRow("SELECT id, name, class, active FROM instruments WHERE symbol = 'SPICEJET.NS'").
+		Scan(&id, &name, &class, &active); err != nil {
+		t.Fatal(err)
+	}
+	if name != "SPICEJET" || class != "stock" || active != 0 {
+		t.Fatalf("rebuilt row: name %q class %q active %d", name, class, active)
+	}
+	if err := EnsureInstrument(pool, "NOTWATCHED"); err != nil {
+		t.Fatal("a name nobody watches is not an error")
+	}
+}
