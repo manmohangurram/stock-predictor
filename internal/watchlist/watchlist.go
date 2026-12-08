@@ -141,8 +141,14 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 // instruments that no fill, signal or position held, and a watchlist row did not protect one, so a
 // name the page still offered answered "no instrument".
 func EnsureInstrument(pool *sql.DB, symbol string) error {
-	symbol = models.ExchangeSymbol(symbol)
 	r := repo.For(pool)
+	if resolved, err := r.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	} else {
+		symbol = models.ExchangeSymbol(symbol)
+	}
 	if _, err := r.Instruments.IDBySymbolExact(symbol); err == nil {
 		return nil
 	} else if !errors.Is(err, sql.ErrNoRows) {

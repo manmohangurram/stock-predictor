@@ -251,6 +251,9 @@ func analysisHandler(c *gin.Context, st *AppState) {
 // its span deserves.
 func chartHandler(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
+	if resolved, rerr := st.Repo.Instruments.Symbol(symbol); rerr == nil {
+		symbol = resolved
+	}
 	id, class, err := st.Repo.Instruments.IDAndClassBySymbol(symbol)
 	if err != nil {
 		respondErr(c, notFound("no such instrument"))
@@ -345,6 +348,9 @@ func instrumentDetail(c *gin.Context, st *AppState) {
 }
 
 func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Analysis, error) {
+	if resolved, rerr := st.Repo.Instruments.Symbol(symbol); rerr == nil {
+		symbol = resolved
+	}
 	detail, err := st.Repo.Instruments.DetailBySymbol(symbol)
 	if err == sql.ErrNoRows {
 		if watchlist.EnsureInstrument(st.Pool, symbol) == nil {

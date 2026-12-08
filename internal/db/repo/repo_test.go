@@ -137,3 +137,53 @@ func TestASweepKeepsANameThatIsBeingWatched(t *testing.T) {
 		t.Fatal("the sweep deleted an instrument a watchlist row still names")
 	}
 }
+
+func TestALooseNameFindsItsInstrumentOnAnyExchange(t *testing.T) {
+	p := pool(t)
+	if _, err := repo.NewInstruments(p).CreateStock("SPICEJET.BSE", "SPICEJET"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.NewInstruments(p).Symbol("spicejet")
+	if err != nil || got != "SPICEJET.BSE" {
+		t.Fatalf("Symbol(spicejet) = %q, %v", got, err)
+	}
+	if got, err := repo.NewInstruments(p).Symbol("SPICEJET.BSE"); err != nil || got != "SPICEJET.BSE" {
+		t.Fatalf("an exact name is itself, got %q, %v", got, err)
+	}
+}
+
+func TestTheNSEListingWinsWhenTwoExchangesHoldTheName(t *testing.T) {
+	p := pool(t)
+	for _, sym := range []string{"SPICEJET.BSE", "SPICEJET.NS"} {
+		if _, err := repo.NewInstruments(p).CreateStock(sym, "SPICEJET"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := repo.NewInstruments(p).Symbol("SPICEJET"); err != nil || got != "SPICEJET.NS" {
+		t.Fatalf("Symbol(SPICEJET) = %q, %v — the NSE listing is preferred", got, err)
+	}
+}
+
+func TestASweepKeepsABareWatchRowOverAnExchangeInstrument(t *testing.T) {
+	p := pool(t)
+	id, err := repo.NewInstruments(p).CreateStock("SPICEJET.BSE", "SPICEJET")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Exec(
+		`INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+         VALUES (?, 'SPICEJET', 'SPICEJET', 'stock', 'model', '2026-12-08T06:00:00Z',
+                 '2027-06-06T06:00:00Z', 'watching')`, ids.New()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.NewInstruments(p).SweepUnusedGlances(); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := p.QueryRow("SELECT COUNT(*) FROM instruments WHERE id = ?", id).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 {
+		t.Fatal("a watch row naming the bare ticker must protect the listing it resolves to")
+	}
+}
