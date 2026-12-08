@@ -8,9 +8,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/rules"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/watchlist"
 )
 
@@ -84,7 +84,7 @@ func refreshWatchBars(pool *sql.DB, rt *rules.Runtime, symbol string) {
 	if err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", symbol).Scan(&id); err != nil {
 		return
 	}
-	if err := store.Bars(pool, id, bars); err != nil {
+	if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
 		return
 	}
 	_ = watchlist.RefreshMetrics(pool, symbol)

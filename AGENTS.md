@@ -99,13 +99,125 @@ files directly when you need exact wording.
   `mf_plan_last`); per-stock calls cover the intraday. `plan_v1` still resolves to the stock prompt
   for old audit rows.
 - The short-term list is asked once per IST day (`trend_list_last`) and stored in
-  `trend_candidates`: NSE's `allSec` gainers, NSE's `NIFTY` group (the Nifty 50's own movers) and
-  one DeepSeek `/v1/tools/search` read by `trending_v1`. Deduped by symbol, the exchange winning.
-  Each candidate is then asked with its own search results as `{{web}}`. The search query carries
-  the window as operators — `after:YYYY-MM-DD lang:en` — and a result older than three days, undated
-  or untitled is dropped anyway (the API _does_ support `after:`/`before:`/`lang:`/`site:`).
+  `trend_candidates`: NSE's `allSec` gainers and NSE's `NIFTY` group (the Nifty 50's own movers),
+  deduped by symbol, the exchange winning. Each of the first four candidates is then given its own
+  dated news as `{{web}}` — read from `news_links`, not from a search. A DeepSeek
+  `/v1/tools/search` remains as the fallback for a name with no stored news, and only when the app
+  knows the company's name: a bare ticker matches another exchange's listing (`LSE:BBOX` is not
+  `BBOX.NS`), so a hit is checked against the name's own words and dropped when they are absent.
+  The query carries the window as operators — `after:YYYY-MM-DD lang:en` — and a result older than
+  three days, undated or untitled is dropped anyway.
 - The proxy is chosen only by the database: `internal/httpx` is the one client builder and calls
   `.no_proxy()` first, so `HTTP_PROXY` can never win.
+
+## Project structure: where a change goes
+
+One process (`cmd/server`), one HTTP surface (`internal/api`), one engine (`internal/engine`), and one
+repository layer every query goes through (`internal/db/repo`). A domain package composes what is
+below it and never reaches around it.
+
+| Path                                                                            | What lives there                                                                                   |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `cmd/server`                                                                    | `main.go`: env, wiring, `pollLoop`, manual runs, shutdown. No business rules.                      |
+| `cmd/scenario`                                                                  | a local tool that renders real prompts for sample scenarios; never shipped.                        |
+| `internal/api`                                                                  | routes, handlers and the JSON shapes the Vue app reads.                                            |
+| `internal/engine`                                                               | one tick: gather, gate, decide, plan, record, push. Owns the decide gate and the three book plans. |
+| `internal/rules`                                                                | everything before a model call: settings, budgets, indicators, stops, bands, purses.               |
+| `internal/llm`                                                                  | provider clients, prompt render, reply parse, validation, the `api_calls` audit row.               |
+| `internal/market`                                                               | what the engine needs from outside — NSE, Yahoo, Google News, AMFI — behind `MarketSource`.        |
+| `internal/news`                                                                 | the India wire the News page reads, and the analyser that links a story to a company.              |
+| `internal/trend`                                                                | the short-term list and the evidence block `plan_trade_v1` reads.                                  |
+| `internal/wire`                                                                 | the once-a-day wire read (`wire_read_v1`) every plan consumes.                                     |
+| `internal/benchmark`                                                            | the long-term list: the Nifty 100 ranked by return.                                                |
+| `internal/scan`, `internal/screen`, `internal/watchlist`                        | the watch scan, the turn test, and the waiting room the Book shows.                                |
+| `internal/fundscan`, `internal/ipo`                                             | fund discovery, and one issue from application to listing.                                         |
+| `internal/trades`                                                               | fills, the position projection and the cash ledger, in one transaction.                            |
+| `internal/tape`                                                                 | the tape text a prompt reads: volume note, event age, path.                                        |
+| `internal/db`                                                                   | the SQLite connection, the ordered migration list, and `migrations/` — the only migration tree.    |
+| `internal/db/repo`                                                              | every query, one struct per table family — bars, series and folding included.                      |
+| `internal/models`                                                               | the value types every layer shares.                                                                |
+| `internal/{ids,tstamp,schedule,httpx,proxyurl,validate,logging,config,secrets}` | shared leaves — see below.                                                                         |
+| `internal/{auth,apikeys,notify,runs,housekeeping}`                              | the door, the bearer tokens, the push, the run record, the daily job.                              |
+| `internal/{ledger,seed}`                                                        | the holdings read the Book shows, and a demo watchlist.                                            |
+| `prompts/`                                                                      | prompt text by name (`decide_v1.md`, `plan_stock_v1.md`, …), embedded at build.                    |
+| `web/src`                                                                       | the Vue app: `views/`, `components/`, `api.ts`, `format.ts`, `app.css`.                            |
+| `docs/`                                                                         | the spec, configuration and deploy notes, reference, and `testing/flows.md`.                       |
+
+`data/` (the SQLite file, `logs/`, the key) and `Temp/` (builds, a throwaway database, screenshots)
+are gitignored runtime trees; nothing in either is committed.
+
+### Where does my change go?
+
+- **A new endpoint** — handler in `internal/api`, the type it returns in `web/src/api.ts`, the screen in
+  `web/src/views`. A query it needs is a repo method, not SQL in the handler.
+- **A new model call** — one prompt file in `prompts/` (and `internal/llm/prompts/`, same bytes), render
+  and parse in `internal/llm`, and the call site in the domain that owns the decision. The audit row is
+  automatic; a call that is not gated by a window or a marker is a bug.
+- **A new table or column** — a migration in `internal/db/migrations` plus a method on the repo struct
+  for that table family. Migrations are applied in order and must be safe to run twice.
+- **A new scheduled job** — the work in its domain, the gate in `internal/engine` or `internal/schedule`,
+  the marker in `settings`, and an `internal/runs` row when it decides something.
+- **A new reusable helper** — see the rule below; it does not go into a new `utils` package.
+
+### Reusable helpers: there is no `utils` package
+
+There is no `util`, `utils`, `common`, `helpers` or `misc`, and none is to be created. A helper that
+more than one domain needs goes into the **smallest package that names its concern**:
+
+| Package                        | The reusable concern                                                  |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `ids`                          | the UUIDv7 text identity every row uses.                              |
+| `tstamp`                       | the one timestamp format stored and served.                           |
+| `schedule`                     | the market clock: IST days, session and analyser windows, plan slots. |
+| `httpx`                        | the one outbound client, and the proxy decision.                      |
+| `proxyurl`                     | proxy-URL parsing shared by settings and HTTP.                        |
+| `validate`                     | the error vocabulary the rules layer and `llm` share.                 |
+| `logging`, `config`, `secrets` | the process logger, env and `.env` parsing, encryption at rest.       |
+| `models`                       | a value type, only when two layers really share it.                   |
+
+A helper used in one place stays unexported where it is used. Exported is a decision that a second
+package needs it, not a default.
+
+### SQL rules
+
+`internal/db/repo` is the only place a query is written. One struct per table family — `News`,
+`Instruments`, `Settings`, `Candidates`, `Bars` — built by `repo.New(pool)`, and a method per query
+that takes the values it needs as arguments. A domain package composes those methods; it does not
+open a query of its own.
+
+- **A new query is a new method** on the struct for its table. A `pool.Query`, `pool.QueryRow` or
+  `pool.Exec` outside `internal/db/repo` is a defect, not a style choice.
+- **One write is one method.** A write that spans tables owns its transaction inside the method
+  (`Instruments.SweepUnusedGlances`), so no caller can half-do it.
+- **The repository has no opinions.** Sizing, ordering by meaning, prompt text and "should this be
+  asked" stay in the domain; the method returns rows and takes arguments.
+- **The migration is in progress.** `internal/trend` and the old `internal/store` have no SQL left,
+  and the bar and headline writes go through `repo.Bars` / `repo.News`. What remains is `internal/engine`
+  (~25 calls) and `internal/api` (~85): move the query you are already touching, and add no new one
+  outside the package.
+
+### Go conventions this repo follows
+
+- Every package opens with a `// Package x is …` line that says what it owns. One sentence.
+- Unexported by default; export when a second package uses it. A type is defined in the package that
+  owns the concept, and a consumer declares the interface it needs.
+- Errors are values: wrap with `%w` and name the subject (`fmt.Errorf("nse: status %d", code)`). A
+  domain function returns an error; a panic there is a bug, not error handling.
+- `context.Context` is threaded through the long-lived things — process start, the poll loop, the MCP
+  tool calls — and is never stored in a struct. The market and model clients are called synchronously
+  from the loop, which owns the tick.
+- A nullable column is `sql.NullString`/`sql.NullFloat64` at the repo boundary and a pointer or zero
+  value above it; a `*float64` in the API type mirrors a column that can be NULL.
+- Time is a parameter, never `time.Now()` inside logic: `now time.Time` is passed in so a test can
+  place the clock. Only the loop and the API read the real clock.
+- Tests sit beside the code as `_test.go`, use fixtures, and **never hit the network**. A table-driven
+  test where the cases are data; a benchmark in `internal/rules` for anything on the tick path.
+- `EngineDeps` function fields (`DailyList`, `NewsSearch`, `CandidateBlock`) are how a test substitutes
+  a dependency; `internal/market` interfaces are how it substitutes the exchange.
+- JSON served to the app is snake_case and mirrors the column names; the field is documented by its
+  name, not by a comment.
+- `gofmt` is the formatter, and CI runs `gofmt -l cmd internal`, `go build ./...`, `go vet ./...`,
+  `go test ./... -count=1`, the `internal/rules` benchmarks, then `vitest` and `npm run build`.
 
 ## Front-end work: always use the `ui-ux-design-pro` skill
 

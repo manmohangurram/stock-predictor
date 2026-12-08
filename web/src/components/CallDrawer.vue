@@ -24,6 +24,13 @@ onMounted(async () => {
 });
 
 async function onClick(event: MouseEvent): Promise<void> {
+    const summary = (event.target as HTMLElement).closest<HTMLElement>(".craw > summary");
+    if (summary) {
+        const sheet = summary.closest(".callparsed");
+        const details = summary.parentElement as HTMLDetailsElement | null;
+        if (sheet && details) sheet.classList.toggle("raw-open", !details.open);
+        return;
+    }
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("button.ccopy");
     if (!btn) return;
     const text = btn.closest(".crawcol")?.querySelector("pre")?.textContent ?? "";

@@ -163,8 +163,30 @@ func TestAHitAboutADifferentCompanyIsDropped(t *testing.T) {
 	kept := relevant([]llm.SearchHit{
 		hit("Anthropic retracts its $70–80bn IPO range", "$ANT listing expected next week", "2026-11-11"),
 		hit("Antarctica Ltd jumps 19.67% on the BSE", "Antarctica Ltd closed at Rs 0.73", "2026-11-11"),
-	}, "ANTGRAPHIC", &name)
+	}, &name)
 	if len(kept) != 1 || !strings.Contains(kept[0].Title, "Antarctica") {
+		t.Fatalf("%+v", kept)
+	}
+}
+
+// The BBOX case: a hit that only carries the ticker belongs to another exchange's listing, so
+// without a company name nothing is evidence.
+func TestATickerAloneCarriesNoHits(t *testing.T) {
+	kept := relevant([]llm.SearchHit{
+		hit("Data centre ambitions: Tritax Big Box (LSE:BBOX) and its 5.8% yield", "BBOX is a UK REIT", "2026-12-06"),
+	}, nil)
+	if len(kept) != 0 {
+		t.Fatalf("%+v", kept)
+	}
+}
+
+func TestACorporateSuffixMatchesNoOtherCompany(t *testing.T) {
+	name := "SPICEJET LTD."
+	kept := relevant([]llm.SearchHit{
+		hit("Some Other Ltd posts a record profit", "another limited company", "2026-12-06"),
+		hit("SpiceJet adds three planes", "SpiceJet LTD said on Monday", "2026-12-06"),
+	}, &name)
+	if len(kept) != 1 || !strings.Contains(kept[0].Title, "SpiceJet") {
 		t.Fatalf("%+v", kept)
 	}
 }

@@ -15,16 +15,14 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
-	"stock-predictor/internal/ids"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/store"
 	tapelib "stock-predictor/internal/tape"
-	"stock-predictor/internal/tstamp"
 )
 
 const TopN = 10
@@ -130,59 +128,15 @@ func (c candidate) disagreesWith(lastClose *float64) string {
 		feed, close, (feed/close-1)*100)
 }
 
-// Remove the names a plan call looked at and never used: inactive, never archived, and with no
-// decision, no fill and no position.
+// SweepGlances drops the names a plan call looked at and never used.
 func SweepGlances(pool *sql.DB) (int64, error) {
-	rows, err := pool.Query(
-		`SELECT i.id FROM instruments i
-          WHERE i.active = 0
-            AND i.archived_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM signals   s WHERE s.instrument_id = i.id)
-            AND NOT EXISTS (SELECT 1 FROM trades    t WHERE t.instrument_id = i.id)
-            AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.instrument_id = i.id)`)
+	dropped, err := repo.NewInstruments(pool).SweepUnusedGlances()
 	if err != nil {
-		return 0, err
+		return dropped, err
 	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		ids = append(ids, id)
+	if dropped > 0 {
+		slog.Info("swept unused glances", "dropped", dropped)
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	dropped := int64(0)
-	for _, id := range ids {
-		tx, err := pool.Begin()
-		if err != nil {
-			return dropped, err
-		}
-		for _, q := range []string{
-			"DELETE FROM bars WHERE instrument_id = ?",
-			"DELETE FROM news WHERE instrument_id = ?",
-			"DELETE FROM llm_memos WHERE instrument_id = ?",
-			"DELETE FROM trend_candidates WHERE symbol = (SELECT symbol FROM instruments WHERE id = ?)",
-			"DELETE FROM instruments WHERE id = ?",
-		} {
-			if _, err := tx.Exec(q, id); err != nil {
-				tx.Rollback()
-				return dropped, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return dropped, err
-		}
-		dropped++
-	}
-	if dropped == 0 {
-		return 0, nil
-	}
-	slog.Info("swept unused glances", "dropped", dropped)
 	return dropped, nil
 }
 
@@ -252,7 +206,7 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			slog.Debug("trade candidate skipped: no quote", "symbol", g.symbol, "error", err)
 			continue
 		}
-		if err := store.Bars(pool, id, bars); err != nil {
+		if err := repo.NewBars(pool).Upsert(id, bars); err != nil {
 			continue
 		}
 		last := bars[len(bars)-1].Close
@@ -262,8 +216,14 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 		}
 		quotes[g.symbol] = q
 		printed++
-		out += fmt.Sprintf("%d. %s · %.2f live at %s, %+.2f%% today · %s\n", printed, g.symbol, last,
-			now.UTC().In(time.FixedZone("IST", 330*60)).Format("15:04"), derefPct(g.changePct), scanNote(g.why))
+		clock := now.UTC().In(time.FixedZone("IST", 330*60)).Format("15:04")
+		if move, ok := sessionChange(bars, now); ok {
+			out += fmt.Sprintf("%d. %s · %.2f live at %s, %s · %s\n", printed, g.symbol, last, clock,
+				move, scanNote(g.why))
+		} else {
+			out += fmt.Sprintf("%d. %s · %.2f live at %s · %s\n", printed, g.symbol, last, clock,
+				scanNote(g.why))
+		}
 		if note := tapelib.VolumeNote(bars); note != "" {
 			out += "   " + note + "\n"
 		}
@@ -271,11 +231,10 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			continue
 		}
 		if news, err := m.News(g.symbol); err == nil && len(news) > 0 {
-			_ = store.Headlines(pool, id, news)
+			_ = repo.NewNews(pool).Store(id, news)
 		}
 		var knownName *string
-		var name string
-		if err := pool.QueryRow("SELECT name FROM instruments WHERE id = ?", id).Scan(&name); err == nil {
+		if name, err := repo.NewInstruments(pool).NameByID(id); err == nil {
 			if strings.TrimSpace(name) != "" && !strings.EqualFold(g.shortName(), strings.TrimSpace(name)) {
 				knownName = &name
 			}
@@ -288,19 +247,22 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 		if hist, err := m.Intraday(g.symbol, "60m", "7d"); err == nil && len(hist) > 0 {
 			out += "   week, hourly: " + strings.ReplaceAll(llm.FormatSeries(hist, false), "\n", "; ") + "\n"
 		}
-		news, _ := recentHeadlines(pool, id)
+		news, _ := recentHeadlines(pool, id, now)
 		if len(news) > 0 {
 			out += fmt.Sprintf("   headlines: %s\n", strings.ReplaceAll(renderHeadlines(news), "\n", " | "))
 			if age := tapelib.EventAgeText(bars, news[0][1], now); age != "" {
 				out += "   " + age + "\n"
 			}
-		}
-		if model, err := rules.ModelConfigFor(pool); err == nil {
-			query := datedQuery(newsQuery(g.shortName(), knownName), now)
-			if hits, err := llm.SearchFor(pool, model.BaseURL, transport, query, "search "+g.symbol); err == nil {
-				recent := relevant(recentHits(hits, now), g.shortName(), knownName)
-				if len(recent) > 0 {
-					out += fmt.Sprintf("   web: %s\n", strings.ReplaceAll(llm.RenderWebHits(recent), "\n", " "))
+		} else if knownName != nil {
+			// A search hit needs a name to be checked against: a bare ticker matches another
+			// exchange's listing.
+			if model, err := rules.ModelConfigFor(pool); err == nil {
+				query := datedQuery(newsQuery(g.shortName(), knownName), now)
+				if hits, err := llm.SearchFor(pool, model.BaseURL, transport, query, "search "+g.symbol); err == nil {
+					recent := relevant(recentHits(hits, now), knownName)
+					if len(recent) > 0 {
+						out += fmt.Sprintf("   web: %s\n", strings.ReplaceAll(llm.RenderWebHits(recent), "\n", " "))
+					}
 				}
 			}
 		}
@@ -385,21 +347,12 @@ func rupeesMoved(c candidate) float64 {
 // price.
 func tradeState(pool *sql.DB) map[string]bool {
 	out := map[string]bool{}
-	rows, err := pool.Query(
-		`SELECT i.symbol FROM positions p JOIN instruments i ON i.id = p.instrument_id
-         WHERE p.mode = 'trade' AND p.state = 'open'
-         UNION
-         SELECT i.symbol FROM signals s JOIN instruments i ON i.id = s.instrument_id
-         WHERE s.mode = 'trade' AND s.action = 'BUY' AND s.status = 'pending'`)
+	symbols, err := repo.NewInstruments(pool).TradeBook()
 	if err != nil {
 		return out
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var s string
-		if rows.Scan(&s) == nil {
-			out[s] = true
-		}
+	for _, s := range symbols {
+		out[s] = true
 	}
 	return out
 }
@@ -432,23 +385,19 @@ func newsQuery(ticker string, name *string) string {
 	return ticker + " share news"
 }
 
-// Keep only the hits that are about this stock: the ticker or the company's name must appear in
-// the title or the snippet. A result that mentions neither is a different company.
-func relevant(hits []llm.SearchHit, ticker string, name *string) []llm.SearchHit {
+// Keep only the hits that are about this company: one of its name words must appear in the title or
+// the snippet. A hit that only repeats the ticker is not evidence — a three-letter code is shared
+// across exchanges, and LSE:BBOX is not BBOX.NS.
+func relevant(hits []llm.SearchHit, name *string) []llm.SearchHit {
+	words := nameWords(name)
+	if len(words) == 0 {
+		return nil
+	}
 	needle := func(haystack string) bool {
 		lower := strings.ToLower(haystack)
-		if strings.Contains(lower, strings.ToLower(ticker)) {
-			return true
-		}
-		if name != nil {
-			words := strings.Fields(*name)
-			if len(words) > 2 {
-				words = words[:2]
-			}
-			for _, word := range words {
-				if len(word) >= 4 && strings.Contains(lower, strings.ToLower(word)) {
-					return true
-				}
+		for _, word := range words {
+			if strings.Contains(lower, word) {
+				return true
 			}
 		}
 		return false
@@ -458,6 +407,31 @@ func relevant(hits []llm.SearchHit, ticker string, name *string) []llm.SearchHit
 		if needle(h.Title) || needle(h.Snippet) {
 			out = append(out, h)
 		}
+	}
+	return out
+}
+
+// The words of a company name that identify it: the first few that are not a corporate suffix, so
+// "SPICEJET LTD." is checked on SPICEJET and a page about any other limited company does not match.
+func nameWords(name *string) []string {
+	if name == nil {
+		return nil
+	}
+	generic := map[string]bool{
+		"ltd": true, "limited": true, "india": true, "indian": true, "corp": true,
+		"corporation": true, "company": true, "pvt": true, "private": true,
+		"industries": true, "enterprises": true, "holdings": true,
+	}
+	out := []string{}
+	for _, word := range strings.Fields(*name) {
+		if len(out) == 3 {
+			break
+		}
+		lower := strings.ToLower(strings.Trim(word, ".,&()'\""))
+		if len(lower) < 4 || generic[lower] {
+			continue
+		}
+		out = append(out, lower)
 	}
 	return out
 }
@@ -489,6 +463,22 @@ func scanNote(why string) string {
 	return "scan's note, unverified — do not take a price from it: " + why
 }
 
+// The move the quote is making, measured against the previous session's close and labelled with the
+// day it belongs to. The scan's own percentage is hours old by the time the plan is asked, and
+// printing it beside a fresh price is worse than printing none.
+func sessionChange(bars []models.Bar, now time.Time) (string, bool) {
+	if len(bars) < 2 || bars[len(bars)-2].Close <= 0 {
+		return "", false
+	}
+	last := bars[len(bars)-1]
+	change := (last.Close - bars[len(bars)-2].Close) / bars[len(bars)-2].Close * 100
+	label := "last session"
+	if dayOf(last.Ts) == now.UTC().Add(330*time.Minute).Format("2006-01-02") {
+		label = "today"
+	}
+	return fmt.Sprintf("%+.2f%% vs the previous close, %s", change, label), true
+}
+
 func derefPct(v *float64) float64 {
 	if v == nil {
 		return 0
@@ -499,80 +489,47 @@ func derefPct(v *float64) float64 {
 // loadCandidates reads the day's list once it has been asked: the names are fixed for the day, the
 // prices are not, and the evidence block re-reads those on every ask.
 func loadCandidates(pool *sql.DB, day string) ([]candidate, error) {
-	rows, err := pool.Query(
-		`SELECT symbol, source, why, ltp, change_pct, previous_close, turnover
-         FROM trend_candidates WHERE day = ?
-         ORDER BY symbol`, day)
+	stored, err := repo.NewCandidates(pool).List(day)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []candidate{}
-	for rows.Next() {
-		var c candidate
-		var ltp, change, prev, turnover sql.NullFloat64
-		if err := rows.Scan(&c.symbol, &c.source, &c.why, &ltp, &change, &prev, &turnover); err != nil {
-			return nil, err
+	out := make([]candidate, len(stored))
+	for i, c := range stored {
+		out[i] = candidate{
+			symbol: c.Symbol, source: c.Source, why: c.Why,
+			ltp: c.LTP, changePct: c.ChangePct, previousClose: c.PreviousClose, turnover: c.Turnover,
 		}
-		if ltp.Valid {
-			c.ltp = &ltp.Float64
-		}
-		if change.Valid {
-			c.changePct = &change.Float64
-		}
-		if prev.Valid {
-			c.previousClose = &prev.Float64
-		}
-		if turnover.Valid {
-			c.turnover = &turnover.Float64
-		}
-		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func storeCandidate(pool *sql.DB, day string, c candidate, now time.Time) error {
-	_, err := pool.Exec(
-		`INSERT INTO trend_candidates (day, symbol, source, why, ltp, change_pct, previous_close, turnover, added_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(day, symbol) DO NOTHING`,
-		day, c.symbol, c.source, c.why, c.ltp, c.changePct, c.previousClose, c.turnover, tstamp.From(now),
-	)
-	return err
+	return repo.NewCandidates(pool).Store(day, repo.Candidate{
+		Symbol: c.symbol, Source: c.source, Why: c.why,
+		LTP: c.ltp, ChangePct: c.changePct, PreviousClose: c.previousClose, Turnover: c.turnover,
+	}, now)
 }
 
 func setMarker(pool *sql.DB, key, value string) error {
-	_, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, tstamp.Now(),
-	)
-	return err
+	return repo.NewSettings(pool).Put(key, value, time.Now())
 }
 
 // The instrument for a discovered symbol: found, or created for this tick only. The bool says the
 // row is available to use; a symbol already held in the trade pot returns false.
 func ensureInstrument(pool *sql.DB, yahooSymbol, shortName string) (string, bool, error) {
-	yahooSymbol = models.NormalizeSymbol(yahooSymbol)
-	var id string
-	err := pool.QueryRow("SELECT id FROM instruments WHERE symbol = ?", yahooSymbol).Scan(&id)
+	instruments := repo.NewInstruments(pool)
+	id, err := instruments.IDBySymbol(yahooSymbol)
 	if err == nil {
-		var held sql.NullFloat64
-		if err := pool.QueryRow(
-			`SELECT CAST(COALESCE(SUM(qty),0) AS REAL) FROM positions
-             WHERE instrument_id = ? AND state <> 'closed' AND mode = 'trade'`, id,
-		).Scan(&held); err != nil {
-			return "", false, err
+		held, herr := instruments.TradeHeldQty(id)
+		if herr != nil {
+			return "", false, herr
 		}
-		return id, !held.Valid || held.Float64 <= 0, nil
+		return id, held <= 0, nil
 	}
 	if err != sql.ErrNoRows {
 		return "", false, err
 	}
-	err = pool.QueryRow(
-		`INSERT INTO instruments (id, symbol, class, name, currency, active)
-         VALUES (?, ?, 'stock', ?, 'INR', 0) RETURNING id`, ids.New(), yahooSymbol, shortName,
-	).Scan(&id)
+	id, err = instruments.CreateStock(yahooSymbol, shortName)
 	if err != nil {
 		return "", false, err
 	}
@@ -580,46 +537,20 @@ func ensureInstrument(pool *sql.DB, yahooSymbol, shortName string) (string, bool
 }
 
 func loadBars(pool *sql.DB, instrumentID string) ([]models.Bar, error) {
-	rows, err := pool.Query(
-		`SELECT ts, COALESCE(open, close), COALESCE(high, close), COALESCE(low, close), close,
-                COALESCE(volume, 0)
-         FROM bars WHERE instrument_id = ? ORDER BY ts DESC LIMIT 60`, instrumentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	bars := []models.Bar{}
-	for rows.Next() {
-		var b models.Bar
-		if err := rows.Scan(&b.Ts, &b.Open, &b.High, &b.Low, &b.Close, &b.Volume); err != nil {
-			return nil, err
-		}
-		bars = append(bars, b)
-	}
-	// Oldest first.
-	for i, j := 0, len(bars)-1; i < j; i, j = i+1, j-1 {
-		bars[i], bars[j] = bars[j], bars[i]
-	}
-	return bars, rows.Err()
+	return repo.NewBars(pool).Recent(instrumentID, 60)
 }
 
-func recentHeadlines(pool *sql.DB, instrumentID string) ([][2]string, error) {
-	rows, err := pool.Query(
-		`SELECT title, published_at FROM news WHERE instrument_id = ?
-         ORDER BY published_at DESC LIMIT 4`, instrumentID)
+func recentHeadlines(pool *sql.DB, instrumentID string, now time.Time) ([][2]string, error) {
+	since := now.AddDate(0, 0, -int(NewsWindowDays))
+	rows, err := repo.NewNews(pool).Recent(instrumentID, since, 4)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := [][2]string{}
-	for rows.Next() {
-		var title, at string
-		if err := rows.Scan(&title, &at); err != nil {
-			return nil, err
-		}
-		out = append(out, [2]string{title, at})
+	out := make([][2]string, len(rows))
+	for i, h := range rows {
+		out[i] = [2]string{h.Title, h.PublishedAt}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func renderHeadlines(rows [][2]string) string {

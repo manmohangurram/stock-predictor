@@ -684,7 +684,7 @@ watch(mode, load);
                                                 >
                                             </div>
                                             <svg
-                                                v-if="r.tape.length > 1"
+                                                v-if="r.tape && r.tape.length > 1"
                                                 class="spark"
                                                 :class="dirOfTape(r.tape)"
                                                 viewBox="0 0 110 30"
@@ -789,7 +789,7 @@ watch(mode, load);
                                                 <span class="tk">{{ shortSymbol(r.symbol) }}</span>
                                             </div>
                                             <svg
-                                                v-if="r.tape.length > 1"
+                                                v-if="r.tape && r.tape.length > 1"
                                                 class="spark"
                                                 :class="dirOfTape(r.tape)"
                                                 viewBox="0 0 110 30"

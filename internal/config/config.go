@@ -1,3 +1,5 @@
+// Package config is the process environment: the four variables the process reads, the `.env`
+// loader, and the key name each provider's environment variable uses.
 package config
 
 import (

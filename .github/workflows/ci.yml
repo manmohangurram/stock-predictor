@@ -50,7 +50,7 @@ jobs:
         run: |
           go test ./internal/rules/ -bench . -run XXX
           go test ./internal/llm/ -bench . -run XXX
-          go test ./internal/store/ -bench . -run XXX
+          go test ./internal/db/repo/ -bench . -run XXX
 
   frontend:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft != true

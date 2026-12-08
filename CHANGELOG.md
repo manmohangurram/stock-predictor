@@ -1,3 +1,48 @@
+## v1.8.3
+
+The watching tab stops crashing, the wire read stops asking Google for an article it cannot give, and
+the trade list stops quoting a percentage that was hours old.
+
+### Fixed
+
+- **A watch row with no tape crashed the Watching segment.** `r.tape.length` was read without a guard,
+  so a name added a moment ago — no bars yet, `tape: null` — broke the whole page with
+  _Cannot read properties of null_. The API type now says `number[] | null` and both reads are guarded.
+- **The wire read attempted every article through Google's splash page.** A Google News RSS item links
+  to `news.google.com/rss/articles/<opaque id>`, which only a browser resolves; fetching it returns a
+  600 KB JavaScript page, so every body failed and the read produced nothing. Those items are now read
+  from their headline, with the prompt told the body is unavailable, instead of being dropped.
+- **A trade candidate quoted a stale percentage beside a live price.** The list printed the scan's
+  `changePct`, measured whenever the scan ran, next to a price read at ask time. It now measures the
+  move against the previous close from the same bars the price came from, and says which day it
+  belongs to — `+15.02% vs the previous close, today`, or `last session` before the open.
+
+### Changed
+
+- **The analyser's tracked list names stocks only.** It was sending mutual-fund scheme codes
+  (`0P0000XUY3`, …) to the model as if they were tickers, which wasted the prompt and invited it to
+  answer with a fund code.
+- **One story can name two companies.** The analyser now returns one item per company a headline
+  moves, at most two per story, and the links are written once per headline so a second company no
+  longer erases the first. `decide_v1` reads the headlines through those links, so a shared story
+  reaches both books.
+- **The candidate's news comes from what is already stored.** Linked headlines are the primary source;
+  the `/v1/tools/search` fallback now runs only for a name with no stored news, and only when the app
+  knows the company's name. A hit is checked against the name's own words, so `LSE:BBOX` is no longer
+  served as evidence for `BBOX.NS`.
+- **The audit drawer holds one height.** The formatted prompt is a fixed 460px pane, the raw panes the
+  same; opening the raw exchange replaces the formatted one, and closing it brings the formatted pane
+  back.
+
+### Internal
+
+- **One data layer.** `internal/db/repo` is now the only place a query is written, one struct per table
+  family. `internal/store` is gone — bars, series, folding and headline writes are methods on
+  `repo.Bars` / `repo.News` — and `internal/trend` has no SQL left. `AGENTS.md` carries the structure
+  map and the rule: a new query is a new method, not a `pool.Query` in a domain package.
+
+---
+
 ## v1.8.2
 
 The analyser now runs every morning, including the weekend, and reads everything since its

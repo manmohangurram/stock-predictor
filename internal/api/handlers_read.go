@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ledger"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
@@ -18,7 +19,6 @@ import (
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tape"
 	"stock-predictor/internal/trades"
 	"stock-predictor/internal/wire"
@@ -271,7 +271,7 @@ func chartHandler(c *gin.Context, st *AppState) {
 
 func chartSeries(st *AppState, id, symbol, class, rng, from, to string) ([]models.Bar, string, error) {
 	stored := func(resolution string, limit int) ([]models.Bar, string, error) {
-		bars, err := store.ChartSeries(st.Pool, id, resolution, limit)
+		bars, err := repo.NewBars(st.Pool).ChartSeries(id, resolution, limit)
 		return bars, resolution, err
 	}
 	switch rng {
@@ -286,12 +286,12 @@ func chartSeries(st *AppState, id, symbol, class, rng, from, to string) ([]model
 	case "3m":
 		return stored("daily", models.DailyFloor)
 	case "6m":
-		if bars, err := store.ChartSeries(st.Pool, id, "bucket", 12); err == nil && len(bars) > 0 {
+		if bars, err := repo.NewBars(st.Pool).ChartSeries(id, "bucket", 12); err == nil && len(bars) > 0 {
 			return bars, "bucket", nil
 		}
 		return stored("daily", models.DailyFloor)
 	case "1y":
-		if bars, err := store.ChartSeries(st.Pool, id, "bucket", models.BucketKeep); err == nil && len(bars) > 0 {
+		if bars, err := repo.NewBars(st.Pool).ChartSeries(id, "bucket", models.BucketKeep); err == nil && len(bars) > 0 {
 			return bars, "bucket", nil
 		}
 		return stored("daily", models.DailyFloor)

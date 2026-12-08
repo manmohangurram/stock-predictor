@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/screen"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -204,7 +204,7 @@ func RefreshMetrics(pool *sql.DB, symbol string) error {
 		}
 		return err
 	}
-	bars, err := store.ChartSeries(pool, id, "daily", 400)
+	bars, err := repo.NewBars(pool).ChartSeries(id, "daily", 400)
 	if err != nil || len(bars) < 2 {
 		return nil
 	}

@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -258,7 +258,7 @@ func ensureInstrument(pool *sql.DB, code, name string) (string, error) {
 
 // The NAV series as daily bars. A fund has no OHLC, so every price is the NAV and volume is 0.
 func saveNAVHistory(pool *sql.DB, instrumentID string, h market.FundHistory) error {
-	return store.Bars(pool, instrumentID, NAVBars(h))
+	return repo.NewBars(pool).Upsert(instrumentID, NAVBars(h))
 }
 
 func NAVBars(h market.FundHistory) []models.Bar {

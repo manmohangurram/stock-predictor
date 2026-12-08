@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stock-predictor/internal/benchmark"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/ipo"
@@ -23,7 +24,6 @@ import (
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
 	"stock-predictor/internal/schedule"
-	"stock-predictor/internal/store"
 	"stock-predictor/internal/tape"
 	"stock-predictor/internal/tstamp"
 	"stock-predictor/internal/validate"
@@ -116,32 +116,18 @@ func PollOnce(deps *EngineDeps, now time.Time) (PollReport, error) {
 	return report, nil
 }
 
-// The headlines the model reads: the last week, newest first. So today's search is preferred
-// simply by being newest, and a holiday week falls back to whatever that week did carry.
+// The headlines the model reads: the last week, newest first, joined through the links so a story
+// that names two companies reaches both. So today's search is preferred simply by being newest, and
+// a holiday week falls back to whatever that week did carry.
 func storedHeadlines(pool *sql.DB, instrumentID string, now time.Time) ([]models.Headline, error) {
-	since := tstamp.From(now.AddDate(0, 0, -7))
-	rows, err := pool.Query(
-		`SELECT title, publisher, published_at, url FROM news
-         WHERE instrument_id = ? AND published_at >= ?
-         ORDER BY published_at DESC LIMIT 8`, instrumentID, since,
-	)
+	rows, err := repo.NewNews(pool).Recent(instrumentID, now.AddDate(0, 0, -7), 8)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []models.Headline{}
-	for rows.Next() {
-		var title, publishedAt, url string
-		var publisher sql.NullString
-		if err := rows.Scan(&title, &publisher, &publishedAt, &url); err != nil {
-			return nil, err
-		}
-		out = append(out, models.Headline{
-			ID: int64(len(out)) + 1, Title: title, Publisher: publisher.String,
-			PublishedAt: publishedAt, URL: url,
-		})
+	for i := range rows {
+		rows[i].ID = int64(i) + 1
 	}
-	return out, rows.Err()
+	return rows, nil
 }
 
 // The morning news pass: one web search per active instrument, once an IST day, stored as
@@ -189,7 +175,7 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 			kept[i].ID = int64(i) + 1
 		}
 		stored += len(kept)
-		if err := store.Headlines(deps.Pool, instrument.ID, kept); err != nil {
+		if err := repo.NewNews(deps.Pool).Store(instrument.ID, kept); err != nil {
 			return stored, err
 		}
 	}
@@ -1036,7 +1022,7 @@ func gather(deps *EngineDeps, instrument models.Instrument, now time.Time) (*gat
 	}
 	// The daily series is fetched once a day; today's candle is what the tape says it is.
 	bars = mergeTape(bars, intraday, now)
-	if err := store.Bars(deps.Pool, instrument.ID, bars); err != nil {
+	if err := repo.NewBars(deps.Pool).Upsert(instrument.ID, bars); err != nil {
 		return nil, err
 	}
 	ind, err := indicatorsFor(deps, instrument, bars, staleDaily)
@@ -1137,7 +1123,7 @@ func indicatorsFor(deps *EngineDeps, instrument models.Instrument, bars []models
 	if !stale {
 		return rules.ComputeIndicators(bars)
 	}
-	daily, buckets, err := store.DailyWithBuckets(deps.Pool, instrument.ID, rules.DailyFloor, rules.BucketKeep)
+	daily, buckets, err := repo.NewBars(deps.Pool).DailyWithBuckets(instrument.ID, rules.DailyFloor, rules.BucketKeep)
 	if err != nil || len(buckets) == 0 {
 		return rules.ComputeIndicators(bars)
 	}
@@ -2321,9 +2307,17 @@ func refreshBook(deps *EngineDeps, mode models.Mode) {
 	}
 	rows.Close()
 	for _, h := range list {
-		if _, _, err := store.Refresh(deps.Pool, h.id, h.symbol, deps.Market); err != nil {
+		bars, err := deps.Market.Bars(h.symbol)
+		if err != nil {
 			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
+			continue
 		}
+		if err := repo.NewBars(deps.Pool).Upsert(h.id, bars); err != nil {
+			slog.Debug("book refresh refused", "symbol", h.symbol, "error", err)
+			continue
+		}
+		news, _ := deps.Market.News(h.symbol)
+		_ = repo.NewNews(deps.Pool).Store(h.id, news)
 	}
 }
 

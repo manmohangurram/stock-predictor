@@ -30,6 +30,14 @@ const (
 	maxArticles  = 5
 )
 
+// A Google News RSS item links to Google's own splash page, not to the publisher: it is an opaque
+// id that only a browser resolves, so there is no body to fetch. The headline is all there is.
+const unfetchableBody = "(the publisher's page could not be opened; judge this on the headline alone)"
+
+func googleRedirect(url string) bool {
+	return strings.Contains(url, "news.google.com/")
+}
+
 // Run does one read of the wire and stores it. A day with nothing material costs one call.
 func Run(d *Deps) (Read, error) {
 	now := d.Now
@@ -76,10 +84,14 @@ func Run(d *Deps) (Read, error) {
 			continue
 		}
 		h := heads[k.Ref-1]
-		body, ferr := llm.FetchPage(d.Pool, d.Model.BaseURL, d.Transport, h.URL)
-		if ferr != nil {
-			slog.Warn("wire fetch failed", "url", h.URL, "error", ferr)
-			continue
+		body := unfetchableBody
+		if !googleRedirect(h.URL) {
+			fetched, ferr := llm.FetchPage(d.Pool, d.Model.BaseURL, d.Transport, h.URL)
+			if ferr != nil {
+				slog.Warn("wire fetch failed", "url", h.URL, "error", ferr)
+				continue
+			}
+			body = fetched
 		}
 		articles++
 		result, rerr := readArticle(d, h, body, portfolio, allowed)

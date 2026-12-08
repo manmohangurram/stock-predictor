@@ -1,3 +1,5 @@
+// Package tape is the evidence a prompt reads about one name: how the volume compares with its own
+// average, how old the event is, and which way the price came.
 package tape
 
 import (
