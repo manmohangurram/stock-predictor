@@ -191,10 +191,11 @@ open a query of its own.
   (`Instruments.SweepUnusedGlances`), so no caller can half-do it.
 - **The repository has no opinions.** Sizing, ordering by meaning, prompt text and "should this be
   asked" stay in the domain; the method returns rows and takes arguments.
-- **The migration is in progress.** `internal/trend` and the old `internal/store` have no SQL left,
-  and the bar and headline writes go through `repo.Bars` / `repo.News`. What remains is `internal/engine`
-  (~25 calls) and `internal/api` (~85): move the query you are already touching, and add no new one
-  outside the package.
+- **The migration is in progress.** `internal/trend`, the whole settings path and the old
+  `internal/store` have no SQL left, and the bar and headline writes go through `repo.Bars` /
+  `repo.News`. The rest still carries inline queries — `internal/api` has the most, then `engine`,
+  `trades`, `ipo`, `wire`, `news`, `auth` and `rules`. Move the query you are already touching, and add
+  no new one outside the package.
 
 ### Go conventions this repo follows
 
