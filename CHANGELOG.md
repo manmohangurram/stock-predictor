@@ -1,3 +1,23 @@
+## v1.8.4
+
+One setting, one way in and out: every read and write goes through the repository, and the prompt
+that was never asked is gone. No behaviour change.
+
+### Internal
+
+- **Settings are read and written in one place.** Seven packages carried their own copy of the same
+  two statements — `engine`, `news`, `scan`, `rules`, `benchmark`, `trend` and the API — each with its
+  own idea of what "missing" means and its own `time.Now()` vs `tstamp.Now()`. They all go through
+  `repo.Settings` now (`Get`, `Put`, `Time`, `Delete`), and the helpers left behind are one-liners.
+- **`trending_v1` is removed.** It was registered and embedded but no code ever asked it: the
+  short-term list is built from NSE's two groups and read by `plan_trade_v1`. The file and its
+  registry entry are gone, so a prompt that cannot run cannot drift.
+- **The benchmarks moved with the data layer** (`internal/db/repo`, from `internal/store`), and the
+  budget paragraph in `AGENTS.md` now carries the numbers this machine actually measures: indicators
+  ~2.8 µs per 250 bars, prompt render ~43 µs, a tail bar write ~265 µs against ~5.2 ms cold.
+
+---
+
 ## v1.8.3
 
 The watching tab stops crashing, the wire read stops asking Google for an article it cannot give, and

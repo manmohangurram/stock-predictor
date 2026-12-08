@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/tstamp"
@@ -341,12 +342,7 @@ func sliceOf(p Pick) string {
 }
 
 func setMarker(pool *sql.DB, day string, now time.Time) error {
-	_, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES ('plan_candidates_last', ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		day, tstamp.From(now),
-	)
-	return err
+	return repo.NewSettings(pool).Put("plan_candidates_last", day, now)
 }
 
 func isNaN(v float64) bool { return v != v }

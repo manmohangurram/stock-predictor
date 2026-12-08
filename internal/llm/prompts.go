@@ -20,7 +20,6 @@ var templates = map[string]string{
 	"decide_v1":       mustPrompt("decide_v1.md"),
 	"escalate_v1":     mustPrompt("escalate_v1.md"),
 	"rotate_v1":       mustPrompt("rotate_v1.md"),
-	"trending_v1":     mustPrompt("trending_v1.md"),
 	"plan_stock_v1":   mustPrompt("plan_stock_v1.md"),
 	"plan_mf_v1":      mustPrompt("plan_mf_v1.md"),
 	"plan_trade_v1":   mustPrompt("plan_trade_v1.md"),

@@ -90,7 +90,7 @@ files directly when you need exact wording.
   budget, limits, provider and keys, ntfy, polling cadence, the proxy — is a `settings` row,
   edited on the Settings page and applied without a restart.
 - The settings page is six routed tabs (`/settings/:tab`), each stamped on its own.
-- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,trending_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1,news_analyse_v1,wire_read_v1,wire_triage_v1}.md`.
+- Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1,news_analyse_v1,wire_read_v1,wire_triage_v1}.md`.
   Two book calls, two books, two purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy
   carries a stop and target, stored as one `plan_id` group) and `plan_mf_v1` (fund book only, 0–2
   moves sized in rupees, no stops — a fund has no price to stop at). Both daily plans are asked on
@@ -366,9 +366,10 @@ real statements; three were dead (`runs_by_started`, `idx_api_calls_conversation
 `idx_signals_status`) and are dropped. `runs_running` is a _partial_ index — only running rows —
 because `runs` only grows and the audit page asks "anything running?" on every load.
 
-Budgets to keep (Go, measured on the dev machine): `rules.ComputeIndicators` ~2.7 µs per 250 bars,
-prompt render ~41 µs (the book block and cap line are the cheap part), a poll's bar write ~94 µs for
-the tail (a cold 250-row load is ~4.7 ms).
+Budgets to keep (Go, measured on the Windows dev box): `rules.ComputeIndicators` ~2.8 µs per 250 bars,
+prompt render ~43 µs (the book block and cap line are the cheap part), a poll's bar write ~265 µs for
+the tail and ~5.2 ms cold for 250 rows — the tail number includes the fold read, which is the whole
+series on every daily write. A poll is ten of those, so the write stays in milliseconds.
 
 Token knobs: `PROMPT_WINDOW_HOURS` (default 4) is the intraday tape length, the biggest single
 lever; the static prompt block is a prefix so DeepSeek's context cache can hit it.

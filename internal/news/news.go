@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/market"
@@ -154,27 +155,15 @@ func underCap(count, cap int64) bool {
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {
-	var v string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
-	if err == sql.ErrNoRows {
-		return time.Time{}, nil
-	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	return time.Parse(time.RFC3339Nano, v)
+	return repo.NewSettings(pool).Time(key)
 }
 
 func settingValue(pool *sql.DB, key string) (string, error) {
-	var v string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	if err != nil {
+	v, err := repo.NewSettings(pool).Get(key)
+	if err != nil || v == nil {
 		return "", err
 	}
-	return v, nil
+	return *v, nil
 }
 
 func saveCount(pool *sql.DB, day string, count int64, now time.Time) error {
@@ -189,12 +178,7 @@ func putMarker(pool *sql.DB, key string, now time.Time) error {
 }
 
 func putSetting(pool *sql.DB, key, value string, now time.Time) error {
-	_, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, tstamp.From(now),
-	)
-	return err
+	return repo.NewSettings(pool).Put(key, value, now)
 }
 
 // The active book and every watched name, one target per stock.

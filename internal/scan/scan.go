@@ -357,23 +357,15 @@ func isActive(pool *sql.DB, symbol string) (bool, error) {
 }
 
 func markerTime(pool *sql.DB, key string) (time.Time, error) {
-	var v string
-	err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&v)
-	if err == sql.ErrNoRows {
-		return time.Time{}, nil
-	}
-	if err != nil {
-		return time.Time{}, err
-	}
-	return time.Parse(time.RFC3339Nano, v)
+	return repo.NewSettings(pool).Time(key)
 }
 
 func readCursor(pool *sql.DB, n int) int {
-	var v string
-	if err := pool.QueryRow("SELECT value FROM settings WHERE key = ?", cursorKey).Scan(&v); err != nil {
+	v, err := repo.NewSettings(pool).Get(cursorKey)
+	if err != nil || v == nil {
 		return 0
 	}
-	i, err := strconv.Atoi(v)
+	i, err := strconv.Atoi(*v)
 	if err != nil || i < 0 || i >= n {
 		return 0
 	}
@@ -388,10 +380,5 @@ func nextCursor(start, end, n int) int {
 }
 
 func putSetting(pool *sql.DB, key, value string) error {
-	_, err := pool.Exec(
-		`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value, tstamp.Now(),
-	)
-	return err
+	return repo.NewSettings(pool).Put(key, value, time.Now())
 }

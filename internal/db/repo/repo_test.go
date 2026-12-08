@@ -1,4 +1,4 @@
-package repo
+package repo_test
 
 import (
 	"database/sql"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
 )
 
@@ -22,7 +23,7 @@ func pool(t *testing.T) *sql.DB {
 
 func instrument(t *testing.T, p *sql.DB, symbol string) string {
 	t.Helper()
-	id, err := NewInstruments(p).CreateStock(symbol, symbol)
+	id, err := repo.NewInstruments(p).CreateStock(symbol, symbol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestOneStoryLinksToTwoCompanies(t *testing.T) {
 
 	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
 	for _, id := range []string{bp, sp} {
-		rows, err := NewNews(p).Recent(id, now.AddDate(0, 0, -7), 8)
+		rows, err := repo.NewNews(p).Recent(id, now.AddDate(0, 0, -7), 8)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -70,7 +71,7 @@ func TestTheWindowAndTheLimitAreTheCallers(t *testing.T) {
 	headline(t, p, id, "Newest news", "2026-12-07T06:00:00Z")
 
 	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
-	rows, err := NewNews(p).Recent(id, now.AddDate(0, 0, -3), 2)
+	rows, err := repo.NewNews(p).Recent(id, now.AddDate(0, 0, -3), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,18 +82,18 @@ func TestTheWindowAndTheLimitAreTheCallers(t *testing.T) {
 
 func TestASettingReadThatWasNeverWrittenIsNil(t *testing.T) {
 	p := pool(t)
-	got, err := NewSettings(p).Get("stock_plan_last")
+	got, err := repo.NewSettings(p).Get("stock_plan_last")
 	if err != nil || got != nil {
 		t.Fatalf("%v %v", got, err)
 	}
 	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
-	if err := NewSettings(p).Put("stock_plan_last", "2026-12-08", now); err != nil {
+	if err := repo.NewSettings(p).Put("stock_plan_last", "2026-12-08", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewSettings(p).Put("stock_plan_last", "2026-12-09", now); err != nil {
+	if err := repo.NewSettings(p).Put("stock_plan_last", "2026-12-09", now); err != nil {
 		t.Fatal(err)
 	}
-	got, err = NewSettings(p).Get("stock_plan_last")
+	got, err = repo.NewSettings(p).Get("stock_plan_last")
 	if err != nil || got == nil || *got != "2026-12-09" {
 		t.Fatalf("%v %v", got, err)
 	}
