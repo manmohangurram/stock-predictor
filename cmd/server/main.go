@@ -423,6 +423,11 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			if rep, err := scan.Run(pool, deps.Market, time.Now().UTC(), &scan.Gate{Transport: deps.Transport, Runtime: deps.Runtime}); err == nil && rep.Examined > 0 {
 				slog.Info("watch scan", "examined", rep.Examined, "admitted", rep.Admitted)
 			}
+			if n, err := engine.RefreshWatched(deps, time.Now().UTC()); err != nil {
+				slog.Warn("watched names refresh failed", "error", err)
+			} else if n > 0 {
+				slog.Info("watched names refreshed", "names", n)
+			}
 			if rep, err := housekeeping.Run(pool, time.Now().UTC()); err != nil {
 				slog.Warn("housekeeping failed", "error", err)
 			} else if rep.News+rep.Calls+rep.Rejected > 0 {

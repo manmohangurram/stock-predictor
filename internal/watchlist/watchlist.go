@@ -203,7 +203,14 @@ func List(pool *sql.DB) ([]Row, error) {
 // without bars keeps whatever it had.
 func RefreshMetrics(pool *sql.DB, symbol string) error {
 	r := repo.For(pool)
-	id, err := r.Instruments.IDBySymbolExact(symbol)
+	resolved, err := r.Instruments.Symbol(symbol)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		return err
+	}
+	id, err := r.Instruments.IDBySymbolExact(resolved)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil

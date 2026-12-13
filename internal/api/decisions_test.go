@@ -176,7 +176,8 @@ func TestASavedPauseMovesTheQueueTag(t *testing.T) {
 	if etag == "" {
 		t.Fatal("no etag")
 	}
-	from, to := "2026-12-02", "2026-12-09"
+	from := time.Now().UTC().Add(330*time.Minute).AddDate(0, 0, -7).Format("2006-01-02")
+	to := time.Now().UTC().Add(330 * time.Minute).Format("2006-01-02")
 	if err := rules.SetPause(pool, rules.PausePatch{Purses: map[string]rules.PauseSpanPatch{
 		rules.PurseStock: {From: &from, To: &to},
 	}}); err != nil {
