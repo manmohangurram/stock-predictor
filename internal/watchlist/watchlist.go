@@ -23,8 +23,9 @@ const Lease = 6 * 30 * 24 * time.Hour
 const tapePoints = 60
 
 var (
-	ErrWatched = errors.New("already watching this name")
-	ErrActive  = errors.New("this name is in the book")
+	ErrWatched  = errors.New("already watching this name")
+	ErrActive   = errors.New("this name is in the book")
+	ErrNotStock = errors.New("only a stock can be watched")
 )
 
 // Row is one watched name as the Book renders it.
@@ -53,30 +54,24 @@ type Metrics struct {
 	Steady   bool      `json:"steady"`
 }
 
-// Input is what a search result gives the page: a symbol, and the name and class Yahoo answered.
+// Input is what a search result gives the page: a symbol, and the name it answered.
 type Input struct {
 	Symbol string
 	Name   string
-	Class  string
 }
 
 // Add refuses a name that is an active instrument and names already watched. An archived instrument
 // and a symbol nobody holds are both allowed. A symbol with no instrument gets an inactive one so
-// its bars, chart and overview page exist without it entering the ledger.
+// its bars, chart and overview page exist without it entering the ledger. A fund is refused: watching
+// is the room a stock waits in, and a fund has no stop to wait for.
 func Add(pool *sql.DB, in Input, by string, now time.Time) (Row, error) {
 	return AddWith(pool, in, by, now, nil)
 }
 
 // AddWith is Add with the numbers a scan already computed.
 func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row, error) {
-	class := in.Class
-	if class == "" {
-		class = string(models.ClassStock)
-	}
-	symbol := models.NormalizeSymbol(in.Symbol)
-	if class == string(models.ClassStock) {
-		symbol = models.ExchangeSymbol(symbol)
-	}
+	class := string(models.ClassStock)
+	symbol := models.ExchangeSymbol(models.NormalizeSymbol(in.Symbol))
 	if symbol == "" {
 		return Row{}, fmt.Errorf("symbol is required")
 	}
@@ -114,18 +109,21 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 	if err != nil {
 		return Row{}, err
 	}
+	if class != string(models.ClassStock) {
+		return Row{}, ErrNotStock
+	}
 	rowID := ids.New()
 	if err := r.Watchlist.Insert(rowID, symbol, name, class, by, now, now.Add(Lease)); err != nil {
 		return Row{}, err
 	}
 	if m != nil {
-		if err := SetMetrics(pool, symbol, *m); err != nil {
+		if err := SetMetrics(pool, symbol, *m, now); err != nil {
 			return Row{}, err
 		}
-	} else if err := RefreshMetrics(pool, symbol); err != nil {
+	} else if err := RefreshMetrics(pool, symbol, now); err != nil {
 		return Row{}, err
 	}
-	rows, err := List(pool)
+	rows, err := List(pool, now)
 	if err != nil {
 		return Row{}, err
 	}
@@ -162,23 +160,50 @@ func EnsureInstrument(pool *sql.DB, symbol string) error {
 }
 
 // Remove forgets a watched name. The inactive instrument stays: it is the price cache, not the row.
-func Remove(pool *sql.DB, id string) error {
-	n, err := repo.For(pool).Watchlist.RemoveID(id)
+func Remove(pool *sql.DB, symbol string) error {
+	r := repo.For(pool)
+	n, err := r.Watchlist.DeleteBySymbol(symbol)
 	if err != nil {
 		return err
 	}
 	if n == 0 {
-		return fmt.Errorf("no watched name with that id")
+		if resolved, rerr := r.Instruments.Symbol(symbol); rerr == nil && resolved != symbol {
+			if n, err = r.Watchlist.DeleteBySymbol(resolved); err != nil {
+				return err
+			}
+		}
+	}
+	if n == 0 {
+		return fmt.Errorf("no watched name with that symbol")
 	}
 	return nil
 }
 
 // List reads every watched row, newest first, with the tape decoded.
-func List(pool *sql.DB) ([]Row, error) {
+func List(pool *sql.DB, now time.Time) ([]Row, error) {
 	stored, err := repo.For(pool).Watchlist.List()
 	if err != nil {
 		return nil, err
 	}
+	return rowsOf(stored, now), nil
+}
+
+// Page is one screen of watched rows and how many the filter holds. by is who added the name, and
+// "" is both.
+func Page(pool *sql.DB, now time.Time, offset, limit int64, by string) ([]Row, int64, error) {
+	r := repo.For(pool)
+	total, err := r.Watchlist.Count(by)
+	if err != nil {
+		return nil, 0, err
+	}
+	stored, err := r.Watchlist.Page(offset, limit, by)
+	if err != nil {
+		return nil, 0, err
+	}
+	return rowsOf(stored, now), total, nil
+}
+
+func rowsOf(stored []repo.WatchRecord, now time.Time) []Row {
 	out := make([]Row, 0, len(stored))
 	for _, r := range stored {
 		row := Row{
@@ -193,15 +218,15 @@ func List(pool *sql.DB) ([]Row, error) {
 		if r.Tape != "" {
 			_ = json.Unmarshal([]byte(r.Tape), &row.Tape)
 		}
-		row.Lease = leaseLabel(r.LeaseUntil)
+		row.Lease = leaseLabel(r.LeaseUntil, now)
 		out = append(out, row)
 	}
-	return out, nil
+	return out
 }
 
 // RefreshMetrics recomputes a row's fall, sessions, tape and state from the stored bars. A name
 // without bars keeps whatever it had.
-func RefreshMetrics(pool *sql.DB, symbol string) error {
+func RefreshMetrics(pool *sql.DB, symbol string, now time.Time) error {
 	r := repo.For(pool)
 	resolved, err := r.Instruments.Symbol(symbol)
 	if err != nil {
@@ -225,13 +250,25 @@ func RefreshMetrics(pool *sql.DB, symbol string) error {
 	for i, b := range bars {
 		closes[i] = b.Close
 	}
-	return SetMetrics(pool, symbol, MeasureMetrics(closes))
+	return SetMetrics(pool, symbol, MeasureMetrics(closes), now)
 }
 
-// SetMetrics writes a row's numbers.
-func SetMetrics(pool *sql.DB, symbol string, m Metrics) error {
+// SetMetrics writes a row's numbers. A row whose state changed is a name the screen just learned
+// something about, so it keeps another lease; one that only carries the same numbers does not.
+func SetMetrics(pool *sql.DB, symbol string, m Metrics, now time.Time) error {
+	r := repo.For(pool)
+	before, err := r.Watchlist.State(symbol)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	tape, _ := json.Marshal(m.Tape)
-	return repo.For(pool).Watchlist.SetMetrics(symbol, m.Fell, int64(m.Sessions), m.State, string(tape))
+	if err := r.Watchlist.SetMetrics(symbol, m.Fell, int64(m.Sessions), m.State, string(tape)); err != nil {
+		return err
+	}
+	if before != "" && before != m.State {
+		return r.Watchlist.SetLease(symbol, now.Add(Lease))
+	}
+	return nil
 }
 
 // MeasureMetrics is the fall from the year's high, how long ago it was, the state a row shows and
@@ -273,12 +310,12 @@ func MeasureMetrics(closes []float64) Metrics {
 	return m
 }
 
-func leaseLabel(until string) string {
+func leaseLabel(until string, now time.Time) string {
 	at, err := time.Parse(time.RFC3339Nano, until)
 	if err != nil {
 		return "—"
 	}
-	days := int(time.Until(at).Hours() / 24)
+	days := int(at.Sub(now).Hours() / 24)
 	if days <= 0 {
 		return "expired"
 	}

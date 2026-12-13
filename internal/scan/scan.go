@@ -115,7 +115,7 @@ func Run(pool *sql.DB, source market.MarketSource, now time.Time, gate *Gate) (R
 			return report, err
 		}
 		if watched {
-			if err := watchlist.SetMetrics(pool, c.Symbol, m); err != nil {
+			if err := watchlist.SetMetrics(pool, c.Symbol, m, now); err != nil {
 				return report, err
 			}
 			report.Updated++

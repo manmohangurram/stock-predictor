@@ -17,6 +17,7 @@ import {
 } from "../api";
 import { clock, histDate, money, units } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
+import AppPager from "../components/ui/AppPager.vue";
 import IpoPanel from "../components/IpoPanel.vue";
 
 const route = useRoute();
@@ -192,28 +193,53 @@ async function loadSparks(rows: PositionRow[]): Promise<void> {
 
 /* Watching: the names that ran and fell, kept until they turn or their lease ends. */
 const watchRows = ref<WatchRow[]>([]);
-const watchFilter = ref<"all" | "model" | "user">("all");
+const watchTotal = ref(0);
+const watchBy = computed(() => {
+    const raw = route.query.by;
+    return raw === "model" || raw === "user" ? raw : "";
+});
+const watchLimit = computed(() => {
+    const n = Number(route.query.limit);
+    return [25, 50, 100].includes(n) ? n : 25;
+});
+const watchOffset = computed(() => Math.max(0, Number(route.query.offset ?? 0) || 0));
 const WATCH_FILTERS = [
-    { id: "all", label: "All" },
+    { id: "", label: "All" },
     { id: "model", label: "Model" },
     { id: "user", label: "You" },
 ] as const;
 
-const watchShown = computed(() =>
-    watchRows.value.filter((r) => watchFilter.value === "all" || r.added_by === watchFilter.value),
-);
-const watchStocks = computed(() => watchShown.value.filter((r) => r.class === "stock"));
-const watchFunds = computed(() => watchShown.value.filter((r) => r.class !== "stock"));
-
 async function loadWatch(): Promise<void> {
-    watchRows.value = await api.watchlist();
+    const page = await api.watchlist(watchOffset.value, watchLimit.value, watchBy.value);
+    watchRows.value = page.rows;
+    watchTotal.value = page.total;
+}
+
+function watchPage(next: number): void {
+    void router.push({ path: "/", query: { ...route.query, offset: String(next) } });
+}
+
+function watchSize(size: number): void {
+    void router.push({ path: "/", query: { ...route.query, offset: "0", limit: String(size) } });
+}
+
+function pickWatchBy(next: string): void {
+    const q = { ...route.query, offset: undefined } as Record<string, string | undefined>;
+    if (next) q.by = next;
+    else delete q.by;
+    void router.push({ path: "/", query: q });
 }
 
 async function removeWatch(row: WatchRow): Promise<void> {
     if (busy.value) return;
     busy.value = true;
     try {
-        await api.removeWatch(row.id);
+        await api.removeWatch(row.symbol);
+        const left = Math.max(0, watchTotal.value - 1);
+        if (left > 0 && watchOffset.value >= left) {
+            watchPage(Math.floor((left - 1) / watchLimit.value) * watchLimit.value);
+            return;
+        }
         await loadWatch();
     } catch (e) {
         error.value = String(e);
@@ -283,7 +309,7 @@ onMounted(async () => {
     timer = window.setInterval(() => void load(), 60_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
-watch(mode, load);
+watch([mode, watchOffset, watchLimit, watchBy], load);
 </script>
 
 <template>
@@ -311,7 +337,7 @@ watch(mode, load);
                     <div class="pg-sub">
                         {{
                             isWatching
-                                ? `${watchStocks.length} ${watchStocks.length === 1 ? "stock" : "stocks"} and ${watchFunds.length} ${watchFunds.length === 1 ? "fund" : "funds"} watched`
+                                ? `${watchTotal} ${watchTotal === 1 ? "stock" : "stocks"} watched`
                                 : isIpo
                                   ? "Applications in flight, newest listing first"
                                   : isTrade
@@ -378,9 +404,9 @@ watch(mode, load);
                             v-for="f in WATCH_FILTERS"
                             :key="f.id"
                             type="button"
-                            :class="{ on: watchFilter === f.id }"
-                            :aria-pressed="watchFilter === f.id"
-                            @click="watchFilter = f.id"
+                            :class="{ on: watchBy === f.id }"
+                            :aria-pressed="watchBy === f.id"
+                            @click="pickWatchBy(f.id)"
                         >
                             {{ f.label }}
                         </button>
@@ -636,8 +662,7 @@ watch(mode, load);
                     <div class="panel-head">
                         <h2>Stocks</h2>
                         <span class="r"
-                            >{{ watchStocks.length }}
-                            {{ watchStocks.length === 1 ? "name" : "names" }}</span
+                            >{{ watchTotal }} {{ watchTotal === 1 ? "name" : "names" }}</span
                         >
                     </div>
                     <div class="wtab-wrap">
@@ -662,7 +687,7 @@ watch(mode, load);
                             </thead>
                             <tbody>
                                 <tr
-                                    v-for="r in watchStocks"
+                                    v-for="r in watchRows"
                                     :key="r.id"
                                     class="wrow"
                                     tabindex="0"
@@ -732,114 +757,23 @@ watch(mode, load);
                                 </tr>
                             </tbody>
                         </table>
-                        <p v-if="!watchStocks.length" class="empty-note">
+                        <p v-if="!watchRows.length" class="empty-note">
                             {{
-                                watchRows.length
+                                watchBy
                                     ? "No watched stock in this filter."
                                     : "No stock is being watched yet."
                             }}
                         </p>
-                    </div>
-                </section>
-
-                <section class="panel watch-panel">
-                    <div class="panel-head">
-                        <h2>Funds</h2>
-                        <span class="r"
-                            >{{ watchFunds.length }}
-                            {{ watchFunds.length === 1 ? "fund" : "funds" }}</span
-                        >
-                    </div>
-                    <div class="wtab-wrap">
-                        <table class="wtab">
-                            <colgroup>
-                                <col />
-                                <col style="width: 92px" />
-                                <col style="width: 118px" />
-                                <col style="width: 108px" />
-                                <col style="width: 68px" />
-                                <col style="width: 56px" />
-                            </colgroup>
-                            <thead>
-                                <tr>
-                                    <th scope="col">Fund</th>
-                                    <th scope="col" class="num">Fell</th>
-                                    <th scope="col">State</th>
-                                    <th scope="col">Added by</th>
-                                    <th scope="col" class="num">Lease</th>
-                                    <th scope="col"><span class="sr">Remove</span></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="r in watchFunds"
-                                    :key="r.id"
-                                    class="wrow"
-                                    tabindex="0"
-                                    role="link"
-                                    :aria-label="`${r.name}, open the fund page`"
-                                    @click="openWatch(r)"
-                                    @keydown.enter="openWatch(r)"
-                                    @keydown.space.prevent="openWatch(r)"
-                                >
-                                    <td class="nm">
-                                        <div class="nm-line">
-                                            <div class="nm-id">
-                                                <span class="nm-name">{{ r.name }}</span>
-                                                <span class="tk">{{ shortSymbol(r.symbol) }}</span>
-                                            </div>
-                                            <svg
-                                                v-if="r.tape && r.tape.length > 1"
-                                                class="spark"
-                                                :class="dirOfTape(r.tape)"
-                                                viewBox="0 0 110 30"
-                                                preserveAspectRatio="none"
-                                                aria-hidden="true"
-                                            >
-                                                <polyline
-                                                    :points="tapePoints(r.tape)"
-                                                    fill="none"
-                                                    stroke="currentColor"
-                                                    stroke-width="1.7"
-                                                    stroke-linecap="round"
-                                                    stroke-linejoin="round"
-                                                    vector-effect="non-scaling-stroke"
-                                                />
-                                            </svg>
-                                        </div>
-                                    </td>
-                                    <td class="num fell">{{ fellText(r) }}</td>
-                                    <td>
-                                        <span class="pill" :class="stateClass(r.state)">{{
-                                            stateLabel(r.state)
-                                        }}</span>
-                                    </td>
-                                    <td>
-                                        <span class="who" :class="r.added_by">{{
-                                            r.added_by === "model" ? "Model" : "You"
-                                        }}</span>
-                                    </td>
-                                    <td class="num">{{ r.lease }}</td>
-                                    <td class="rowact">
-                                        <button
-                                            class="del"
-                                            type="button"
-                                            :aria-label="`Remove ${r.name} from watching`"
-                                            @click.stop="removeWatch(r)"
-                                        >
-                                            <Trash2
-                                                :size="14"
-                                                :stroke-width="1.75"
-                                                aria-hidden="true"
-                                            />
-                                        </button>
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                        <p v-if="!watchFunds.length" class="empty-note">
-                            No fund is being watched.
-                        </p>
+                        <AppPager
+                            v-if="watchTotal"
+                            :offset="watchOffset"
+                            :limit="watchLimit"
+                            :total="watchTotal"
+                            unit="Names"
+                            :note="watchBy ? 'filtered' : 'newest first'"
+                            @page="watchPage"
+                            @size="watchSize"
+                        />
                     </div>
                 </section>
             </template>

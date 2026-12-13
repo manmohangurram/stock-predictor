@@ -23,7 +23,6 @@ import {
     type InstrumentDetail,
     type SignalRow,
     type Trade,
-    type WatchRow,
 } from "../api";
 import { clock, day, dayTime, money, today, units } from "../format";
 import DeleteInstrument from "../components/DeleteInstrument.vue";
@@ -97,16 +96,16 @@ const isFund = computed(() => klass.value === "mutual_fund");
 const effectiveMode = computed(() => (isFund.value ? "line" : chartMode.value));
 const archived = computed(() => !!inst.value?.archived);
 const inBook = computed(() => !!inst.value?.active);
-const watchRow = ref<WatchRow | null>(null);
+const watching = ref(false);
 const watchBusy = ref(false);
 const watchError = ref("");
 
 async function loadWatch(): Promise<void> {
     try {
-        const rows = await api.watchlist();
-        watchRow.value = rows.find((r) => r.symbol === symbol.value) ?? null;
+        const symbols = await api.watchSymbols();
+        watching.value = symbols.includes(inst.value?.symbol ?? symbol.value);
     } catch {
-        watchRow.value = null;
+        watching.value = false;
     }
 }
 
@@ -115,11 +114,13 @@ async function toggleWatch(): Promise<void> {
     watchBusy.value = true;
     watchError.value = "";
     try {
-        if (watchRow.value) {
-            await api.removeWatch(watchRow.value.id);
-            watchRow.value = null;
+        const name = inst.value?.symbol ?? symbol.value;
+        if (watching.value) {
+            await api.removeWatch(name);
+            watching.value = false;
         } else {
-            watchRow.value = await api.addWatch(symbol.value);
+            await api.addWatch(name);
+            watching.value = true;
         }
     } catch (e) {
         watchError.value = String(e);
@@ -435,7 +436,7 @@ const gone = (): void => void router.push("/archived");
                         }}{{
                             archived
                                 ? " · archived"
-                                : watchRow
+                                : watching
                                   ? " · watching"
                                   : inBook
                                     ? ""
@@ -462,16 +463,16 @@ const gone = (): void => void router.push("/archived");
                     </div>
                     <div class="pg-acts">
                         <button
-                            v-if="watchRow || !inBook"
+                            v-if="!isFund && (watching || !inBook)"
                             class="d-btn d-btn-xs"
                             type="button"
                             :disabled="watchBusy"
-                            :aria-pressed="!!watchRow"
-                            :aria-label="watchRow ? 'Remove from watching' : 'Add to watching'"
+                            :aria-pressed="watching"
+                            :aria-label="watching ? 'Remove from watching' : 'Add to watching'"
                             @click="toggleWatch"
                         >
                             <BookmarkCheck
-                                v-if="watchRow"
+                                v-if="watching"
                                 :size="14"
                                 :stroke-width="1.75"
                                 aria-hidden="true"
@@ -482,7 +483,7 @@ const gone = (): void => void router.push("/archived");
                                 :stroke-width="1.75"
                                 aria-hidden="true"
                             />
-                            <span class="acts-label">{{ watchRow ? "Watching" : "Watch" }}</span>
+                            <span class="acts-label">{{ watching ? "Watching" : "Watch" }}</span>
                         </button>
                         <button
                             class="d-btn d-btn-xs"
@@ -1092,16 +1093,16 @@ const gone = (): void => void router.push("/archived");
 
         <div class="actbar">
             <button
-                v-if="!inBook"
+                v-if="!isFund && !inBook"
                 class="d-btn d-btn-xs"
                 type="button"
                 :disabled="watchBusy"
-                :aria-pressed="!!watchRow"
+                :aria-pressed="watching"
                 @click="toggleWatch"
             >
-                <BookmarkCheck v-if="watchRow" :size="14" :stroke-width="1.75" aria-hidden="true" />
+                <BookmarkCheck v-if="watching" :size="14" :stroke-width="1.75" aria-hidden="true" />
                 <BookmarkPlus v-else :size="14" :stroke-width="1.75" aria-hidden="true" />
-                {{ watchRow ? "Watching" : "Watch" }}
+                {{ watching ? "Watching" : "Watch" }}
             </button>
             <button
                 v-else

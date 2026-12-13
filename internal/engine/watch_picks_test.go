@@ -24,7 +24,7 @@ func TestWatchPicksKeepsOnlyTurningNames(t *testing.T) {
 		ids.New(), tstamp.From(now.Add(-time.Hour)), tstamp.From(now.Add(watchlist.Lease)),
 		`[200,190,180]`)
 
-	picks, err := watchPicks(p)
+	picks, err := watchPicks(p, now)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -864,11 +864,6 @@ func (n *NSEIssues) SyncedAt() (sql.NullString, error) {
 	return at, err
 }
 
-func (w *Watchlist) RemoveSymbol(symbol string) error {
-	_, err := w.db.Exec("DELETE FROM watchlist WHERE symbol = ?", symbol)
-	return err
-}
-
 type CallFilter struct {
 	Prompt       *string
 	Call         *string
