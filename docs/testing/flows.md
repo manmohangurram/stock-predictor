@@ -222,16 +222,29 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 ## 13. News (`/news`)
 
-| Control | Must do |
-| --- | --- |
-| The row | Time, headline (opens the publisher), publisher, and one chip per linked stock — a green chip is held |
-| The `+` chip | Opens the popover for that story and no other; a second click closes it |
-| The popover | The current links with their company names and `Remove`, then a search field |
-| Remove | Drops the chip at once, leaves the story open, and answers the new chip list |
-| Add | Searches the market, lists Indian stocks only, and a click appends the chip |
-| A hand link | Survives the next analyser run; a read never deletes it |
-| The analyser | Runs weekdays 09:00–15:30 IST only; a headline that lands at night waits for the 09:00 run |
+| Control      | Must do                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| The row      | Time, headline (opens the publisher), publisher, and one chip per linked stock — a green chip is held                   |
+| The `+` chip | Opens the popover for that story and no other; a second click closes it                                                 |
+| The popover  | The current links with their company names and `Remove`, then a search field                                            |
+| Remove       | Drops the chip at once, leaves the story open, and answers the new chip list                                            |
+| Add          | Searches the market, lists Indian stocks only, and a click appends the chip                                             |
+| A hand link  | Survives the next analyser run; a read never deletes it                                                                 |
+| The analyser | Runs weekdays 09:00–15:30 IST only; a headline that lands at night waits for the 09:00 run                              |
 | A suggestion | A name the book does not hold is pushed to the phone and listed on the Wire page; nothing is added until it is approved |
+
+## 14. Watching (`/?mode=watching`)
+
+| Control                         | Must do                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| The table                       | Stocks only — there is no Funds panel; a fund is held, not watched                                |
+| The row                         | Name, symbol and sessions, the tape, how far it fell, its state, who added it, and the lease left |
+| The row click                   | Opens the name's instrument page, archived or watched                                             |
+| The filter                      | `All · Model · You` filters on the server, resets to page 1, and the count follows the filter     |
+| The pager                       | The same one as Audit: `Showing x–y of n`, the page size, and Previous/Next disabled at the ends  |
+| Removing the last row of a page | Steps back a page instead of showing an empty one                                                 |
+| The fund page                   | Carries no Watch button; a stock page outside the book does                                       |
+| The lease                       | Renews when the row's state changes — a name only waiting is not deleted mid-watch                |
 
 ## Known limits (accepted, not bugs)
 

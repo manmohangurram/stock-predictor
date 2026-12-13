@@ -1,3 +1,29 @@
+## v1.9.4
+
+Watching is the room a stock waits in: it pages, it keeps a name that moves, and a fund can no
+longer enter it.
+
+### Changed
+
+- **The watch list is paged, on the same pager as Audit.** `GET /api/watchlist` takes `offset`,
+  `limit` and `by`, counts the filtered total into `x-total-count`, and the Book's Watching tab
+  keeps all three in the URL — page 2 of "Model" is a link. Removing the last row of a page steps
+  back a page instead of showing an empty one.
+- **Watching is stocks only.** A fund was never a name with a stop to wait for. `Add` refuses one
+  (`only a stock can be watched`), the Funds panel is gone, the search no longer auto-watches a
+  fund, a fund's page carries no Watch button, and `0041_watchlist_stocks_only.sql` removes the
+  rows that predate the rule.
+- **Delete is by symbol.** `DELETE /api/watchlist/:symbol` replaces the id, and the instrument page
+  reads membership from `GET /api/watchlist/symbols`, so it never needs a paged row.
+
+### Fixed
+
+- **A row could be deleted while it was still moving.** Nothing renewed `lease_until`, so a name
+  watched for nearly six months aged out even while its state kept changing. A row whose state
+  changes now keeps another full lease; a scan that re-stores the same numbers leaves it alone.
+
+---
+
 ## v1.9.3
 
 A watched name now has a price history, so the screen can see it turn.
