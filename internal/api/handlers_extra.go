@@ -175,7 +175,7 @@ func addOrPromote(st *AppState, code, class, name string) (string, string, error
 		return "", "", internalErr(err)
 	}
 	// The name is in the book now, so the waiting room lets it go.
-	if err := st.Repo.Watchlist.RemoveSymbol(code); err != nil {
+	if _, err := st.Repo.Watchlist.DeleteBySymbol(code); err != nil {
 		return "", "", internalErr(err)
 	}
 	return id, id, nil

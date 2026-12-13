@@ -69,14 +69,6 @@ func (w *Watchlist) Insert(id, symbol, name, class, addedBy string, addedAt, lea
 	return err
 }
 
-func (w *Watchlist) RemoveID(id string) (int64, error) {
-	res, err := w.db.Exec("DELETE FROM watchlist WHERE id = ?", id)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
 // List is every watched row, newest first.
 func (w *Watchlist) List() ([]WatchRecord, error) {
 	rows, err := w.db.Query(
@@ -84,11 +76,41 @@ func (w *Watchlist) List() ([]WatchRecord, error) {
                 w.fell_pct, w.sessions, w.tape,
                 (SELECT COUNT(*) FROM instruments i
                   WHERE i.symbol = w.symbol AND i.active = 1) AS in_book
-         FROM watchlist w ORDER BY w.added_at DESC`)
+         FROM watchlist w ORDER BY w.added_at DESC, w.id DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanWatch(rows)
+}
+
+// Page is one screen of watched rows, newest first. by filters on who added the name; "" is both.
+func (w *Watchlist) Page(offset, limit int64, by string) ([]WatchRecord, error) {
+	rows, err := w.db.Query(
+		`SELECT w.id, w.symbol, w.name, w.class, w.added_by, w.added_at, w.lease_until, w.state,
+                w.fell_pct, w.sessions, w.tape,
+                (SELECT COUNT(*) FROM instruments i
+                  WHERE i.symbol = w.symbol AND i.active = 1) AS in_book
+         FROM watchlist w
+         WHERE (? = '' OR w.added_by = ?)
+         ORDER BY w.added_at DESC, w.id DESC
+         LIMIT ? OFFSET ?`, by, by, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanWatch(rows)
+}
+
+// Count is how many rows the same filter holds.
+func (w *Watchlist) Count(by string) (int64, error) {
+	var n int64
+	err := w.db.QueryRow(`SELECT COUNT(*) FROM watchlist WHERE (? = '' OR added_by = ?)`, by, by).
+		Scan(&n)
+	return n, err
+}
+
+func scanWatch(rows *sql.Rows) ([]WatchRecord, error) {
 	out := []WatchRecord{}
 	for rows.Next() {
 		var r WatchRecord
@@ -111,10 +133,22 @@ func (w *Watchlist) List() ([]WatchRecord, error) {
 	return out, rows.Err()
 }
 
+func (w *Watchlist) State(symbol string) (string, error) {
+	var state string
+	err := w.db.QueryRow("SELECT state FROM watchlist WHERE symbol = ?", symbol).Scan(&state)
+	return state, err
+}
+
 func (w *Watchlist) SetMetrics(symbol string, fell float64, sessions int64, state, tape string) error {
 	_, err := w.db.Exec(
 		`UPDATE watchlist SET fell_pct = ?, sessions = ?, state = ?, tape = ? WHERE symbol = ?`,
 		fell, sessions, state, tape, symbol)
+	return err
+}
+
+func (w *Watchlist) SetLease(symbol string, until time.Time) error {
+	_, err := w.db.Exec("UPDATE watchlist SET lease_until = ? WHERE symbol = ?",
+		tstamp.From(until), symbol)
 	return err
 }
 

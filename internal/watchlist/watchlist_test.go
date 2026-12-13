@@ -9,6 +9,7 @@ import (
 
 	"stock-predictor/internal/db"
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/tstamp"
 )
 
 func setup(t *testing.T) *sql.DB {
@@ -93,6 +94,76 @@ func TestTheSameNameCannotBeWatchedTwice(t *testing.T) {
 	}
 }
 
+func TestAFundCannotBeWatched(t *testing.T) {
+	pool := setup(t)
+	if _, err := pool.Exec(
+		`INSERT INTO instruments (id, symbol, class, name, currency, active)
+         VALUES (?, 'FUND.GR', 'mutual_fund', 'A Fund', 'INR', 0)`, ids.New()); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Add(pool, Input{Symbol: "FUND.GR"}, "user", time.Now().UTC())
+	if !errors.Is(err, ErrNotStock) {
+		t.Fatalf("want ErrNotStock, got %v", err)
+	}
+}
+
+func TestAStateChangeKeepsTheRowAnotherLease(t *testing.T) {
+	pool := setup(t)
+	now := time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC)
+	if _, err := Add(pool, Input{Symbol: "NEW.NS"}, "user", now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(30 * 24 * time.Hour)
+	if err := SetMetrics(pool, "NEW.NS", Metrics{Fell: -12, Sessions: 4, State: "falling"}, later); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := leaseOf(t, pool, "NEW.NS"), tstamp.From(later.Add(Lease)); got != want {
+		t.Fatalf("lease after a state change = %q, want %q", got, want)
+	}
+	if err := SetMetrics(pool, "NEW.NS", Metrics{Fell: -13, Sessions: 5, State: "falling"},
+		later.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := leaseOf(t, pool, "NEW.NS"), tstamp.From(later.Add(Lease)); got != want {
+		t.Fatalf("lease moved without a state change: %q, want %q", got, want)
+	}
+}
+
+func TestThePageCountsTheFilteredTotal(t *testing.T) {
+	pool := setup(t)
+	now := time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC)
+	if _, err := Add(pool, Input{Symbol: "ONE.NS"}, "user", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Add(pool, Input{Symbol: "TWO.NS"}, "model", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := Page(pool, now, 0, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || len(rows) != 1 || rows[0].Symbol != "TWO.NS" {
+		t.Fatalf("first page %+v of %d, want TWO.NS of 2", rows, total)
+	}
+	rows, total, err = Page(pool, now, 0, 10, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(rows) != 1 || rows[0].Symbol != "ONE.NS" {
+		t.Fatalf("filtered page %+v of %d, want ONE.NS of 1", rows, total)
+	}
+}
+
+func leaseOf(t *testing.T, pool *sql.DB, symbol string) string {
+	t.Helper()
+	var until string
+	if err := pool.QueryRow("SELECT lease_until FROM watchlist WHERE symbol = ?", symbol).
+		Scan(&until); err != nil {
+		t.Fatal(err)
+	}
+	return until
+}
+
 func TestTheLeaseIsSixMonths(t *testing.T) {
 	pool := setup(t)
 	now := time.Now().UTC()
@@ -116,7 +187,7 @@ func TestRemoveForgetsTheRowAndLeavesThePriceCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Remove(pool, row.ID); err != nil {
+	if err := Remove(pool, row.Symbol); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -140,7 +211,7 @@ func TestRemoveForgetsTheRowAndLeavesThePriceCache(t *testing.T) {
 func TestAWatchRowGivesANameItsInstrumentBack(t *testing.T) {
 	pool := setup(t)
 	now := time.Now().UTC()
-	if _, err := Add(pool, Input{Symbol: "spicejet", Name: "SPICEJET", Class: "stock"}, "model", now); err != nil {
+	if _, err := Add(pool, Input{Symbol: "spicejet", Name: "SPICEJET"}, "model", now); err != nil {
 		t.Fatal(err)
 	}
 	var stored string

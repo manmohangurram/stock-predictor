@@ -224,7 +224,7 @@ func RefreshWatched(deps *EngineDeps, now time.Time) (int, error) {
 		if err := repos.Bars.Upsert(id, bars); err != nil {
 			continue
 		}
-		if err := watchlist.RefreshMetrics(deps.Pool, symbol); err != nil {
+		if err := watchlist.RefreshMetrics(deps.Pool, symbol, now); err != nil {
 			continue
 		}
 		refreshed++
@@ -443,7 +443,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				slog.Warn("nifty 100 list unavailable", "error", derr)
 				candidates = fmt.Sprintf("the benchmark list could not be built today (%v)\n", derr)
 			} else {
-				if watched, werr := watchPicks(deps.Pool); werr != nil {
+				if watched, werr := watchPicks(deps.Pool, now); werr != nil {
 					slog.Debug("watchlist unavailable", "error", werr)
 				} else {
 					picks = append(picks, watched...)
@@ -2207,8 +2207,8 @@ func offerBlock(deps *EngineDeps, picks []benchmark.Pick, now time.Time, currenc
 	return out, quotes
 }
 
-func watchPicks(pool *sql.DB) ([]benchmark.Pick, error) {
-	rows, err := watchlist.List(pool)
+func watchPicks(pool *sql.DB, now time.Time) ([]benchmark.Pick, error) {
+	rows, err := watchlist.List(pool, now)
 	if err != nil {
 		return nil, err
 	}
