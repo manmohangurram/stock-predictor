@@ -768,7 +768,17 @@ export const api = {
     const total = Number(r.headers.get("x-total-count") ?? rows.length);
     return { rows, total };
   },
-  watchlist: () => req<WatchRow[]>("/api/watchlist"),
+  /** One screen of the waiting room, newest first; the filtered total comes back in a header. */
+  watchlist: async (offset = 0, limit = 25, by = "") => {
+    const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (by) q.set("by", by);
+    const r = await sendRaw(`/api/watchlist?${q}`, {});
+    if (!r.ok) throw new Error(`/api/watchlist: ${r.status} ${(await r.text()).slice(0, 200)}`);
+    const rows = (await r.json()) as WatchRow[];
+    const total = Number(r.headers.get("x-total-count") ?? rows.length);
+    return { rows, total };
+  },
+  watchSymbols: () => req<string[]>("/api/watchlist/symbols"),
   addNewsLink: (id: string, symbol: string, name: string) =>
     req<{ links: NewsLink[] }>(`/api/news/${encodeURIComponent(id)}/links`, json({ symbol, name })),
   removeNewsLink: (id: string, symbol: string) =>
@@ -792,14 +802,14 @@ export const api = {
     req<{ hits: IpoHit[] }>(`/api/ipos/lookup?q=${encodeURIComponent(q)}`, { method: "GET" }),
   ipoSheet: (symbol: string) => req<IpoDetail>("/api/ipos/sheet", json({ symbol })),
   syncIpos: () => req<{ id: string; status: string }>("/api/ipos/sync", { method: "POST" }),
-  addWatch: (symbol: string, name?: string, cls?: string) =>
+  addWatch: (symbol: string, name?: string) =>
     req<WatchRow>("/api/watchlist", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ symbol, name, class: cls }),
+      body: JSON.stringify({ symbol, name }),
     }),
-  removeWatch: (id: string) =>
-    req<{ removed: boolean }>(`/api/watchlist/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  removeWatch: (symbol: string) =>
+    req<{ removed: boolean }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
   restoreInstrument: (symbol: string) =>
     req<{ symbol: string; restored: boolean }>(
       `/api/instruments/${encodeURIComponent(symbol)}/restore`,

@@ -13,6 +13,7 @@ import { ChevronRight, Inbox } from "lucide-vue-next";
 import { api, type CallRow, type ScheduledPrompt } from "../api";
 import { clock, dayTime, humanLabel, titleCase } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
+import AppPager from "../components/ui/AppPager.vue";
 import FilterMenu from "../components/ui/FilterMenu.vue";
 import ScheduleStrip from "../components/ScheduleStrip.vue";
 import CallDrawer from "../components/CallDrawer.vue";
@@ -117,10 +118,10 @@ function page(next: number): void {
     });
 }
 
-function pageSize(size: string): void {
+function pageSize(size: number): void {
     void router.push({
         path: "/calls",
-        query: { offset: "0", limit: size, ...filters.value },
+        query: { offset: "0", limit: String(size), ...filters.value },
     });
 }
 
@@ -402,39 +403,15 @@ watch(() => route.fullPath, load);
                 </button>
             </AppEmpty>
 
-            <div class="pager">
-                <span>{{ rangeText }}</span>
-                <span class="pg-right">
-                    <label class="pg-size">
-                        Show
-                        <select
-                            :value="String(limit)"
-                            aria-label="Calls per page"
-                            @change="pageSize(($event.target as HTMLSelectElement).value)"
-                        >
-                            <option v-for="n in [25, 50, 100]" :key="n" :value="n">
-                                {{ n }} per page
-                            </option>
-                        </select>
-                    </label>
-                    <button
-                        class="d-btn d-btn-sm"
-                        type="button"
-                        :disabled="offset === 0"
-                        @click="page(Math.max(0, offset - limit))"
-                    >
-                        Previous
-                    </button>
-                    <button
-                        class="d-btn d-btn-sm"
-                        type="button"
-                        :disabled="offset + limit >= total"
-                        @click="page(offset + limit)"
-                    >
-                        Next
-                    </button>
-                </span>
-            </div>
+            <AppPager
+                :offset="offset"
+                :limit="limit"
+                :total="total"
+                unit="Calls"
+                :note="filtered ? 'filtered' : 'newest first'"
+                @page="page"
+                @size="pageSize"
+            />
         </section>
     </template>
 </template>
@@ -552,25 +529,6 @@ watch(() => route.fullPath, load);
     background: var(--paper-soft);
     font-size: 11px;
     color: var(--ink-tertiary);
-}
-.pg-right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-.pg-size {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-right: 4px;
-}
-.pg-size select {
-    min-height: 28px;
-    padding: 2px 22px 2px 8px;
-    font-family: var(--font-ledger);
-    font-size: 11px;
-    background-size: 10px 10px;
-    background-position: right 6px center;
 }
 
 @media (max-width: 900px) {

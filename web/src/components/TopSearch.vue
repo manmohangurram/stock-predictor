@@ -70,7 +70,8 @@ const selected = (o: Option): boolean => {
     if (at.kind === "new" && o.kind === "new") return at.name === o.name;
     return false;
 };
-const watchLabel = (h: Hit): string => (watched.value.has(h.code) ? "Watching" : "Watch");
+const watchLabel = (h: Hit): string =>
+    h.class !== "stock" ? "" : watched.value.has(h.code) ? "Watching" : "Watch";
 
 async function show(): Promise<void> {
     open.value = true;
@@ -82,8 +83,7 @@ async function show(): Promise<void> {
     dialog.value?.showModal();
     requestAnimationFrame(() => input.value?.focus());
     try {
-        const rows = await api.watchlist();
-        watched.value = new Set(rows.map((r) => r.symbol));
+        watched.value = new Set(await api.watchSymbols());
     } catch {
         /* the label is a hint; the add still works */
     }
@@ -140,7 +140,7 @@ async function choose(option: Option | undefined): Promise<void> {
             return;
         }
         const hit = option.hit;
-        if (!watched.value.has(hit.code)) {
+        if (hit.class === "stock" && !watched.value.has(hit.code)) {
             try {
                 await api.addWatch(hit.code, hit.name, hit.class);
             } catch (e) {
