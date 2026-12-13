@@ -1,3 +1,21 @@
+## v1.9.3
+
+A watched name now has a price history, so the screen can see it turn.
+
+### Fixed
+
+- **Watched names got no bars, so they never turned.** The poll gathers the instruments in the book
+  (`active = 1`); a watched name is inactive, and the only other writer was the add-instrument
+  handler. A name suggested by the model or admitted by an issue list therefore had no series — and
+  with no closes the fall, the tape and the screen's turn test cannot be computed, so its state
+  stayed "watching" and the short-term list had nothing to suggest. The tick now refreshes every
+  watched name's daily series once per IST day (`watch_bars_last`), stores it under the name's own
+  instrument and recomputes the row's metrics.
+- **A watched name whose instrument is listed on another exchange was skipped** by the metrics pass:
+  it now resolves the row's bare name to the instrument it belongs to before reading the series.
+
+---
+
 ## v1.9.2
 
 The name on the watchlist opens its instrument whatever exchange it is listed on.

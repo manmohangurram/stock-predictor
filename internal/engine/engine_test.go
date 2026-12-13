@@ -248,3 +248,49 @@ func TestAMarketableLimitSitsOnTheSafeSide(t *testing.T) {
 		t.Fatalf("tick rounding %v", got)
 	}
 }
+
+// A watched name is inactive, so the poll never gathers it. Without a series its state cannot turn,
+// and the short-term screen has nothing to suggest — so it gets a daily fetch of its own.
+func TestAWatchedNameGetsItsOwnDailySeries(t *testing.T) {
+	p := pool(t)
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES ('01a1f000-0000-7000-8000-0000000000a1', 'SPICEJET.BSE', 'stock', 'SPICEJET', 'INR', 0)`)
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+        VALUES ('01a1f000-0000-7000-8000-0000000000a2', 'SPICEJET', 'SPICEJET', 'stock', 'model',
+                '2026-12-08T06:00:00Z', '2027-06-06T06:00:00Z', 'watching')`)
+
+	bars := []models.Bar{}
+	base := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 30; i++ {
+		close := 100 - float64(i) // a fall, then the last few days turn up
+		if i > 26 {
+			close += 6
+		}
+		bars = append(bars, models.Bar{
+			Ts:   base.AddDate(0, 0, i).Format("2006-01-02") + "T00:00:00.000000000+00:00",
+			Open: close, High: close + 1, Low: close - 1, Close: close, Volume: 1000,
+		})
+	}
+	deps := &EngineDeps{Pool: p, Market: &quoteMarket{bars: bars}, Runtime: rules.DefaultRuntime()}
+	n, err := RefreshWatched(deps, time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC))
+	if err != nil || n != 1 {
+		t.Fatalf("refreshed %d, %v", n, err)
+	}
+	var stored int
+	if err := p.QueryRow("SELECT COUNT(*) FROM bars WHERE instrument_id = ?",
+		"01a1f000-0000-7000-8000-0000000000a1").Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored == 0 {
+		t.Fatal("no bars stored for the watched name")
+	}
+	var tape sql.NullString
+	var fell sql.NullFloat64
+	if err := p.QueryRow("SELECT tape, fell_pct FROM watchlist WHERE symbol = 'SPICEJET'").
+		Scan(&tape, &fell); err != nil {
+		t.Fatal(err)
+	}
+	if !tape.Valid || !fell.Valid {
+		t.Fatalf("the row has no metrics: tape %v fell %v", tape, fell)
+	}
+}
