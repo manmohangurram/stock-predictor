@@ -1,3 +1,17 @@
+## v1.9.6
+
+The proxy test asks a URL that answers without a key.
+
+### Fixed
+
+- **The Network tab test read a working proxy as a 401.** The probe fetched
+  `https://api.deepseek.com`, which returns 401 to an unauthenticated GET, so a healthy tunnel
+  looked like an auth failure. It now fetches `https://example.com/` and reports
+  `Proxy works · target answered HTTP N · N ms`. A CONNECT test asserts the credentials of a
+  pasted proxy URL (including a percent-encoded password) reach the proxy.
+
+---
+
 ## v1.9.5
 
 Watched names stay fresh, PushGo joins ntfy, the proxy takes one complete URL, and a suggestion
