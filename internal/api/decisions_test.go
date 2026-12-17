@@ -61,6 +61,70 @@ func TestTheQueuePagesOnItsOwnCursor(t *testing.T) {
 	}
 }
 
+func TestTheQueueStartsAtTheFocusedSuggestion(t *testing.T) {
+	pool, r, id := setup(t)
+	insert := func(at string) string {
+		rowID := ids.New()
+		if _, err := pool.Exec(
+			`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
+                created_at, status, mode)
+             VALUES (?, ?, 'BUY', 10, 100, '2030-01-01T00:00:00Z', '{}', ?, 'pending', 'long')`,
+			rowID, id, at); err != nil {
+			t.Fatal(err)
+		}
+		return rowID
+	}
+	insert("2026-11-20T09:00:00.000000000+00:00")
+	target := insert("2026-11-21T09:00:00.000000000+00:00")
+	insert("2026-11-22T09:00:00.000000000+00:00")
+
+	page := decisionRows(t, r, "/api/decisions?mode=all&status=pending&focus="+url.QueryEscape(target))
+	if len(page.Rows) != 2 || page.Rows[0].ID != target {
+		t.Fatalf("focused page: %+v", page.Rows)
+	}
+	if page.Rows[1].CreatedAt != "2026-11-20T09:00:00.000000000+00:00" {
+		t.Fatalf("the page must continue below the focus: %+v", page.Rows)
+	}
+
+	_, _, headers := getWithHeaders(t, r, "/api/decisions?mode=all&status=pending")
+	plain := headers.Get("ETag")
+	code, _, focused := getWithHeaders(t, r, "/api/decisions?mode=all&status=pending&focus="+url.QueryEscape(target),
+		map[string]string{"If-None-Match": plain})
+	if code != http.StatusOK || focused.Get("ETag") == plain {
+		t.Fatalf("a focused page must not reuse the unfocused tag: %d %q %q", code, focused.Get("ETag"), plain)
+	}
+
+	code, body := do(t, r, http.MethodGet, "/api/decisions?mode=all&status=pending&focus=nope", nil, nil)
+	if code != http.StatusNotFound {
+		t.Fatalf("an unknown focus answered %d %s", code, body)
+	}
+}
+
+func TestAFocusedPlanStartsAtItsNewestLeg(t *testing.T) {
+	pool, r, id := setup(t)
+	plan := "00000000-0000-4000-8000-000000000008"
+	insert := func(rowID, action, at string, planID *string) {
+		if _, err := pool.Exec(
+			`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
+                created_at, status, mode, plan_id)
+             VALUES (?, ?, ?, 10, 100, '2030-01-01T00:00:00Z', '{}', ?, 'pending', 'long', ?)`,
+			rowID, id, action, at, planID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("00000000-0000-4000-8000-000000000009", "BUY", "2026-11-20T09:03:00.000000000+00:00", nil)
+	newest := "00000000-0000-4000-8000-000000000008"
+	older := "00000000-0000-4000-8000-000000000007"
+	insert(newest, "SELL", "2026-11-20T09:02:00.000000000+00:00", &plan)
+	insert(older, "BUY", "2026-11-20T09:01:00.000000000+00:00", &plan)
+	insert("00000000-0000-4000-8000-000000000006", "BUY", "2026-11-20T09:00:00.000000000+00:00", nil)
+
+	page := decisionRows(t, r, "/api/decisions?mode=long&status=pending&focus="+url.QueryEscape(older))
+	if len(page.Rows) != 3 || page.Rows[0].ID != newest || page.Rows[1].ID != older {
+		t.Fatalf("a focused plan must open on its newest leg: %+v", page.Rows)
+	}
+}
+
 func TestTheQueueFiltersStatusAndPurse(t *testing.T) {
 	pool, r, id := setup(t)
 	ts := "2026-11-20T09:00:00.000000000+00:00"

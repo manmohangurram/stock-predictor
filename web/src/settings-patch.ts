@@ -76,11 +76,19 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
     }
     case "notifications": {
       const token = text(values.ntfy_token);
+      const pass = text(values.pushgo_password);
+      const gatewayToken = text(values.pushgo_token);
       return {
         patch: {
+          ntfy_enabled: values.ntfy_enabled === "1",
           ntfy_topic: text(values.ntfy_topic),
           ntfy_url: text(values.ntfy_url),
           ...(token ? { ntfy_token: token } : {}),
+          pushgo_enabled: values.pushgo_enabled === "1",
+          pushgo_url: text(values.pushgo_url),
+          pushgo_channel: text(values.pushgo_channel),
+          ...(pass ? { pushgo_password: pass } : {}),
+          ...(gatewayToken ? { pushgo_token: gatewayToken } : {}),
         },
       };
     }
@@ -115,13 +123,11 @@ export function patchFor(tab: Tab, values: Record<string, string>): PatchResult 
       };
     }
     case "network": {
-      const pass = text(values.proxy_pass);
+      const proxy = text(values.proxy);
       return {
         patch: {
-          proxy: text(values.proxy),
-          proxy_user: text(values.proxy_user),
           proxy_bypass: text(values.proxy_bypass),
-          ...(pass ? { proxy_pass: pass } : {}),
+          ...(proxy ? { proxy } : {}),
         },
       };
     }
@@ -165,7 +171,17 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
         llm_key: "",
       };
     case "notifications":
-      return { ntfy_topic: s.ntfy_topic, ntfy_url: s.ntfy_url, ntfy_token: "" };
+      return {
+        ntfy_enabled: s.ntfy_enabled ? "1" : "0",
+        ntfy_topic: s.ntfy_topic,
+        ntfy_url: s.ntfy_url,
+        ntfy_token: "",
+        pushgo_enabled: s.pushgo_enabled ? "1" : "0",
+        pushgo_url: s.pushgo_url,
+        pushgo_channel: s.pushgo_channel,
+        pushgo_password: "",
+        pushgo_token: "",
+      };
     case "cadence":
       return {
         poll_secs: String(s.runtime.poll_secs),
@@ -183,9 +199,7 @@ export function seed(tab: Tab, s: Settings): Record<string, string> {
     case "network":
       return {
         proxy: "",
-        proxy_user: s.runtime.proxy_user ?? "",
         proxy_bypass: s.runtime.proxy_bypass ?? "",
-        proxy_pass: "",
       };
   }
 }

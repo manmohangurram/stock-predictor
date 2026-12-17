@@ -22,27 +22,25 @@ import (
 
 // What the API is allowed to say about the proxy: that it exists, and where to.
 type View struct {
-	PollSecs            uint64  `json:"poll_secs"`
-	OffHoursSecs        uint64  `json:"off_hours_secs"`
-	PromptWindowHours   uint32  `json:"prompt_window_hours"`
-	MinPriceMove        float64 `json:"min_price_move"`
-	DailyCap            uint32  `json:"daily_cap"`
-	NewsPollMins        uint32  `json:"news_poll_mins"`
-	ScanMinPrice        float64 `json:"scan_min_price"`
-	ScanMinTurnover     float64 `json:"scan_min_turnover"`
-	ScanLockedPct       float64 `json:"scan_locked_pct"`
-	ScanMaxOffers       uint32  `json:"scan_max_offers"`
-	EntrySlippagePct    float64 `json:"entry_slippage_pct"`
-	LimitBandATR        float64 `json:"limit_band_atr"`
-	STCGTaxPct          float64 `json:"stcg_tax_pct"`
-	LTCGTaxPct          float64 `json:"ltcg_tax_pct"`
-	LTCGExempt          float64 `json:"ltcg_exempt"`
-	LTCGAfterMonths     uint32  `json:"ltcg_after_months"`
-	ProxyConfigured     bool    `json:"proxy_configured"`
-	ProxyHost           string  `json:"proxy_host"`
-	ProxyUser           *string `json:"proxy_user"`
-	ProxyPassConfigured bool    `json:"proxy_pass_configured"`
-	ProxyBypass         *string `json:"proxy_bypass"`
+	PollSecs          uint64  `json:"poll_secs"`
+	OffHoursSecs      uint64  `json:"off_hours_secs"`
+	PromptWindowHours uint32  `json:"prompt_window_hours"`
+	MinPriceMove      float64 `json:"min_price_move"`
+	DailyCap          uint32  `json:"daily_cap"`
+	NewsPollMins      uint32  `json:"news_poll_mins"`
+	ScanMinPrice      float64 `json:"scan_min_price"`
+	ScanMinTurnover   float64 `json:"scan_min_turnover"`
+	ScanLockedPct     float64 `json:"scan_locked_pct"`
+	ScanMaxOffers     uint32  `json:"scan_max_offers"`
+	EntrySlippagePct  float64 `json:"entry_slippage_pct"`
+	LimitBandATR      float64 `json:"limit_band_atr"`
+	STCGTaxPct        float64 `json:"stcg_tax_pct"`
+	LTCGTaxPct        float64 `json:"ltcg_tax_pct"`
+	LTCGExempt        float64 `json:"ltcg_exempt"`
+	LTCGAfterMonths   uint32  `json:"ltcg_after_months"`
+	ProxyConfigured   bool    `json:"proxy_configured"`
+	ProxyHost         string  `json:"proxy_host"`
+	ProxyBypass       *string `json:"proxy_bypass"`
 }
 
 type Runtime struct {
@@ -198,27 +196,25 @@ func (r Runtime) View() View {
 		ProxyHost = proxyurl.ProxyHost(*r.Proxy)
 	}
 	return View{
-		PollSecs:            r.PollSecs,
-		OffHoursSecs:        r.OffHoursSecs,
-		PromptWindowHours:   r.PromptWindowHours,
-		MinPriceMove:        r.MinPriceMove,
-		DailyCap:            r.DailyCap,
-		NewsPollMins:        r.NewsPollMins,
-		ScanMinPrice:        r.ScanMinPrice,
-		ScanMinTurnover:     r.ScanMinTurnover,
-		ScanLockedPct:       r.ScanLockedPct,
-		ScanMaxOffers:       r.ScanMaxOffers,
-		EntrySlippagePct:    r.EntrySlippagePct,
-		LimitBandATR:        r.LimitBandATR,
-		STCGTaxPct:          r.STCGTaxPct,
-		LTCGTaxPct:          r.LTCGTaxPct,
-		LTCGExempt:          r.LTCGExempt,
-		LTCGAfterMonths:     r.LTCGAfterMonths,
-		ProxyConfigured:     r.Proxy != nil,
-		ProxyHost:           ProxyHost,
-		ProxyUser:           r.ProxyUser,
-		ProxyPassConfigured: r.ProxyPass != nil,
-		ProxyBypass:         r.ProxyBypass,
+		PollSecs:          r.PollSecs,
+		OffHoursSecs:      r.OffHoursSecs,
+		PromptWindowHours: r.PromptWindowHours,
+		MinPriceMove:      r.MinPriceMove,
+		DailyCap:          r.DailyCap,
+		NewsPollMins:      r.NewsPollMins,
+		ScanMinPrice:      r.ScanMinPrice,
+		ScanMinTurnover:   r.ScanMinTurnover,
+		ScanLockedPct:     r.ScanLockedPct,
+		ScanMaxOffers:     r.ScanMaxOffers,
+		EntrySlippagePct:  r.EntrySlippagePct,
+		LimitBandATR:      r.LimitBandATR,
+		STCGTaxPct:        r.STCGTaxPct,
+		LTCGTaxPct:        r.LTCGTaxPct,
+		LTCGExempt:        r.LTCGExempt,
+		LTCGAfterMonths:   r.LTCGAfterMonths,
+		ProxyConfigured:   r.Proxy != nil,
+		ProxyHost:         ProxyHost,
+		ProxyBypass:       r.ProxyBypass,
 	}
 }
 
@@ -257,6 +253,22 @@ func LoadRuntime(pool *sql.DB) (Runtime, error) {
 		return Runtime{}, err
 	}
 	rt := RuntimeFromMap(m)
+	// The complete URL outranks the legacy proxy + proxy_user + proxy_pass rows.
+	full, err := secrets.GetSecret(pool, "proxy_url")
+	if err != nil {
+		return Runtime{}, err
+	}
+	if full != "" {
+		clean, user, pass := SplitLegacyProxy(full)
+		rt.Proxy = &clean
+		if user != nil {
+			rt.ProxyUser = user
+		}
+		if pass != nil {
+			rt.ProxyPass = pass
+		}
+		return rt, nil
+	}
 	// The password is encrypted at rest, so it does not come back through RuntimeFromMap.
 	pass, err := secrets.GetSecret(pool, "proxy_pass")
 	if err != nil {

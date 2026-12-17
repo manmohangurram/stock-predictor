@@ -421,8 +421,8 @@ onMounted(async () => {
             <div class="formcard">
                 <h3>Secrets at rest</h3>
                 <p class="lead">
-                    Provider keys, the ntfy token and the proxy password are stored encrypted with
-                    the
+                    Provider keys, the ntfy token, the PushGo channel password and gateway token,
+                    and the complete proxy URL are stored encrypted with the
                     <span class="mono">enc:v1</span> prefix. Losing
                     <span class="mono">SECRET_KEY</span> means re-entering them.
                 </p>
@@ -435,10 +435,16 @@ onMounted(async () => {
                     <b>{{ config?.ntfy_token_configured ? "enc:v1 · stored" : "not set" }}</b>
                 </div>
                 <div class="kv2">
-                    <span>Proxy password</span>
-                    <b>{{
-                        config?.runtime.proxy_pass_configured ? "enc:v1 · stored" : "not set"
-                    }}</b>
+                    <span>PushGo channel password</span>
+                    <b>{{ config?.pushgo_password_configured ? "enc:v1 · stored" : "not set" }}</b>
+                </div>
+                <div class="kv2">
+                    <span>PushGo gateway token</span>
+                    <b>{{ config?.pushgo_token_configured ? "enc:v1 · stored" : "not set" }}</b>
+                </div>
+                <div class="kv2">
+                    <span>Proxy URL</span>
+                    <b>{{ config?.runtime.proxy_configured ? "enc:v1 · stored" : "not set" }}</b>
                 </div>
                 <div class="kv2"><span>Everything else</span><b>a settings row</b></div>
             </div>

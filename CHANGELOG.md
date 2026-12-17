@@ -1,3 +1,47 @@
+## v1.9.5
+
+Watched names stay fresh, PushGo joins ntfy, the proxy takes one complete URL, and a suggestion
+row opens its card in the queue.
+
+### Added
+
+- **PushGo beside ntfy.** Settings → Notifications now has a section per service, each with its
+  own On / Off switch (`ntfy_enabled`, `pushgo_enabled`); a service refuses to turn on without
+  the fields it needs. PushGo posts `channel_id`, the channel password and the message to
+  `{gateway}/message`, with an optional gateway bearer token. One notification goes to every
+  enabled service, a failing service is logged without stopping the other, and the
+  `notifications.channel` row records who sent it. **Send test** and `--test-notify` go through
+  the same factory.
+- **A complete proxy URL, sealed like a password.** The Network tab takes
+  `http://user:pass@host:port` in one masked field (`proxy_url` in `internal/secrets`); blank
+  keeps the stored URL and a **Remove proxy** button clears it. The legacy
+  `proxy`/`proxy_user`/`proxy_pass` rows still load and are deleted on save. An invalid URL no
+  longer echoes credentials in its error.
+- **A suggestion row opens its card.** Clicking a row (or pressing Enter) on the instrument page
+  opens Suggestions on that signal's status and purse, starting the page at it; a plan opens on
+  its newest leg and the card is outlined and scrolled into view. Unknown focus ids answer 404,
+  and the focus is part of the queue's ETag.
+
+### Changed
+
+- **The watch lease is one week.** A row whose state changes renews it for another week;
+  `0042_watch_week_and_refresh.sql` adds `refreshed_at` and caps existing leases to now + 7 days.
+- **Bar refresh is per row.** A watched name admitted mid-day is fetched on the next tick instead
+  of waiting for tomorrow, and a failed fetch is stamped so it is retried the next day, not every
+  tick. Daily series and the sparkline now ask Yahoo for `2y`, because a 365-day window carries
+  about 247 sessions and the turn screen needs 252 closes.
+
+### Fixed
+
+- **Watched names got no headlines.** The morning per-stock search walked only active instruments;
+  it now walks the book and the watch room.
+- **The queue kept its deep-link anchor after an action**, hiding newer pending suggestions until
+  a filter reset; the anchor is released when a card is decided.
+- **A stray outbound client would have bypassed the proxy.** A test now fails on any `http.Client`
+  built outside `internal/httpx`, which reads the proxy from the database and never `HTTP_PROXY`.
+
+---
+
 ## v1.9.4
 
 Watching is the room a stock waits in: it pages, it keeps a name that moves, and a fund can no

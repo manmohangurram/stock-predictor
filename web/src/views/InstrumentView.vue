@@ -213,6 +213,16 @@ const tone = (n: number | null): string => (n === null || n === 0 ? "" : n > 0 ?
 const signals = computed<SignalRow[]>(() => detail.value?.signals ?? []);
 const pending = computed(() => signals.value.filter((s) => s.status === "pending").length);
 
+/** A blocked leg is not a suggestion the queue keeps, so its row opens nothing. */
+function openSuggestion(s: SignalRow): void {
+    if (s.action === "BLOCKED") return;
+    void router.push({
+        path: "/decisions",
+        query: { status: s.status, mode: s.mode, focus: s.id },
+    });
+}
+const linked = (s: SignalRow): boolean => s.action !== "BLOCKED";
+
 const expected = computed(() => {
     const p = position.value;
     if (!p || p.target === null) return null;
@@ -836,7 +846,22 @@ const gone = (): void => void router.push("/archived");
                     </tr>
                 </thead>
                 <tbody>
-                    <tr v-for="s in signals" :key="s.id">
+                    <tr
+                        v-for="s in signals"
+                        :key="s.id"
+                        :class="{ linked: linked(s) }"
+                        :tabindex="linked(s) ? 0 : undefined"
+                        :role="linked(s) ? 'link' : undefined"
+                        :title="linked(s) ? 'Open this suggestion' : undefined"
+                        :aria-label="
+                            linked(s)
+                                ? `${s.action} suggestion, ${s.status}, ${dayTime(s.created_at)}`
+                                : undefined
+                        "
+                        @click="openSuggestion(s)"
+                        @keydown.enter="openSuggestion(s)"
+                        @keydown.space.prevent="openSuggestion(s)"
+                    >
                         <td class="num when">{{ dayTime(s.created_at) }}</td>
                         <td>
                             <span
@@ -891,7 +916,17 @@ const gone = (): void => void router.push("/archived");
                 text="No suggestions recorded for this instrument yet."
             />
             <div v-if="signals.length" class="rows only-mobile">
-                <div v-for="s in signals" :key="s.id" class="row">
+                <div
+                    v-for="s in signals"
+                    :key="s.id"
+                    class="row"
+                    :class="{ linked: linked(s) }"
+                    :tabindex="linked(s) ? 0 : undefined"
+                    :role="linked(s) ? 'link' : undefined"
+                    @click="openSuggestion(s)"
+                    @keydown.enter="openSuggestion(s)"
+                    @keydown.space.prevent="openSuggestion(s)"
+                >
                     <span class="num when">{{ clock(s.created_at) }}</span>
                     <span class="who">
                         <span
@@ -1431,6 +1466,15 @@ const gone = (): void => void router.push("/archived");
 .fills tbody tr:hover,
 .dec tbody tr:hover {
     background: var(--paper);
+}
+.dec tbody tr.linked,
+.rows .row.linked {
+    cursor: pointer;
+}
+.dec tbody tr.linked:focus-visible,
+.rows .row.linked:focus-visible {
+    outline: 2px solid var(--rule-focus);
+    outline-offset: -2px;
 }
 .fills .r,
 .dec .r {

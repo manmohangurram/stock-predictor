@@ -7,7 +7,8 @@
  * Each card quotes the purse its own horizon would spend from: a fund plan spends the fund purse
  * whatever the tab says.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { api, type DecisionPage, type Mode, type SignalRow, type WireSuggestion } from "../api";
 import { money, histDate } from "../format";
 import { ClipboardList } from "lucide-vue-next";
@@ -28,8 +29,19 @@ const page = ref<DecisionPage | null>(null);
 const rows = ref<SignalRow[]>([]);
 const error = ref("");
 const loaded = ref(false);
-const horizon = ref<Horizon>("all");
-const status = ref<Status>("pending");
+const route = useRoute();
+const horizon = ref<Horizon>(
+    route.query.mode === "long" || route.query.mode === "trade" ? route.query.mode : "all",
+);
+const status = ref<Status>(
+    route.query.status === "approved" || route.query.status === "rejected"
+        ? route.query.status
+        : "pending",
+);
+/** A suggestion a link opened the queue on: the first page starts at it and its card is marked. */
+const focusId = ref<string | null>(
+    typeof route.query.focus === "string" ? route.query.focus : null,
+);
 const limit = ref(25);
 const pageIndex = ref(0);
 /** Where each page starts and the cursor that fetches it; the cursor cannot go backwards. */
@@ -67,6 +79,18 @@ function group(rows: SignalRow[]): Decision[] {
 }
 
 const shown = computed(() => group(rows.value));
+
+const focusedKey = computed(() => {
+    const id = focusId.value;
+    if (!id) return null;
+    return shown.value.find((d) => d.legs.some((l) => l.id === id))?.key ?? null;
+});
+
+async function revealFocus(): Promise<void> {
+    if (!focusedKey.value) return;
+    await nextTick();
+    document.querySelector(".decision.focused")?.scrollIntoView({ block: "center" });
+}
 
 const counts = computed<Record<Status, number>>(
     () => page.value?.counts ?? { pending: 0, approved: 0, rejected: 0 },
@@ -161,6 +185,7 @@ const emptyText = computed(() =>
 /** A filter is a different question, so it starts a new cursor chain at page one. */
 function reset(): void {
     marks.value = [{ cursor: null, start: 1 }];
+    focusId.value = null;
     etag = null;
     loaded.value = false;
     void load(0);
@@ -177,6 +202,7 @@ async function load(index = pageIndex.value): Promise<void> {
             limit: limit.value,
             cursor: mark.cursor,
             etag: index === 0 ? etag : null,
+            focus: index === 0 ? focusId.value : null,
         });
         if (res.notModified) return;
         const data = res.data!;
@@ -189,6 +215,7 @@ async function load(index = pageIndex.value): Promise<void> {
         }
         marks.value = next;
         error.value = "";
+        if (index === 0) void revealFocus();
     } catch (e) {
         error.value = String(e);
     } finally {
@@ -201,6 +228,11 @@ function pageSize(size: string): void {
     reset();
 }
 
+function onAction(): void {
+    focusId.value = null;
+    void load();
+}
+
 /** The quiet poll: page one only, answered 304 when nothing moved. */
 async function refresh(): Promise<void> {
     if (pageIndex.value !== 0) return;
@@ -210,6 +242,7 @@ async function refresh(): Promise<void> {
             mode: horizon.value,
             limit: limit.value,
             etag,
+            focus: focusId.value,
         });
         if (res.notModified) return;
         const data = res.data!;
@@ -334,7 +367,8 @@ onBeforeUnmount(() => window.clearInterval(timer));
             :plan="d.plan"
             :mode="d.mode"
             :free="freeFor(d)"
-            @reload="load()"
+            :class="{ focused: d.key === focusedKey }"
+            @reload="onAction"
         />
 
         <div v-if="rows.length && marks.length > 1" class="pager">
@@ -377,6 +411,10 @@ onBeforeUnmount(() => window.clearInterval(timer));
 </template>
 
 <style scoped>
+.decision.focused {
+    outline: 2px solid var(--rule-focus);
+    outline-offset: 2px;
+}
 .srow {
     display: flex;
     align-items: center;

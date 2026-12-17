@@ -102,9 +102,11 @@ func Poll(pool *sql.DB, rt *rules.Runtime, now time.Time) (stored int, err error
 		return 0, err
 	}
 	if strings.TrimSpace(namesDay) != today {
+		complete := true
 		for _, t := range watchOnly(pool) {
 			if !underCap(count, limit) {
 				slog.Debug("news fetch cap reached", "name", t.Name, "count", count, "cap", limit)
+				complete = false
 				break
 			}
 			count++
@@ -124,8 +126,10 @@ func Poll(pool *sql.DB, rt *rules.Runtime, now time.Time) (stored int, err error
 				stored += n
 			}
 		}
-		if err := putSetting(pool, namesDayKey, today, now); err != nil {
-			return stored, err
+		if complete {
+			if err := putSetting(pool, namesDayKey, today, now); err != nil {
+				return stored, err
+			}
 		}
 	}
 	if err := putMarker(pool, pollMarker, now); err != nil {

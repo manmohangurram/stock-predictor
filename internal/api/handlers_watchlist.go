@@ -122,5 +122,6 @@ func refreshWatchBars(st *AppState, rt *rules.Runtime, symbol string, now time.T
 	if err := st.Repo.Bars.Upsert(id, bars); err != nil {
 		return
 	}
+	_ = st.Repo.Watchlist.MarkRefreshed(symbol, now)
 	_ = watchlist.RefreshMetrics(st.Pool, symbol, now)
 }

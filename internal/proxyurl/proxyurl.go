@@ -3,6 +3,7 @@
 package proxyurl
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -16,7 +17,11 @@ func ValidateProxy(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("proxy URL %q: %w", raw, err)
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return fmt.Errorf("proxy URL is not valid: %w", ue.Err)
+		}
+		return fmt.Errorf("proxy URL is not valid")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("proxy must be a http:// or https:// URL")

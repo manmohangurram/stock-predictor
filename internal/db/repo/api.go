@@ -634,11 +634,48 @@ func signalPredicate(status string) string {
 	return "s.action <> 'BLOCKED' AND s.status = 'pending'"
 }
 
+type QueueAnchor struct {
+	CreatedAt string
+	ID        string
+}
+
+// Anchor is where a focused queue page starts: a plan's newest leg, or the signal itself when the
+// signal stands alone. Starting at the plan's newest leg keeps the whole plan card on one page.
+func (s *Signals) Anchor(id string) (QueueAnchor, error) {
+	var a QueueAnchor
+	var plan sql.NullString
+	if err := s.db.QueryRow("SELECT created_at, plan_id FROM signals WHERE id = ?", id).
+		Scan(&a.CreatedAt, &plan); err != nil {
+		return QueueAnchor{}, err
+	}
+	a.ID = id
+	if !plan.Valid || plan.String == "" {
+		return a, nil
+	}
+	err := s.db.QueryRow(
+		`SELECT created_at, id FROM signals WHERE plan_id = ?
+         ORDER BY created_at DESC, id DESC LIMIT 1`, plan.String).Scan(&a.CreatedAt, &a.ID)
+	return a, err
+}
+
 func (s *Signals) Page(mode models.Mode, status, cursorAt, cursorID string, limit int) ([]QueueSignal, error) {
+	return s.page(mode, status, cursorAt, cursorID, false, limit)
+}
+
+// PageFrom is Page starting at the cursor row itself, for a link that opens one suggestion.
+func (s *Signals) PageFrom(mode models.Mode, status, cursorAt, cursorID string, limit int) ([]QueueSignal, error) {
+	return s.page(mode, status, cursorAt, cursorID, true, limit)
+}
+
+func (s *Signals) page(mode models.Mode, status, cursorAt, cursorID string, inclusive bool, limit int) ([]QueueSignal, error) {
 	predicate := signalPredicate(status)
 	args := []any{}
 	if cursorAt != "" && cursorID != "" {
-		predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
+		if inclusive {
+			predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id <= ?))"
+		} else {
+			predicate += " AND (s.created_at < ? OR (s.created_at = ? AND s.id < ?))"
+		}
 		args = append(args, cursorAt, cursorAt, cursorID)
 	}
 	// The purse clause lands after the cursor in the SQL, so its argument is appended after it too.

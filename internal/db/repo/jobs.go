@@ -278,10 +278,10 @@ func (n *Notifications) IDByDedupeKey(key string) (string, error) {
 	return id, err
 }
 
-func (n *Notifications) Insert(id string, signalID *string, sentAt, dedupeKey string) error {
+func (n *Notifications) Insert(id string, signalID *string, sentAt, channel, dedupeKey string) error {
 	_, err := n.db.Exec(
-		"INSERT INTO notifications (id, signal_id, sent_at, channel, dedupe_key) VALUES (?, ?, ?, 'ntfy', ?)",
-		id, signalID, sentAt, dedupeKey,
+		"INSERT INTO notifications (id, signal_id, sent_at, channel, dedupe_key) VALUES (?, ?, ?, ?, ?)",
+		id, signalID, sentAt, channel, dedupeKey,
 	)
 	return err
 }

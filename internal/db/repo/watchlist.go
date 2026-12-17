@@ -28,6 +28,32 @@ func (w *Watchlist) Symbols() ([]string, error) {
 	return out, rows.Err()
 }
 
+// Stale lists watched names whose daily series has not been refreshed since the cutoff.
+func (w *Watchlist) Stale(cutoff time.Time) ([]string, error) {
+	rows, err := w.db.Query(
+		"SELECT symbol FROM watchlist WHERE refreshed_at IS NULL OR refreshed_at < ?",
+		tstamp.From(cutoff))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (w *Watchlist) MarkRefreshed(symbol string, at time.Time) error {
+	_, err := w.db.Exec("UPDATE watchlist SET refreshed_at = ? WHERE symbol = ?",
+		tstamp.From(at), symbol)
+	return err
+}
+
 // Note is the read's reason for a watched name; the bool is false when it has none.
 func (w *Watchlist) Note(symbol string) (string, bool, error) {
 	var note sql.NullString
