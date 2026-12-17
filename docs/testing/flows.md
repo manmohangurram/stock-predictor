@@ -128,6 +128,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Delete (not held)          | Opens a dialog; typing the symbol enables _Delete instrument_, which removes that stock and its records and returns to the ledger               |
 | Delete (held)              | Disabled, with _cannot be deleted — sell it first_                                                                                              |
 | Suggestion tabs            | `href` carries `?decisions=pending                                                                                                              | approved | rejected | all` |
+| A suggestion row           | Clicking or pressing Enter opens Suggestions on that signal's status tab and purse, with the page starting at it and its card outlined          |
 | Headline links             | Open the publisher in a new tab                                                                                                                 |
 
 ## 7. Archived (`/archived`)
@@ -156,18 +157,18 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 ## 9. Settings (`/settings/{money,risk,model,notifications,cadence,network}`)
 
-| Control       | Must do                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Six tabs      | Each loads its own fields; the tab label carries its state (_Model — no key_, _Notifications — off_, _Network — direct_) |
-| Money         | Three allowances (long, funds, short-term) with what each means and what is free this month                              |
-| Currency      | **Disabled** once the ledger has entries, with the reason underneath                                                     |
-| Risk limits   | Per-purse min/max profit and trade size, long and trade separately                                                       |
-| Model         | Provider, model, base URL, key — a stored key is never shown again                                                       |
-| Notifications | ntfy URL, topic, token, and a **Test** button that reports what happened                                                 |
-| Cadence       | Poll seconds, off-hours seconds, prompt window, daily cap, minimum price move                                            |
-| Network       | Proxy with credentials, and a **Test** button                                                                            |
-| Save          | Writes, says _Saved_, and the value survives a reload                                                                    |
-| Discard       | Reverts the field to the stored value without writing                                                                    |
+| Control       | Must do                                                                                                                                                                                      |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Six tabs      | Each loads its own fields; the tab label carries its state (_Model — no key_, _Notifications — off_, _Network — direct_)                                                                     |
+| Money         | Three allowances (long, funds, short-term) with what each means and what is free this month                                                                                                  |
+| Currency      | **Disabled** once the ledger has entries, with the reason underneath                                                                                                                         |
+| Risk limits   | Per-purse min/max profit and trade size, long and trade separately                                                                                                                           |
+| Model         | Provider, model, base URL, key — a stored key is never shown again                                                                                                                           |
+| Notifications | ntfy and PushGo sections, each with an **On / Off** switch; a provider refuses to turn on without its required fields; **Send test** goes to every enabled service and reports what happened |
+| Cadence       | Poll seconds, off-hours seconds, prompt window, daily cap, minimum price move                                                                                                                |
+| Network       | One **Proxy URL** field taking the complete URL with credentials (masked, write-only, blank keeps it), bypass list, **Test** and **Remove proxy**                                            |
+| Save          | Writes, says _Saved_, and the value survives a reload                                                                                                                                        |
+| Discard       | Reverts the field to the stored value without writing                                                                                                                                        |
 
 ## 10. Access (`/settings/access`)
 
