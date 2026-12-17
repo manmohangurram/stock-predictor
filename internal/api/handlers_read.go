@@ -162,7 +162,7 @@ func testProxy(c *gin.Context, st *AppState) {
 		return
 	}
 	started := time.Now()
-	resp, rerr := client.Get("https://api.deepseek.com")
+	resp, rerr := client.Get("https://example.com/")
 	millis := time.Since(started).Milliseconds()
 	statusValue := 0
 	errText := ""
