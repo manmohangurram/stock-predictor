@@ -11,7 +11,7 @@ const TABS = [
     { id: "money", label: "Money", hint: "Allowances" },
     { id: "risk", label: "Risk limits", hint: "Limits" },
     { id: "model", label: "Model", hint: "Provider" },
-    { id: "notifications", label: "Notifications", hint: "ntfy" },
+    { id: "notifications", label: "Notifications", hint: "ntfy, PushGo" },
     { id: "cadence", label: "Cadence", hint: "Polling" },
     { id: "network", label: "Network", hint: "Proxy" },
     { id: "access", label: "Access", hint: "Session, keys" },

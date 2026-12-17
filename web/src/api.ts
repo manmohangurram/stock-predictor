@@ -131,6 +131,12 @@ export interface Settings {
   ntfy_url: string;
   ntfy_topic: string;
   ntfy_token_configured: boolean;
+  ntfy_enabled: boolean;
+  pushgo_url: string;
+  pushgo_channel: string;
+  pushgo_password_configured: boolean;
+  pushgo_token_configured: boolean;
+  pushgo_enabled: boolean;
   public_url: string;
   llm_provider: string;
   llm_model: string;
@@ -187,8 +193,6 @@ export interface Runtime {
   ltcg_after_months: number;
   proxy_configured: boolean;
   proxy_host: string;
-  proxy_user: string | null;
-  proxy_pass_configured: boolean;
   proxy_bypass: string | null;
 }
 
@@ -688,10 +692,13 @@ export const api = {
     limit?: number;
     cursor?: string | null;
     etag?: string | null;
+    /** A signal id to start the first page at, for a link that opens one suggestion. */
+    focus?: string | null;
   }): Promise<{ notModified: boolean; data?: DecisionPage; etag?: string }> => {
     const q = new URLSearchParams({ status: opts.status, mode: opts.mode });
     if (opts.limit) q.set("limit", String(opts.limit));
     if (opts.cursor) q.set("cursor", opts.cursor);
+    if (opts.focus) q.set("focus", opts.focus);
     const headers: Record<string, string> = {};
     if (opts.etag && !opts.cursor) headers["if-none-match"] = opts.etag;
     const r = await sendRaw(`/api/decisions?${q}`, { headers });
@@ -903,6 +910,10 @@ export const api = {
         | "mf_budget"
         | "ntfy_url"
         | "ntfy_topic"
+        | "ntfy_enabled"
+        | "pushgo_url"
+        | "pushgo_channel"
+        | "pushgo_enabled"
         | "llm_base_url"
         | "llm_model"
         | "llm_provider"
@@ -910,6 +921,8 @@ export const api = {
     > & {
       deepseek_key?: string;
       ntfy_token?: string;
+      pushgo_password?: string;
+      pushgo_token?: string;
       llm_key?: string;
       limits_long?: Limits;
       limits_trade?: Limits;
@@ -929,8 +942,6 @@ export const api = {
       ltcg_after_months?: number;
       daily_cap?: number;
       proxy?: string;
-      proxy_user?: string;
-      proxy_pass?: string;
       proxy_bypass?: string;
       pause?: {
         reason?: string;

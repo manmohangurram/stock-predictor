@@ -138,8 +138,8 @@ const TABS: { id: Tab; title: string; card: string; lede: string }[] = [
     {
         id: "notifications",
         title: "Notifications",
-        card: "ntfy",
-        lede: "Where a decided trade reaches your phone. One topic, one app; nothing is pushed when it is blank.",
+        card: "Push services",
+        lede: "Where a decided trade reaches your phone. Turn on ntfy, PushGo, or both; nothing is pushed while every service is off.",
     },
     {
         id: "cadence",
@@ -151,7 +151,7 @@ const TABS: { id: Tab; title: string; card: string; lede: string }[] = [
         id: "network",
         title: "Network",
         card: "Proxy",
-        lede: "The proxy every outbound request goes through. The password is stored apart from the URL so it can be masked like a key.",
+        lede: "The proxy every outbound request goes through. Paste the complete URL; a password in it is encrypted at rest like a key.",
     },
 ];
 
@@ -212,8 +212,32 @@ async function testNotify(): Promise<void> {
     notifyStatus.value = "Sending…";
     const res = await api.testNotify();
     notifyStatus.value = res.ok
-        ? "Sent. Check your phone."
+        ? "Sent to every enabled service. Check your phone."
         : `Failed: ${res.body.error ?? "unknown error"}`;
+}
+
+const isOn = (key: string): boolean => values[key] === "1";
+function toggleSwitch(key: string, on: boolean): void {
+    values[key] = on ? "1" : "0";
+}
+
+async function clearProxy(): Promise<void> {
+    if (busy.value) return;
+    busy.value = true;
+    proxyStatus.value = "Clearing…";
+    try {
+        const res = await api.putSettings({ proxy: "" });
+        if (!res.ok) {
+            proxyStatus.value = String(res.body.error ?? "rejected");
+            return;
+        }
+        await load();
+        proxyStatus.value = "Proxy removed — requests go direct.";
+    } catch (e) {
+        proxyStatus.value = String(e);
+    } finally {
+        busy.value = false;
+    }
 }
 
 async function testProxy(): Promise<void> {
@@ -232,7 +256,8 @@ const tabLabel = (t: (typeof TABS)[number]): string => {
     const s = data.value;
     if (!s) return t.title;
     if (t.id === "model") return s.llm_key_configured ? t.title : `${t.title} · no key`;
-    if (t.id === "notifications") return s.ntfy_topic ? t.title : `${t.title} · off`;
+    if (t.id === "notifications")
+        return s.ntfy_enabled || s.pushgo_enabled ? t.title : `${t.title} · off`;
     if (t.id === "network") return s.runtime.proxy_configured ? t.title : `${t.title} · direct`;
     return t.title;
 };
@@ -452,36 +477,148 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 </template>
 
                                 <template v-else-if="tab === 'notifications'">
-                                    <SettingField
-                                        id="ntfy_topic"
-                                        label="Topic"
-                                        v-model="values.ntfy_topic"
-                                        placeholder="stock-predictor-7f3k9m2q"
-                                        help="Subscribe to this topic in the ntfy app. Anyone who knows the name can read it."
-                                    />
-                                    <SettingField
-                                        id="ntfy_url"
-                                        label="Server"
-                                        v-model="values.ntfy_url"
-                                        placeholder="https://ntfy.sh"
-                                        help="Use your own ntfy instance here if you self-host one."
-                                    />
-                                    <SettingField
-                                        id="ntfy_token"
-                                        label="Access token"
-                                        type="password"
-                                        v-model="values.ntfy_token"
-                                        :placeholder="
-                                            data.ntfy_token_configured
-                                                ? '•••••••• configured — leave blank to keep'
-                                                : 'tk_… (only for a protected topic)'
-                                        "
-                                        :help="
-                                            data.ntfy_token_configured
-                                                ? 'Configured. The token is never shown again, here or over the API.'
-                                                : 'Optional. Needed only when the topic requires authentication.'
-                                        "
-                                    />
+                                    <div class="field wide notif-service">
+                                        <div class="notif-head">
+                                            <div>
+                                                <span class="notif-name">ntfy</span>
+                                                <span class="notif-note"
+                                                    >A topic on ntfy.sh or your own server</span
+                                                >
+                                            </div>
+                                            <label class="switch">
+                                                <input
+                                                    type="checkbox"
+                                                    :checked="isOn('ntfy_enabled')"
+                                                    aria-label="Enable ntfy"
+                                                    @change="
+                                                        toggleSwitch(
+                                                            'ntfy_enabled',
+                                                            ($event.target as HTMLInputElement)
+                                                                .checked,
+                                                        )
+                                                    "
+                                                />
+                                                <span class="switch-track">
+                                                    <span class="switch-thumb"></span>
+                                                </span>
+                                                <span>{{
+                                                    isOn("ntfy_enabled") ? "On" : "Off"
+                                                }}</span>
+                                            </label>
+                                        </div>
+                                        <div class="notif-fields">
+                                            <SettingField
+                                                id="ntfy_topic"
+                                                label="Topic"
+                                                v-model="values.ntfy_topic"
+                                                placeholder="stock-predictor-7f3k9m2q"
+                                                help="Subscribe to this topic in the ntfy app. Anyone who knows the name can read it."
+                                            />
+                                            <SettingField
+                                                id="ntfy_url"
+                                                label="Server"
+                                                v-model="values.ntfy_url"
+                                                placeholder="https://ntfy.sh"
+                                                help="Use your own ntfy instance here if you self-host one."
+                                            />
+                                            <SettingField
+                                                id="ntfy_token"
+                                                label="Access token"
+                                                type="password"
+                                                v-model="values.ntfy_token"
+                                                :placeholder="
+                                                    data.ntfy_token_configured
+                                                        ? '•••••••• configured — leave blank to keep'
+                                                        : 'tk_… (only for a protected topic)'
+                                                "
+                                                :help="
+                                                    data.ntfy_token_configured
+                                                        ? 'Configured. The token is never shown again, here or over the API.'
+                                                        : 'Optional. Needed only when the topic requires authentication.'
+                                                "
+                                            />
+                                        </div>
+                                    </div>
+
+                                    <div class="field wide notif-service">
+                                        <div class="notif-head">
+                                            <div>
+                                                <span class="notif-name">PushGo</span>
+                                                <span class="notif-note"
+                                                    >A channel on the PushGo gateway</span
+                                                >
+                                            </div>
+                                            <label class="switch">
+                                                <input
+                                                    type="checkbox"
+                                                    :checked="isOn('pushgo_enabled')"
+                                                    aria-label="Enable PushGo"
+                                                    @change="
+                                                        toggleSwitch(
+                                                            'pushgo_enabled',
+                                                            ($event.target as HTMLInputElement)
+                                                                .checked,
+                                                        )
+                                                    "
+                                                />
+                                                <span class="switch-track">
+                                                    <span class="switch-thumb"></span>
+                                                </span>
+                                                <span>{{
+                                                    isOn("pushgo_enabled") ? "On" : "Off"
+                                                }}</span>
+                                            </label>
+                                        </div>
+                                        <div class="notif-fields">
+                                            <SettingField
+                                                id="pushgo_channel"
+                                                label="Channel ID"
+                                                v-model="values.pushgo_channel"
+                                                placeholder="channel id from the PushGo app"
+                                                help="Create a channel in the PushGo client and paste its ID here."
+                                            />
+                                            <SettingField
+                                                id="pushgo_password"
+                                                label="Channel password"
+                                                type="password"
+                                                v-model="values.pushgo_password"
+                                                :placeholder="
+                                                    data.pushgo_password_configured
+                                                        ? '•••••••• configured — leave blank to keep'
+                                                        : '8–128 characters'
+                                                "
+                                                :help="
+                                                    data.pushgo_password_configured
+                                                        ? 'Configured. The password is never shown again, here or over the API.'
+                                                        : 'The channel password created with the channel. Stored encrypted.'
+                                                "
+                                            />
+                                            <SettingField
+                                                id="pushgo_url"
+                                                label="Gateway"
+                                                v-model="values.pushgo_url"
+                                                placeholder="https://gateway.pushgo.dev"
+                                                help="The public gateway, or your own self-hosted one."
+                                            />
+                                            <SettingField
+                                                id="pushgo_token"
+                                                label="Gateway token"
+                                                type="password"
+                                                v-model="values.pushgo_token"
+                                                :placeholder="
+                                                    data.pushgo_token_configured
+                                                        ? '•••••••• configured — leave blank to keep'
+                                                        : 'optional'
+                                                "
+                                                :help="
+                                                    data.pushgo_token_configured
+                                                        ? 'Configured. The token is never shown again, here or over the API.'
+                                                        : 'Only for a private gateway that sets PUSHGO_TOKEN.'
+                                                "
+                                            />
+                                        </div>
+                                    </div>
+
                                     <div class="row wide">
                                         <button
                                             class="d-btn d-btn-sm"
@@ -558,37 +695,15 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                 <template v-else-if="tab === 'network'">
                                     <SettingField
                                         id="proxy"
-                                        label="Proxy address"
+                                        label="Proxy URL"
+                                        type="password"
                                         v-model="values.proxy"
                                         :placeholder="
                                             data.runtime.proxy_configured
-                                                ? data.runtime.proxy_host
-                                                : 'http://10.0.0.2:3128'
+                                                ? `•••••••• configured — leave blank to keep (${data.runtime.proxy_host})`
+                                                : 'http://user:pass@10.0.0.2:3128'
                                         "
-                                        help="Host and port only, no credentials. Leave blank to clear the proxy and connect directly. The environment's <code>HTTP_PROXY</code> is never used."
-                                    />
-                                    <SettingField
-                                        id="proxy_user"
-                                        label="Proxy username"
-                                        v-model="values.proxy_user"
-                                        placeholder="optional"
-                                        help="Sent as basic proxy authentication, together with the password below."
-                                    />
-                                    <SettingField
-                                        id="proxy_pass"
-                                        label="Proxy password"
-                                        type="password"
-                                        v-model="values.proxy_pass"
-                                        :placeholder="
-                                            data.runtime.proxy_pass_configured
-                                                ? '•••••••• configured — leave blank to keep'
-                                                : 'optional'
-                                        "
-                                        :help="
-                                            data.runtime.proxy_pass_configured
-                                                ? 'Configured. The password is never shown again, here or over the API.'
-                                                : 'Stored apart from the URL, so it can be masked like a key.'
-                                        "
+                                        help="The complete URL, credentials included: <code>http://user:pass@10.0.0.2:3128</code>. Stored encrypted like a password and never returned by the API. Leave blank to keep the stored one. The environment's <code>HTTP_PROXY</code> is never used."
                                     />
                                     <SettingField
                                         id="proxy_bypass"
@@ -604,6 +719,15 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                                             @click="testProxy"
                                         >
                                             Test
+                                        </button>
+                                        <button
+                                            v-if="data.runtime.proxy_configured"
+                                            class="d-btn d-btn-sm d-btn-ghost"
+                                            type="button"
+                                            :disabled="busy"
+                                            @click="clearProxy"
+                                        >
+                                            Remove proxy
                                         </button>
                                         <span class="help" role="status">{{ proxyStatus }}</span>
                                     </div>
@@ -890,6 +1014,38 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
         justify-content: flex-start;
     }
 }
+.notif-service {
+    border-top: 1px solid var(--rule-subtle);
+    padding-top: 16px;
+}
+.notif-service:first-of-type {
+    border-top: 0;
+    padding-top: 0;
+}
+.notif-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.notif-name {
+    font-size: 13px;
+    font-weight: 500;
+}
+.notif-note {
+    margin-left: 8px;
+    font-size: 11px;
+    color: var(--ink-tertiary);
+}
+.notif-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px 18px;
+    margin-top: 10px;
+}
+.notif-fields .wide {
+    grid-column: 1 / -1;
+}
 .pause-row {
     padding: 12px 0;
     border-bottom: 1px solid var(--rule-subtle);
@@ -983,6 +1139,9 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
     outline-offset: 2px;
 }
 @media (max-width: 640px) {
+    .notif-fields {
+        grid-template-columns: 1fr;
+    }
     .pause-head {
         align-items: flex-start;
     }
