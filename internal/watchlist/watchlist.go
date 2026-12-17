@@ -16,8 +16,8 @@ import (
 	"stock-predictor/internal/screen"
 )
 
-// How long a name nobody acts on is kept.
-const Lease = 6 * 30 * 24 * time.Hour
+// How long a name that does not change state is kept; a change renews it for another week.
+const Lease = 7 * 24 * time.Hour
 
 // The sessions a row's tape draws.
 const tapePoints = 60

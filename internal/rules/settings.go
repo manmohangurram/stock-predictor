@@ -19,28 +19,34 @@ import (
 )
 
 type Settings struct {
-	Budget              float64      `json:"budget"`
-	Committed           float64      `json:"committed"`
-	Available           float64      `json:"available"`
-	Currency            string       `json:"currency"`
-	CurrencyLocked      bool         `json:"currency_locked"`
-	DeepseekConfigured  bool         `json:"deepseek_configured"`
-	TradingBudget       float64      `json:"trading_budget"`
-	TradingAvailable    float64      `json:"trading_available"`
-	MfBudget            float64      `json:"mf_budget"`
-	MfAvailable         float64      `json:"mf_available"`
-	NtfyURL             string       `json:"ntfy_url"`
-	NtfyTopic           string       `json:"ntfy_topic"`
-	NtfyTokenConfigured bool         `json:"ntfy_token_configured"`
-	LlmProvider         string       `json:"llm_provider"`
-	LlmModel            string       `json:"llm_model"`
-	LlmBaseURL          string       `json:"llm_base_url"`
-	LlmKeyConfigured    bool         `json:"llm_key_configured"`
-	LimitsLong          Limits       `json:"limits_long"`
-	LimitsTrade         Limits       `json:"limits_trade"`
-	Runtime             View         `json:"runtime"`
-	Pause               PauseWindow  `json:"pause"`
-	PlanTimes           PlanSchedule `json:"plan_times"`
+	Budget                   float64      `json:"budget"`
+	Committed                float64      `json:"committed"`
+	Available                float64      `json:"available"`
+	Currency                 string       `json:"currency"`
+	CurrencyLocked           bool         `json:"currency_locked"`
+	DeepseekConfigured       bool         `json:"deepseek_configured"`
+	TradingBudget            float64      `json:"trading_budget"`
+	TradingAvailable         float64      `json:"trading_available"`
+	MfBudget                 float64      `json:"mf_budget"`
+	MfAvailable              float64      `json:"mf_available"`
+	NtfyURL                  string       `json:"ntfy_url"`
+	NtfyTopic                string       `json:"ntfy_topic"`
+	NtfyTokenConfigured      bool         `json:"ntfy_token_configured"`
+	NtfyEnabled              bool         `json:"ntfy_enabled"`
+	PushgoURL                string       `json:"pushgo_url"`
+	PushgoChannel            string       `json:"pushgo_channel"`
+	PushgoPasswordConfigured bool         `json:"pushgo_password_configured"`
+	PushgoTokenConfigured    bool         `json:"pushgo_token_configured"`
+	PushgoEnabled            bool         `json:"pushgo_enabled"`
+	LlmProvider              string       `json:"llm_provider"`
+	LlmModel                 string       `json:"llm_model"`
+	LlmBaseURL               string       `json:"llm_base_url"`
+	LlmKeyConfigured         bool         `json:"llm_key_configured"`
+	LimitsLong               Limits       `json:"limits_long"`
+	LimitsTrade              Limits       `json:"limits_trade"`
+	Runtime                  View         `json:"runtime"`
+	Pause                    PauseWindow  `json:"pause"`
+	PlanTimes                PlanSchedule `json:"plan_times"`
 }
 
 type SettingsPatch struct {
@@ -52,6 +58,12 @@ type SettingsPatch struct {
 	NtfyURL           *string       `json:"ntfy_url"`
 	NtfyTopic         *string       `json:"ntfy_topic"`
 	NtfyToken         *string       `json:"ntfy_token"`
+	NtfyEnabled       *bool         `json:"ntfy_enabled"`
+	PushgoURL         *string       `json:"pushgo_url"`
+	PushgoChannel     *string       `json:"pushgo_channel"`
+	PushgoPassword    *string       `json:"pushgo_password"`
+	PushgoToken       *string       `json:"pushgo_token"`
+	PushgoEnabled     *bool         `json:"pushgo_enabled"`
 	LlmProvider       *string       `json:"llm_provider"`
 	LlmModel          *string       `json:"llm_model"`
 	LlmBaseURL        *string       `json:"llm_base_url"`
@@ -76,8 +88,6 @@ type SettingsPatch struct {
 	LTCGAfterMonths   *float64      `json:"ltcg_after_months"`
 	Proxy             *string       `json:"proxy"`
 	ProxyBypass       *string       `json:"proxy_bypass"`
-	ProxyUser         *string       `json:"proxy_user"`
-	ProxyPass         *string       `json:"proxy_pass"`
 	Pause             *PausePatch   `json:"pause"`
 	PlanTimes         *PlanSchedule `json:"plan_times"`
 }
@@ -142,18 +152,9 @@ func GetSettings(pool *sql.DB) (*Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	ntfyTopic, _ := Setting(pool, "ntfy_topic")
-	ntfyURL, err := Setting(pool, "ntfy_url")
+	notify, err := NotificationConfigFor(pool)
 	if err != nil {
 		return nil, err
-	}
-	if ntfyURL == nil {
-		def := "https://ntfy.sh"
-		ntfyURL = &def
-	}
-	ntfyTokenConfigured := false
-	if tok, err := Setting(pool, "ntfy_token"); err == nil && tok != nil && strings.TrimSpace(*tok) != "" {
-		ntfyTokenConfigured = true
 	}
 	providerRaw, err := Setting(pool, "llm_provider")
 	if err != nil {
@@ -212,28 +213,34 @@ func GetSettings(pool *sql.DB) (*Settings, error) {
 		plans = DefaultPlanSchedule()
 	}
 	return &Settings{
-		Budget:              budget,
-		Committed:           committed,
-		Available:           available,
-		Currency:            currency,
-		CurrencyLocked:      locked,
-		DeepseekConfigured:  dsKey != nil,
-		TradingBudget:       tradingBudget,
-		TradingAvailable:    tradingAvailable,
-		MfBudget:            mfBudget,
-		MfAvailable:         mfAvailable,
-		NtfyURL:             *ntfyURL,
-		NtfyTopic:           orDefault(ntfyTopic, ""),
-		NtfyTokenConfigured: ntfyTokenConfigured,
-		LlmProvider:         string(prov),
-		LlmModel:            *llmModel,
-		LlmBaseURL:          *llmBaseURL,
-		LlmKeyConfigured:    llmKeyConfigured,
-		LimitsLong:          limitsLong,
-		LimitsTrade:         limitsTrade,
-		Runtime:             rt.View(),
-		Pause:               pause,
-		PlanTimes:           plans,
+		Budget:                   budget,
+		Committed:                committed,
+		Available:                available,
+		Currency:                 currency,
+		CurrencyLocked:           locked,
+		DeepseekConfigured:       dsKey != nil,
+		TradingBudget:            tradingBudget,
+		TradingAvailable:         tradingAvailable,
+		MfBudget:                 mfBudget,
+		MfAvailable:              mfAvailable,
+		NtfyURL:                  notify.NtfyURL,
+		NtfyTopic:                notify.NtfyTopic,
+		NtfyTokenConfigured:      notify.NtfyToken != "",
+		NtfyEnabled:              notify.NtfyEnabled,
+		PushgoURL:                notify.PushgoURL,
+		PushgoChannel:            notify.PushgoChannel,
+		PushgoPasswordConfigured: notify.PushgoPassword != "",
+		PushgoTokenConfigured:    notify.PushgoToken != "",
+		PushgoEnabled:            notify.PushgoEnabled,
+		LlmProvider:              string(prov),
+		LlmModel:                 *llmModel,
+		LlmBaseURL:               *llmBaseURL,
+		LlmKeyConfigured:         llmKeyConfigured,
+		LimitsLong:               limitsLong,
+		LimitsTrade:              limitsTrade,
+		Runtime:                  rt.View(),
+		Pause:                    pause,
+		PlanTimes:                plans,
 	}, nil
 }
 
@@ -245,6 +252,11 @@ func orDefault(p *string, def string) string {
 }
 
 func SetSettings(pool *sql.DB, patch SettingsPatch) error {
+	if patch.PushgoPassword != nil {
+		if pass := strings.TrimSpace(*patch.PushgoPassword); pass != "" && (len(pass) < 8 || len(pass) > 128) {
+			return SettingsError{Message: "PushGo channel password must be 8 to 128 bytes"}
+		}
+	}
 	if patch.PlanTimes != nil {
 		if err := PutPlanSchedule(pool, *patch.PlanTimes); err != nil {
 			return err
@@ -285,7 +297,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 	if patch.Proxy != nil {
 		proxy := strings.TrimSpace(*patch.Proxy)
 		if proxy == "" {
-			for _, key := range []string{"proxy", "proxy_user", "proxy_pass"} {
+			for _, key := range []string{"proxy", "proxy_url", "proxy_user", "proxy_pass"} {
 				if err := repo.For(pool).Settings.Delete(key); err != nil {
 					return SettingsError{Code: ErrInvalidAmount}
 				}
@@ -294,22 +306,15 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 			if err := proxyurl.ValidateProxy(proxy); err != nil {
 				return SettingsError{Message: err.Error()}
 			}
-			if err := putSetting(pool, "proxy", proxy); err != nil {
+			// The complete URL may carry a password, so it is stored like one: sealed, never in a
+			// plain settings row, and never returned by the API.
+			if err := secrets.PutSecret(pool, "proxy_url", proxy); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
-		}
-	}
-
-	if patch.ProxyUser != nil {
-		if err := putSetting(pool, "proxy_user", strings.TrimSpace(*patch.ProxyUser)); err != nil {
-			return SettingsError{Code: ErrInvalidAmount}
-		}
-	}
-
-	if patch.ProxyPass != nil {
-		if pass := strings.TrimSpace(*patch.ProxyPass); pass != "" {
-			if err := secrets.PutSecret(pool, "proxy_pass", pass); err != nil {
-				return SettingsError{Code: ErrInvalidAmount}
+			for _, key := range []string{"proxy", "proxy_user", "proxy_pass"} {
+				if err := repo.For(pool).Settings.Delete(key); err != nil {
+					return SettingsError{Code: ErrInvalidAmount}
+				}
 			}
 		}
 	}
@@ -374,9 +379,11 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 	}{
 		{"ntfy_url", patch.NtfyURL},
 		{"ntfy_topic", patch.NtfyTopic},
+		{"pushgo_url", patch.PushgoURL},
+		{"pushgo_channel", patch.PushgoChannel},
 	} {
 		if kv.v != nil {
-			// An empty string is a deliberate clear for these; the token is different.
+			// An empty string is a deliberate clear for these; a secret is different.
 			if err := putSetting(pool, kv.name, strings.TrimSpace(*kv.v)); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
@@ -456,6 +463,51 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 			if err := secrets.PutSecret(pool, "ntfy_token", token); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
+		}
+	}
+	if patch.PushgoPassword != nil {
+		if pass := strings.TrimSpace(*patch.PushgoPassword); pass != "" {
+			if err := secrets.PutSecret(pool, "pushgo_password", pass); err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
+		}
+	}
+	if patch.PushgoToken != nil {
+		if token := strings.TrimSpace(*patch.PushgoToken); token != "" {
+			if err := secrets.PutSecret(pool, "pushgo_token", token); err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
+		}
+	}
+	if patch.NtfyEnabled != nil {
+		if *patch.NtfyEnabled {
+			cfg, err := NotificationConfigFor(pool)
+			if err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
+			if cfg.NtfyTopic == "" {
+				return SettingsError{Message: "ntfy needs a topic before it can be enabled"}
+			}
+		}
+		if err := putBool(pool, "ntfy_enabled", *patch.NtfyEnabled); err != nil {
+			return SettingsError{Code: ErrInvalidAmount}
+		}
+	}
+	if patch.PushgoEnabled != nil {
+		if *patch.PushgoEnabled {
+			cfg, err := NotificationConfigFor(pool)
+			if err != nil {
+				return SettingsError{Code: ErrInvalidAmount}
+			}
+			if cfg.PushgoChannel == "" {
+				return SettingsError{Message: "PushGo needs a channel ID before it can be enabled"}
+			}
+			if cfg.PushgoPassword == "" {
+				return SettingsError{Message: "PushGo needs the channel password before it can be enabled"}
+			}
+		}
+		if err := putBool(pool, "pushgo_enabled", *patch.PushgoEnabled); err != nil {
+			return SettingsError{Code: ErrInvalidAmount}
 		}
 	}
 
@@ -543,13 +595,79 @@ func Setting(pool *sql.DB, key string) (*string, error) {
 	return value, nil
 }
 
-// The token itself, for the notifier. Never serialised.
-func NtfyToken(pool *sql.DB) (*string, error) {
-	s, err := secrets.GetSecret(pool, "ntfy_token")
-	if err != nil || s == "" {
-		return nil, err
+type NotificationConfig struct {
+	NtfyEnabled    bool
+	NtfyURL        string
+	NtfyTopic      string
+	NtfyToken      string
+	PushgoEnabled  bool
+	PushgoURL      string
+	PushgoChannel  string
+	PushgoPassword string
+	PushgoToken    string
+}
+
+const (
+	defaultNtfyURL   = "https://ntfy.sh"
+	defaultPushgoURL = "https://gateway.pushgo.dev"
+)
+
+func boolValue(raw string, def bool) bool {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if raw == "" {
+		return def
 	}
-	return &s, nil
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func putBool(pool *sql.DB, key string, v bool) error {
+	val := "0"
+	if v {
+		val = "1"
+	}
+	return putSetting(pool, key, val)
+}
+
+func NotificationConfigFor(pool *sql.DB) (NotificationConfig, error) {
+	stored, err := repo.For(pool).Settings.All()
+	if err != nil {
+		return NotificationConfig{}, err
+	}
+	token, err := secrets.GetSecret(pool, "ntfy_token")
+	if err != nil {
+		return NotificationConfig{}, err
+	}
+	password, err := secrets.GetSecret(pool, "pushgo_password")
+	if err != nil {
+		return NotificationConfig{}, err
+	}
+	pgToken, err := secrets.GetSecret(pool, "pushgo_token")
+	if err != nil {
+		return NotificationConfig{}, err
+	}
+	topic := strings.TrimSpace(stored["ntfy_topic"])
+	return NotificationConfig{
+		NtfyEnabled:    boolValue(stored["ntfy_enabled"], topic != ""),
+		NtfyURL:        textOr(stored["ntfy_url"], defaultNtfyURL),
+		NtfyTopic:      topic,
+		NtfyToken:      token,
+		PushgoEnabled:  boolValue(stored["pushgo_enabled"], false),
+		PushgoURL:      textOr(stored["pushgo_url"], defaultPushgoURL),
+		PushgoChannel:  strings.TrimSpace(stored["pushgo_channel"]),
+		PushgoPassword: password,
+		PushgoToken:    pgToken,
+	}, nil
+}
+
+func textOr(raw, def string) string {
+	if s := strings.TrimSpace(raw); s != "" {
+		return s
+	}
+	return def
 }
 
 func KeyName(p provider.Provider) string {

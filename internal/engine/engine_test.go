@@ -2,6 +2,8 @@ package engine
 
 import (
 	"database/sql"
+	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -292,5 +294,94 @@ func TestAWatchedNameGetsItsOwnDailySeries(t *testing.T) {
 	}
 	if !tape.Valid || !fell.Valid {
 		t.Fatalf("the row has no metrics: tape %v fell %v", tape, fell)
+	}
+
+	// Per row: the next tick a day later would fetch again, but an hour later it does not.
+	if again, err := RefreshWatched(deps, time.Date(2026, 12, 2, 5, 0, 0, 0, time.UTC)); err != nil || again != 0 {
+		t.Fatalf("refreshed %d again within the day, %v", again, err)
+	}
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES ('01a1f000-0000-7000-8000-0000000000a3', 'NEWCO.NS', 'stock', 'NEWCO', 'INR', 0)`)
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+        VALUES ('01a1f000-0000-7000-8000-0000000000a4', 'NEWCO.NS', 'NEWCO', 'stock', 'model',
+                '2026-12-02T04:30:00Z', '2026-12-09T04:30:00Z', 'watching')`)
+	if later, err := RefreshWatched(deps, time.Date(2026, 12, 2, 5, 30, 0, 0, time.UTC)); err != nil || later != 1 {
+		t.Fatalf("a name added later in the day was not refreshed: %d, %v", later, err)
+	}
+}
+
+type failingBarsMarket struct {
+	quoteMarket
+	calls int
+}
+
+func (m *failingBarsMarket) Bars(string) ([]models.Bar, error) {
+	m.calls++
+	return nil, errors.New("yahoo: status 502")
+}
+
+func TestAFailedWatchFetchWaitsForTheNextDay(t *testing.T) {
+	p := pool(t)
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES ('01a1f000-0000-7000-8000-0000000000c1', 'BADCO.NS', 'stock', 'BADCO', 'INR', 0)`)
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+        VALUES ('01a1f000-0000-7000-8000-0000000000c2', 'BADCO.NS', 'BADCO', 'stock', 'model',
+                '2026-12-08T06:00:00Z', '2026-12-15T06:00:00Z', 'watching')`)
+	market := &failingBarsMarket{}
+	deps := &EngineDeps{Pool: p, Market: market, Runtime: rules.DefaultRuntime()}
+	if n, err := RefreshWatched(deps, time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC)); err != nil || n != 0 {
+		t.Fatalf("refreshed %d, %v", n, err)
+	}
+	if n, err := RefreshWatched(deps, time.Date(2026, 12, 2, 4, 15, 0, 0, time.UTC)); err != nil || n != 0 {
+		t.Fatalf("refreshed %d, %v", n, err)
+	}
+	if market.calls != 1 {
+		t.Fatalf("fetched %d times in one day, want 1", market.calls)
+	}
+	if _, err := RefreshWatched(deps, time.Date(2026, 12, 3, 4, 15, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if market.calls != 2 {
+		t.Fatalf("fetched %d times across two days, want 2", market.calls)
+	}
+}
+
+// The morning search walks the book and the watch room: a watched name is inactive, so the active
+// list alone would skip it and the row would show no headlines.
+func TestTheMorningSearchCoversAWatchedName(t *testing.T) {
+	p := pool(t)
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES ('01a1f000-0000-7000-8000-0000000000b1', 'SPICEJET.NS', 'stock', 'SpiceJet', 'INR', 0)`)
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+        VALUES ('01a1f000-0000-7000-8000-0000000000b2', 'SPICEJET.NS', 'SpiceJet', 'stock', 'user',
+                '2026-12-08T06:00:00Z', '2026-12-15T06:00:00Z', 'watching')`)
+	searched := []string{}
+	deps := &EngineDeps{
+		Pool: p, Runtime: rules.DefaultRuntime(), Market: &quoteMarket{},
+		NewsSearch: func(_ *http.Client, name string, _ int) ([]models.Headline, error) {
+			searched = append(searched, name)
+			return []models.Headline{{
+				Title: "SpiceJet grounds three aircraft", Publisher: "Test",
+				PublishedAt: "2026-12-13T06:00:00Z", URL: "https://example.com/a",
+			}}, nil
+		},
+	}
+	n, err := RefreshNews(deps, time.Date(2026, 12, 13, 5, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(searched) != 1 || searched[0] != "SpiceJet" {
+		t.Fatalf("searched %v, want the watched name", searched)
+	}
+	if n != 1 {
+		t.Fatalf("stored %d headlines", n)
+	}
+	var rows int
+	if err := p.QueryRow("SELECT COUNT(*) FROM news WHERE instrument_id = ?",
+		"01a1f000-0000-7000-8000-0000000000b1").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("%d headlines stored for the watched name", rows)
 	}
 }

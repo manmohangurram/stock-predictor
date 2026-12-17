@@ -159,7 +159,10 @@ func redact(args any) any {
 	if json.Unmarshal(encoded, &fields) != nil {
 		return map[string]any{}
 	}
-	for _, secret := range []string{"llm_key", "ntfy_token", "proxy_pass", "api_key", "token"} {
+	for _, secret := range []string{
+		"llm_key", "ntfy_token", "pushgo_password", "pushgo_token", "proxy_url", "proxy_pass",
+		"proxy", "api_key", "token",
+	} {
 		if _, ok := fields[secret]; ok {
 			fields[secret] = "redacted"
 		}

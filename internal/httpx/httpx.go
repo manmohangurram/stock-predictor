@@ -61,7 +61,7 @@ func ClientWith(rt *rules.Runtime, timeoutSecs int, userAgent string) (*http.Cli
 		}
 		u, err := url.Parse(raw)
 		if err != nil {
-			return nil, fmt.Errorf("proxy URL %q is not usable: %w", raw, err)
+			return nil, fmt.Errorf("proxy URL is not usable: %w", err)
 		}
 		if rt.ProxyUser != nil && *rt.ProxyUser != "" {
 			// Basic auth from the two fields, so the password is a secret like any other.

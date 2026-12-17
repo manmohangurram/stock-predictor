@@ -1,8 +1,12 @@
 package rules
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"stock-predictor/internal/db/repo"
+	"stock-predictor/internal/secrets"
 )
 
 // The Money tab sends the currency it loaded on every save. Once the ledger has entries that
@@ -42,5 +46,109 @@ func TestSavingTheSameCurrencyDoesNotTripTheLock(t *testing.T) {
 	other := "USD"
 	if err := SetSettings(p, SettingsPatch{Currency: &other}); err == nil {
 		t.Fatal("a different currency was accepted after the ledger had entries")
+	}
+}
+
+// The complete proxy URL may carry a password, so it is sealed like one and the API only ever
+// shows the host.
+func TestTheCompleteProxyURLIsStoredSealed(t *testing.T) {
+	p := pool(t)
+	if err := Seed(p); err != nil {
+		t.Fatal(err)
+	}
+	url := "http://mohan:p%40ss@10.0.0.2:3128"
+	if err := SetSettings(p, SettingsPatch{Proxy: &url}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.For(p).Settings.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := stored["proxy"]; ok {
+		t.Fatal("the URL was written to a plain settings row")
+	}
+	for key, value := range stored {
+		if strings.Contains(value, "mohan") || strings.Contains(value, "p%40ss") || strings.Contains(value, "p@ss") {
+			t.Fatalf("%s holds the proxy credentials in the clear: %q", key, value)
+		}
+	}
+	if !secrets.IsEncrypted(stored["proxy_url"]) {
+		t.Fatalf("proxy_url is %q, not sealed", stored["proxy_url"])
+	}
+
+	rt, err := LoadRuntime(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.Proxy == nil || *rt.Proxy != "http://10.0.0.2:3128" {
+		t.Fatalf("proxy %v", rt.Proxy)
+	}
+	if rt.ProxyUser == nil || *rt.ProxyUser != "mohan" {
+		t.Fatalf("proxy user %v", rt.ProxyUser)
+	}
+	if rt.ProxyPass == nil || *rt.ProxyPass != "p@ss" {
+		t.Fatalf("proxy pass %v", rt.ProxyPass)
+	}
+	s, err := GetSettings(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Runtime.ProxyConfigured || s.Runtime.ProxyHost != "10.0.0.2:3128" {
+		t.Fatalf("view %+v", s.Runtime)
+	}
+
+	empty := ""
+	if err := SetSettings(p, SettingsPatch{Proxy: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	rt, err = LoadRuntime(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.Proxy != nil {
+		t.Fatalf("a cleared proxy is still set: %v", *rt.Proxy)
+	}
+}
+
+func TestEnablingAProviderNeedsItsFields(t *testing.T) {
+	p := pool(t)
+	on := true
+	if err := SetSettings(p, SettingsPatch{PushgoEnabled: &on}); err == nil {
+		t.Fatal("PushGo enabled with no channel")
+	}
+	channel := "chan-1"
+	if err := SetSettings(p, SettingsPatch{PushgoChannel: &channel}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSettings(p, SettingsPatch{PushgoEnabled: &on}); err == nil {
+		t.Fatal("PushGo enabled with no password")
+	}
+	pass := "password-1"
+	if err := SetSettings(p, SettingsPatch{PushgoPassword: &pass}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSettings(p, SettingsPatch{PushgoEnabled: &on}); err != nil {
+		t.Fatalf("PushGo refused: %v", err)
+	}
+	cfg, err := NotificationConfigFor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.PushgoEnabled || cfg.PushgoChannel != channel || cfg.PushgoPassword != pass {
+		t.Fatalf("cfg %+v", cfg)
+	}
+	if err := SetSettings(p, SettingsPatch{NtfyEnabled: &on}); err == nil {
+		t.Fatal("ntfy enabled with no topic")
+	}
+	topic := "stock-predictor-abc"
+	if err := SetSettings(p, SettingsPatch{NtfyTopic: &topic, NtfyEnabled: &on}); err != nil {
+		t.Fatalf("ntfy refused: %v", err)
+	}
+	cfg, err = NotificationConfigFor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.NtfyEnabled || cfg.NtfyTopic != topic {
+		t.Fatalf("cfg %+v", cfg)
 	}
 }

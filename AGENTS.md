@@ -85,10 +85,11 @@ files directly when you need exact wording.
   carry `DEEPSEEK_API_KEY` (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `CUSTOM_API_KEY`) so prompts can
   be exercised without a key at rest. It never writes a setting: a stored key wins, and an
   already-exported variable is not overridden. Nothing from `.env` ships.
-- Provider keys, the ntfy token and the proxy password are encrypted at rest (`internal/secrets`,
-  `enc:v1:` prefix). Losing the key means re-entering them. Everything else —
-  budget, limits, provider and keys, ntfy, polling cadence, the proxy — is a `settings` row,
-  edited on the Settings page and applied without a restart.
+- Provider keys, the ntfy token, the PushGo channel password and gateway token, and the complete
+  proxy URL are encrypted at rest (`internal/secrets`, `enc:v1:` prefix). Losing the key means
+  re-entering them. Everything else — budget, limits, provider and keys, ntfy/PushGo toggles,
+  polling cadence, the proxy bypass — is a `settings` row, edited on the Settings page and applied
+  without a restart.
 - The settings page is six routed tabs (`/settings/:tab`), each stamped on its own.
 - Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1,news_analyse_v1,wire_read_v1,wire_triage_v1}.md`.
   Two book calls, two books, two purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy

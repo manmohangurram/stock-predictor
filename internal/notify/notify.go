@@ -3,8 +3,11 @@
 package notify
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -110,6 +113,8 @@ type Notifier interface {
 	Send(n Notification) error
 
 	Configured() bool
+
+	Channel() string
 }
 
 type Ntfy struct {
@@ -134,24 +139,102 @@ func NewNtfy(baseURL, topic, token, publicURL string, rt *rules.Runtime) (*Ntfy,
 	}, nil
 }
 
-// Build from the settings table, which is what the UI edits.
-func NtfyFromSettings(pool *sql.DB, publicURL string) (*Ntfy, error) {
-	s, err := rules.GetSettings(pool)
+type Pushgo struct {
+	client    *http.Client
+	endpoint  string
+	channel   string
+	password  string
+	token     string
+	publicURL string
+}
+
+func NewPushgo(baseURL, channel, password, token, publicURL string, rt *rules.Runtime) (*Pushgo, error) {
+	client, err := httpx.Client(rt, 15)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(s.NtfyTopic) == "" {
-		return nil, nil
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		base = "https://gateway.pushgo.dev"
 	}
-	token := ""
-	if t, err := rules.NtfyToken(pool); err == nil && t != nil {
-		token = *t
+	return &Pushgo{
+		client:    client,
+		endpoint:  base + "/message",
+		channel:   strings.TrimSpace(channel),
+		password:  strings.TrimSpace(password),
+		token:     strings.TrimSpace(token),
+		publicURL: strings.TrimRight(publicURL, "/"),
+	}, nil
+}
+
+func FromSettings(pool *sql.DB, publicURL string) (*Multi, error) {
+	cfg, err := rules.NotificationConfigFor(pool)
+	if err != nil {
+		return nil, err
 	}
 	rt, err := rules.LoadRuntime(pool)
 	if err != nil {
 		return nil, err
 	}
-	return NewNtfy(s.NtfyURL, s.NtfyTopic, token, publicURL, &rt)
+	providers := []Notifier{}
+	if cfg.NtfyEnabled && cfg.NtfyTopic != "" {
+		n, err := NewNtfy(cfg.NtfyURL, cfg.NtfyTopic, cfg.NtfyToken, publicURL, &rt)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, n)
+	}
+	if cfg.PushgoEnabled && cfg.PushgoChannel != "" && cfg.PushgoPassword != "" {
+		p, err := NewPushgo(cfg.PushgoURL, cfg.PushgoChannel, cfg.PushgoPassword, cfg.PushgoToken, publicURL, &rt)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, p)
+	}
+	return NewMulti(providers...), nil
+}
+
+type Multi struct {
+	providers []Notifier
+}
+
+func NewMulti(providers ...Notifier) *Multi {
+	kept := make([]Notifier, 0, len(providers))
+	for _, p := range providers {
+		if p != nil && p.Configured() {
+			kept = append(kept, p)
+		}
+	}
+	return &Multi{providers: kept}
+}
+
+func (m *Multi) Configured() bool { return len(m.providers) > 0 }
+
+func (m *Multi) Channel() string {
+	names := make([]string, 0, len(m.providers))
+	for _, p := range m.providers {
+		names = append(names, p.Channel())
+	}
+	return strings.Join(names, "+")
+}
+
+func (m *Multi) Send(n Notification) error {
+	delivered := 0
+	var failures []error
+	for _, p := range m.providers {
+		if err := p.Send(n); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		delivered++
+	}
+	if delivered == 0 && len(failures) > 0 {
+		return errors.Join(failures...)
+	}
+	for _, err := range failures {
+		slog.Warn("push provider failed", "error", err)
+	}
+	return nil
 }
 
 // ntfy headers are latin-1; the copy uses non-ASCII separators, so fold them down rather than
@@ -188,32 +271,73 @@ func Payload(n Notification, publicURL string) (map[string]string, string) {
 
 func (n *Ntfy) Configured() bool { return n.enabled }
 
+func (n *Ntfy) Channel() string { return "ntfy" }
+
 func (n *Ntfy) Send(notification Notification) error {
 	headers, body := Payload(notification, n.publicURL)
-	req, err := http.NewRequest(http.MethodPost, n.url, strings.NewReader(body))
+	// A protected topic rejects anonymous posts; open topics ignore the header.
+	if n.token != "" {
+		headers["Authorization"] = "Bearer " + n.token
+	}
+	return post(n.client, n.url, "ntfy", headers, []byte(body))
+}
+
+func pushgoMessage(n Notification, publicURL, channel, password string) map[string]any {
+	severity := "normal"
+	if n.Priority == PriorityHigh {
+		severity = "high"
+	}
+	body := map[string]any{
+		"channel_id": channel,
+		"password":   password,
+		"title":      n.Title,
+		"body":       n.Body,
+		"severity":   severity,
+	}
+	if publicURL != "" && n.Symbol != "" {
+		body["url"] = publicURL + "/i/" + n.Symbol
+	}
+	if n.DedupeKey != "" {
+		body["op_id"] = n.DedupeKey
+	}
+	return body
+}
+
+func (p *Pushgo) Configured() bool { return p.channel != "" && p.password != "" }
+
+func (p *Pushgo) Channel() string { return "pushgo" }
+
+func (p *Pushgo) Send(notification Notification) error {
+	payload, err := json.Marshal(pushgoMessage(notification, p.publicURL, p.channel, p.password))
+	if err != nil {
+		return err
+	}
+	headers := map[string]string{"Content-Type": "application/json"}
+	if p.token != "" {
+		headers["Authorization"] = "Bearer " + p.token
+	}
+	return post(p.client, p.endpoint, "pushgo", headers, payload)
+}
+
+func post(client *http.Client, target, label string, headers map[string]string, body []byte) error {
+	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	// A protected topic rejects anonymous posts; open topics ignore the header.
-	if n.token != "" {
-		req.Header.Set("Authorization", "Bearer "+n.token)
-	}
-	resp, err := n.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("ntfy: request: %w", err)
+		return fmt.Errorf("%s: request: %w", label, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("ntfy: http %d %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+		return fmt.Errorf("%s: http %d %s", label, resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 	return nil
 }
-
-func (n *Ntfy) SendTest(notification Notification) error { return n.Send(notification) }
 
 type FakeNotifier struct {
 	mu   sync.Mutex
@@ -231,6 +355,8 @@ func (f *FakeNotifier) Count() int {
 
 func (f *FakeNotifier) Configured() bool { return true }
 
+func (f *FakeNotifier) Channel() string { return "fake" }
+
 func (f *FakeNotifier) Send(n Notification) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -244,7 +370,7 @@ func (f *FakeNotifier) Send(n Notification) error {
 // The row is written only after a successful send, so a failed push is retried on the next
 // tick instead of being silently swallowed.
 func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
-	if !notifier.Configured() {
+	if notifier == nil || !notifier.Configured() {
 		slog.Debug("push skipped: no channel configured", "title", n.Title)
 		return false, nil
 	}
@@ -261,9 +387,11 @@ func Dispatch(pool *sql.DB, notifier Notifier, n Notification) (bool, error) {
 		slog.Warn("push failed", "title", n.Title, "error", err)
 		return false, err
 	}
-	slog.Info("push sent", "title", n.Title, "priority", n.Priority, "symbol", n.Symbol)
+	slog.Info("push sent", "title", n.Title, "priority", n.Priority, "symbol", n.Symbol,
+		"channel", notifier.Channel())
 
-	if err := repo.For(pool).Notifications.Insert(ids.New(), n.SignalID, tstamp.Now(), n.DedupeKey); err != nil {
+	if err := repo.For(pool).Notifications.Insert(
+		ids.New(), n.SignalID, tstamp.Now(), notifier.Channel(), n.DedupeKey); err != nil {
 		return false, err
 	}
 	return true, nil

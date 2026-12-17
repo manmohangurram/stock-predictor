@@ -281,16 +281,17 @@ func dashboardETag(st *AppState, mode models.Mode) (string, error) {
 
 // The decisions fingerprint covers what the queue's numbers are made of: the rows, their
 // statuses, and the money the purses hold. A quiet poll answers 304 with no body.
-func decisionsETag(st *AppState, mode models.Mode, status string) (string, error) {
+func decisionsETag(st *AppState, mode models.Mode, status, focus string) (string, error) {
 	tag, err := st.Repo.Fingerprints.Decisions()
 	if err != nil {
 		return "", err
 	}
 	// The pause is part of the body, so it is part of the tag: saving a window must not answer
-	// 304 with a cached body that still says the purse is free.
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s",
+	// 304 with a cached body that still says the purse is free. A focused page starts somewhere
+	// else, so the anchor is part of it too.
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s-%s",
 		tag.MaxCreated, tag.Count, tag.Pending, tag.Approved, tag.Rejected, tag.CashMax,
-		tag.CashSum.Float64, tag.IPOSum.Float64, tag.Pause, mode, status)))
+		tag.CashSum.Float64, tag.IPOSum.Float64, tag.Pause, mode, status, focus)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 

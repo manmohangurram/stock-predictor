@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ledger"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
@@ -508,13 +509,20 @@ func loadHeadlines(st *AppState, instrumentID string, limit int) ([]HeadlineRow,
 }
 
 func loadSignals(st *AppState, mode models.Mode, status string) ([]SignalRow, error) {
-	return loadSignalPage(st, mode, status, "", "", 50)
+	return loadSignalPage(st, mode, status, "", "", false, 50)
 }
 
 // A page of the queue, in creation order, starting below the cursor. The id is the tiebreak inside
-// one instant, so a plan whose legs share a timestamp still pages deterministically.
-func loadSignalPage(st *AppState, mode models.Mode, status, cursorAt, cursorID string, limit int) ([]SignalRow, error) {
-	stored, err := st.Repo.Signals.Page(mode, status, cursorAt, cursorID, limit)
+// one instant, so a plan whose legs share a timestamp still pages deterministically. inclusive
+// starts the page at the cursor row itself, which is how a link opens one suggestion.
+func loadSignalPage(st *AppState, mode models.Mode, status, cursorAt, cursorID string, inclusive bool, limit int) ([]SignalRow, error) {
+	var stored []repo.QueueSignal
+	var err error
+	if inclusive {
+		stored, err = st.Repo.Signals.PageFrom(mode, status, cursorAt, cursorID, limit)
+	} else {
+		stored, err = st.Repo.Signals.Page(mode, status, cursorAt, cursorID, limit)
+	}
 	if err != nil {
 		return nil, internalErr(err)
 	}
@@ -652,7 +660,22 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		cursorAt, cursorID = parts[0], parts[1]
 	}
 
-	etag, err := decisionsETag(st, mode, status)
+	focus := strings.TrimSpace(c.Query("focus"))
+	inclusive := false
+	if cursorAt == "" && focus != "" {
+		anchor, err := st.Repo.Signals.Anchor(focus)
+		if err == sql.ErrNoRows {
+			respondErr(c, notFound("no suggestion "+focus))
+			return
+		}
+		if err != nil {
+			respondErr(c, internalErr(err))
+			return
+		}
+		cursorAt, cursorID, inclusive = anchor.CreatedAt, anchor.ID, true
+	}
+
+	etag, err := decisionsETag(st, mode, status, focus)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -663,7 +686,7 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		return
 	}
 
-	rows, err := loadSignalPage(st, mode, status, cursorAt, cursorID, limit+1)
+	rows, err := loadSignalPage(st, mode, status, cursorAt, cursorID, inclusive, limit+1)
 	if err != nil {
 		respondErr(c, err)
 		return

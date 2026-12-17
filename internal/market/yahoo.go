@@ -153,9 +153,10 @@ func ParseYahooNews(body string) ([]models.Headline, error) {
 	return out, nil
 }
 
-// A missing chart is normal for mutual funds, which Yahoo does not carry for India.
+// A missing chart is normal for mutual funds, which Yahoo does not carry for India. Two years, not
+// one: the turn screen needs 252 closes and a 365-day window carries about 247 sessions.
 func FetchBars(client *http.Client, symbol string) ([]models.Bar, error) {
-	return fetchChart(client, symbol, "1d", "1y")
+	return fetchChart(client, symbol, "1d", "2y")
 }
 
 // Intraday tape. Yahoo's intervals that actually exist: 1m, 5m, 15m, 30m, 60m, 90m, 1h.
@@ -509,7 +510,7 @@ var sparkWaitMax = 2 * time.Minute
 func sparkRequest(client *http.Client, symbols []string) (map[string][]float64, error) {
 	q := url.Values{}
 	q.Set("symbols", strings.Join(symbols, ","))
-	q.Set("range", "1mo")
+	q.Set("range", "2y")
 	q.Set("interval", "1d")
 	resp, err := getYahoo(client, sparkPath+"?"+q.Encode())
 	if err != nil {

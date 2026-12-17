@@ -776,13 +776,13 @@ func startRun(c *gin.Context, st *AppState) {
 }
 
 func testNotify(c *gin.Context, st *AppState) {
-	notifier, err := notify.NtfyFromSettings(st.Pool, st.Cfg.PublicURL)
+	notifier, err := notify.FromSettings(st.Pool, st.Cfg.PublicURL)
 	if err != nil {
 		respondErr(c, badRequest(err.Error()))
 		return
 	}
-	if notifier == nil {
-		respondErr(c, badRequest("no topic configured — add one below first"))
+	if !notifier.Configured() {
+		respondErr(c, badRequest("no notification service is enabled — turn one on first"))
 		return
 	}
 	n := notify.Notification{
@@ -791,11 +791,11 @@ func testNotify(c *gin.Context, st *AppState) {
 		Priority:  notify.PriorityDefault,
 		DedupeKey: fmt.Sprintf("test-%d", time.Now().Unix()),
 	}
-	if err := notifier.SendTest(n); err != nil {
-		respondErr(c, badRequest("ntfy: "+err.Error()))
+	if err := notifier.Send(n); err != nil {
+		respondErr(c, badRequest(err.Error()))
 		return
 	}
-	slog.Info("test notification sent")
+	slog.Info("test notification sent", "channel", notifier.Channel())
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

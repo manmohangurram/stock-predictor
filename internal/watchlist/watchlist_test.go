@@ -164,7 +164,7 @@ func leaseOf(t *testing.T, pool *sql.DB, symbol string) string {
 	return until
 }
 
-func TestTheLeaseIsSixMonths(t *testing.T) {
+func TestTheLeaseIsOneWeek(t *testing.T) {
 	pool := setup(t)
 	now := time.Now().UTC()
 	row, err := Add(pool, Input{Symbol: "NEW.NS"}, "user", now)
@@ -176,8 +176,8 @@ func TestTheLeaseIsSixMonths(t *testing.T) {
 		t.Fatal(err)
 	}
 	days := until.Sub(now).Hours() / 24
-	if days < 179 || days > 181 {
-		t.Fatalf("lease is %.1f days, want about 180", days)
+	if days < 6.9 || days > 7.1 {
+		t.Fatalf("lease is %.1f days, want about 7", days)
 	}
 }
 

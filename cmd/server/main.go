@@ -164,12 +164,12 @@ func run(debug bool) error {
 	}
 
 	if flag("--test-notify") {
-		notifier, err := notify.NtfyFromSettings(pool, cfg.PublicURL)
+		notifier, err := notify.FromSettings(pool, cfg.PublicURL)
 		if err != nil {
 			return err
 		}
-		if notifier == nil {
-			return errors.New("no ntfy topic configured — set one in Settings, or NTFY_TOPIC")
+		if !notifier.Configured() {
+			return errors.New("no notification service is enabled — turn one on in Settings")
 		}
 		n := notify.Notification{
 			Title:     "stock-predictor · test",
@@ -177,10 +177,10 @@ func run(debug bool) error {
 			Priority:  notify.PriorityDefault,
 			DedupeKey: "test-notify",
 		}
-		if err := notifier.SendTest(n); err != nil {
+		if err := notifier.Send(n); err != nil {
 			fmt.Println("failed:", err)
 		} else {
-			fmt.Println("test notification sent")
+			fmt.Println("test notification sent via", notifier.Channel())
 		}
 		return nil
 	}
@@ -322,15 +322,9 @@ func buildDeps(pool *sql.DB, cfg *config.Config) (*engine.EngineDeps, error) {
 	if err != nil {
 		return nil, err
 	}
-	notifier, err := notify.NtfyFromSettings(pool, cfg.PublicURL)
+	notifier, err := notify.FromSettings(pool, cfg.PublicURL)
 	if err != nil {
 		return nil, err
-	}
-	if notifier == nil {
-		notifier, err = notify.NewNtfy("https://ntfy.sh", "", "", cfg.PublicURL, &rt)
-		if err != nil {
-			return nil, err
-		}
 	}
 	deps := &engine.EngineDeps{
 		Pool: pool, Runtime: rt, Market: source, Transport: transport,

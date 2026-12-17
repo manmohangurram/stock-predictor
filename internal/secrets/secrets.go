@@ -36,6 +36,9 @@ var SecretKeys = []string{
 	"gemini_key",
 	"custom_key",
 	"ntfy_token",
+	"pushgo_password",
+	"pushgo_token",
+	"proxy_url",
 	"proxy_pass",
 }
 

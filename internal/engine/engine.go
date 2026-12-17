@@ -149,7 +149,7 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	instruments, err := loadInstruments(repos)
+	instruments, err := newsSubjects(repos)
 	if err != nil {
 		return 0, err
 	}
@@ -186,53 +186,79 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 	return stored, nil
 }
 
-// RefreshWatched gives every watched name a daily series once an IST day. A watched name is not in
+// RefreshWatched gives a watched name a daily series at most once a day. A watched name is not in
 // the book, so the poll never gathers it; without bars its fall, tape and turn can never be worked
-// out, and the short-term screen has nothing to suggest.
+// out, and the short-term screen has nothing to suggest. Freshness is per row, so a name admitted
+// mid-day is fetched on the next tick instead of tomorrow.
 func RefreshWatched(deps *EngineDeps, now time.Time) (int, error) {
 	if deps.Market == nil {
 		return 0, nil
 	}
 	repos := repo.For(deps.Pool)
-	day := schedule.ISTDay(now)
-	last, err := getSetting(repos, "watch_bars_last")
-	if err != nil {
-		return 0, err
-	}
-	if last != nil && *last == day {
-		return 0, nil
-	}
-	symbols, err := repos.Watchlist.Symbols()
+	symbols, err := repos.Watchlist.Stale(now.Add(-24 * time.Hour))
 	if err != nil {
 		return 0, err
 	}
 	refreshed := 0
 	for _, symbol := range symbols {
-		resolved, err := repos.Instruments.Symbol(symbol)
-		if err != nil {
-			continue
+		if refreshWatchedSymbol(deps, repos, symbol, now) {
+			refreshed++
 		}
-		id, err := repos.Instruments.IDBySymbolExact(resolved)
-		if err != nil {
-			continue
-		}
-		bars, err := deps.Market.Bars(resolved)
-		if err != nil || len(bars) == 0 {
-			slog.Debug("watch bars refused", "symbol", symbol, "error", err)
-			continue
-		}
-		if err := repos.Bars.Upsert(id, bars); err != nil {
-			continue
-		}
-		if err := watchlist.RefreshMetrics(deps.Pool, symbol, now); err != nil {
-			continue
-		}
-		refreshed++
-	}
-	if err := putSetting(repos, "watch_bars_last", day, now); err != nil {
-		return refreshed, err
+		_ = repos.Watchlist.MarkRefreshed(symbol, now)
 	}
 	return refreshed, nil
+}
+
+func refreshWatchedSymbol(deps *EngineDeps, repos *repo.Repos, symbol string, now time.Time) bool {
+	resolved, err := repos.Instruments.Symbol(symbol)
+	if err != nil {
+		return false
+	}
+	id, err := repos.Instruments.IDBySymbolExact(resolved)
+	if err != nil {
+		return false
+	}
+	bars, err := deps.Market.Bars(resolved)
+	if err != nil || len(bars) == 0 {
+		slog.Debug("watch bars refused", "symbol", symbol, "error", err)
+		return false
+	}
+	if err := repos.Bars.Upsert(id, bars); err != nil {
+		return false
+	}
+	return watchlist.RefreshMetrics(deps.Pool, symbol, now) == nil
+}
+
+// The morning search walks the book and the watch room: a watched name is an inactive instrument
+// and would otherwise be skipped.
+type newsSubject struct {
+	ID   string
+	Name string
+}
+
+func newsSubjects(repos *repo.Repos) ([]newsSubject, error) {
+	instruments, err := loadInstruments(repos)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	out := []newsSubject{}
+	for _, i := range instruments {
+		seen[i.ID] = true
+		out = append(out, newsSubject{ID: i.ID, Name: i.Name})
+	}
+	watched, err := repos.NewsInstruments.Watched()
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range watched {
+		if seen[w.InstrumentID] {
+			continue
+		}
+		seen[w.InstrumentID] = true
+		out = append(out, newsSubject{ID: w.InstrumentID, Name: w.Name})
+	}
+	return out, nil
 }
 
 // The whole tracked set, so one shared word cannot link a story to the wrong company.
@@ -1599,7 +1625,7 @@ func finish(deps *EngineDeps, instrument models.Instrument, done finished, repor
 		case sent:
 			report.Notifications++
 		case !deps.Notifier.Configured():
-			report.Notes = append(report.Notes, fmt.Sprintf("%s: no ntfy topic — recorded without a push", instrument.Symbol))
+			report.Notes = append(report.Notes, fmt.Sprintf("%s: no notification service enabled — recorded without a push", instrument.Symbol))
 		}
 	}
 	return nil
