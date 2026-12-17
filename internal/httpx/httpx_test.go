@@ -1,8 +1,10 @@
 package httpx
 
 import (
+	"encoding/base64"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -87,6 +89,29 @@ func TestAConfiguredProxyCoversEveryHostButTheBypass(t *testing.T) {
 	}
 	if u, err := tr.Proxy(inside); err != nil || u != nil {
 		t.Fatalf("a bypassed host went to %v, %v", u, err)
+	}
+}
+
+func TestAPastedProxyURLSendsItsCredentialsOnConnect(t *testing.T) {
+	header := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header <- r.Header.Get("Proxy-Authorization")
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	clean, user, pass := rules.SplitLegacyProxy("http://mohan:p%40ss@" + addr)
+	rt := &rules.Runtime{Proxy: &clean, ProxyUser: user, ProxyPass: pass}
+	client, err := ClientWith(rt, 5, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Get("https://example.in/"); err == nil {
+		t.Fatal("a refused CONNECT should fail")
+	}
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("mohan:p@ss"))
+	if got := <-header; got != want {
+		t.Fatalf("CONNECT carried %q, want %q", got, want)
 	}
 }
 

@@ -245,7 +245,7 @@ async function testProxy(): Promise<void> {
     try {
         const r = await api.testProxy();
         proxyStatus.value = r.ok
-            ? `Reached the provider · HTTP ${r.status} · ${r.millis} ms`
+            ? `Proxy works · target answered HTTP ${r.status} · ${r.millis} ms`
             : `Failed after ${r.millis} ms — ${r.error}`;
     } catch (e) {
         proxyStatus.value = String(e);
