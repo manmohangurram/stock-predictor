@@ -123,5 +123,9 @@ func refreshWatchBars(st *AppState, rt *rules.Runtime, symbol string, now time.T
 		return
 	}
 	_ = st.Repo.Watchlist.MarkRefreshed(symbol, now)
-	_ = watchlist.RefreshMetrics(st.Pool, symbol, now)
+	closes := make([]float64, len(bars))
+	for i, b := range bars {
+		closes[i] = b.Close
+	}
+	_ = watchlist.SetMetrics(st.Pool, symbol, watchlist.MeasureMetrics(closes), now)
 }

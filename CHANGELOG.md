@@ -1,3 +1,29 @@
+## v1.10.0
+
+Suggestions come only from the model, the watch room works end to end, names read in one case and money fields in three decimals, and listing-day issues settle cleanly.
+
+### Added
+
+- **A watched name can turn and be offered.** The refresh recomputed a name's fall, tape and state from the 70 stored daily rows — short of the 252 closes the turn screen needs — so the state never became `turning` and nothing joined the stock plan. Metrics now come from the full two-year series the refresh just fetched, and stored metrics are rebuilt from the newest daily rows plus the folded buckets. `plan_stock_v1` gains a **Watching** group of names that fell and turned, which a buy may choose even though the name is not held.
+- **Watch suggestions are deduped and answerable.** Pending suggestions expire after seven days, a symbol already in Watching is never suggested, and `AddSuggestion` skips a duplicate of an allowed bare ticker; a legacy duplicate set shows one row per ticker (the higher confidence). Approving or rejecting a suggestion settles every pending duplicate for that symbol, and the note is written on the watch row's real symbol.
+- **Expired watch rows prune themselves.** The poll and every watch read delete rows whose `lease_until` has passed, and the lease label counts hours (`<1h`, `12h`) before days.
+- **Stored bars carry OHLC into the analysis payload.** `BarPoint` now includes open, high, low and volume, so the instrument page falls back to stored candles when the live chart answers 404.
+
+### Changed
+
+- **No suggestion without a model call.** The rules layer still prices a candidate for the model to judge, but it no longer writes a buy of its own: a missing DeepSeek key, a spent daily cap, a phase-one failure or a refused model answer records nothing (the note reads `no DeepSeek key — no decision`). A breached stop, a reached target, a trend break, the short-series exit and an expired trade idea still record their SELL.
+- **The fund scan ranks and stores, it does not propose.** `kind=fundscan` BUY proposals and the inactive instruments they created are gone; the daily scan still ranks the curated funds and refreshes the NAV series of a fund you hold. The unused runtime argument is dropped from `fundscan.Run`.
+- **A bare ticker resolves to the instrument that exists.** `watchlist.AddWith` looks an existing instrument up before adding `.NS`, so a BSE-only listing no longer grows a shadow `XYZ.NS` row; `watchPicks` resolves a watch row to the instrument's own symbol so the plan can quote and store it.
+- **Names are title case everywhere.** `prettyName` title-cases an all-caps name with its acronyms kept (`HDFC Bank Limited`, `M&M Financial Services`) and leaves a mixed-case name alone; holdings, decisions, plans, IPO, news, archived, ledger, calls, search, the instrument page and the call viewer all use it.
+- **NAV, amount, quantity and price fields are three decimals.** `round3`/`fieldNum` cap the prefilled inputs on both decision cards, and plan legs, reason JSON and fund amounts are rounded before they are stored.
+
+### Fixed
+
+- **The lease said `expired` a day early.** The label compared whole days (`int(23h/24) == 0`), so a row with up to a day left read `expired`; it now says `expired` only after `lease_until`.
+- **An IPO row stayed in the tracker after its listing day.** On the listing day an allotted issue (already in the book with its fill) is deleted, a watch or not-allotted issue moves to Watching and its row is deleted, and an applied issue with no outcome moves to Watching and stays so a late allotment click still writes its fill. `SettleDue` reports tracker removals separately from watch moves.
+
+---
+
 ## v1.9.6
 
 The proxy test asks a URL that answers without a key.

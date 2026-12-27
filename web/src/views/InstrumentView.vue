@@ -24,7 +24,7 @@ import {
     type SignalRow,
     type Trade,
 } from "../api";
-import { clock, day, dayTime, money, today, units } from "../format";
+import { clock, day, dayTime, money, prettyName, today, units } from "../format";
 import DeleteInstrument from "../components/DeleteInstrument.vue";
 import PriceChart from "../components/PriceChart.vue";
 import { renderConfidence } from "../components/confidence";
@@ -168,7 +168,7 @@ async function loadChart(): Promise<void> {
         chartResolution.value = r.resolution;
         chartNote.value = "";
     } catch (e) {
-        chart.value = [];
+        chart.value = null;
         chartResolution.value = "";
         chartNote.value = String(e);
     }
@@ -453,7 +453,7 @@ const gone = (): void => void router.push("/archived");
                                     : " · outside the book"
                         }}
                     </div>
-                    <h1 class="pg-title">{{ inst.name || inst.symbol }}</h1>
+                    <h1 class="pg-title">{{ prettyName(inst.name) || inst.symbol }}</h1>
                     <div class="pg-sub">
                         <span v-if="showSymbol" class="sym">{{ inst.symbol }}</span>
                         <template v-if="priceTime">
@@ -994,7 +994,7 @@ const gone = (): void => void router.push("/archived");
                     </button>
                     <DeleteInstrument
                         :symbol="symbol"
-                        :name="inst.name"
+                        :name="prettyName(inst.name)"
                         :disabled="!!position"
                         @deleted="gone"
                     />
@@ -1016,7 +1016,7 @@ const gone = (): void => void router.push("/archived");
                     <div>
                         <h2 id="fill-title">Record a fill</h2>
                         <p>
-                            {{ showSymbol ? `${inst.name} · ${symbol}` : symbol }} ·
+                            {{ showSymbol ? `${prettyName(inst.name)} · ${symbol}` : symbol }} ·
                             {{
                                 position
                                     ? `you hold ${units(position.qty)} ${isFund ? "units" : "shares"}`

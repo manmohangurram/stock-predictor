@@ -11,7 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ChevronRight, Inbox } from "lucide-vue-next";
 import { api, type CallRow, type ScheduledPrompt } from "../api";
-import { clock, dayTime, humanLabel, titleCase } from "../format";
+import { clock, dayTime, humanLabel, prettyName, titleCase } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 import AppPager from "../components/ui/AppPager.vue";
 import FilterMenu from "../components/ui/FilterMenu.vue";
@@ -147,10 +147,10 @@ function resultText(r: CallRow): string {
     if (r.decision_action === "BLOCKED") return "blocked";
     if (r.decision_status) {
         return r.instrument_name
-            ? `${r.decision_status} · ${r.instrument_name}`
+            ? `${r.decision_status} · ${prettyName(r.instrument_name)}`
             : r.decision_status;
     }
-    return r.instrument_name ?? "no action";
+    return prettyName(r.instrument_name) || "no action";
 }
 
 const resultTone = (r: CallRow): string =>

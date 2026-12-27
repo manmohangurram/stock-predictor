@@ -14,6 +14,7 @@ import (
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/screen"
+	"stock-predictor/internal/tstamp"
 )
 
 // How long a name that does not change state is kept; a change renews it for another week.
@@ -71,7 +72,7 @@ func Add(pool *sql.DB, in Input, by string, now time.Time) (Row, error) {
 // AddWith is Add with the numbers a scan already computed.
 func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row, error) {
 	class := string(models.ClassStock)
-	symbol := models.ExchangeSymbol(models.NormalizeSymbol(in.Symbol))
+	symbol := models.NormalizeSymbol(in.Symbol)
 	if symbol == "" {
 		return Row{}, fmt.Errorf("symbol is required")
 	}
@@ -79,6 +80,14 @@ func AddWith(pool *sql.DB, in Input, by string, now time.Time, m *Metrics) (Row,
 		by = "user"
 	}
 	r := repo.For(pool)
+	if resolved, err := r.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	} else {
+		symbol = models.ExchangeSymbol(symbol)
+	}
+	if _, err := r.Watchlist.DeleteExpired(tstamp.From(now)); err != nil {
+		return Row{}, err
+	}
 	var id string
 	var active int64
 	var archived sql.NullString
@@ -181,6 +190,9 @@ func Remove(pool *sql.DB, symbol string) error {
 
 // List reads every watched row, newest first, with the tape decoded.
 func List(pool *sql.DB, now time.Time) ([]Row, error) {
+	if _, err := repo.For(pool).Watchlist.DeleteExpired(tstamp.From(now)); err != nil {
+		return nil, err
+	}
 	stored, err := repo.For(pool).Watchlist.List()
 	if err != nil {
 		return nil, err
@@ -192,6 +204,9 @@ func List(pool *sql.DB, now time.Time) ([]Row, error) {
 // "" is both.
 func Page(pool *sql.DB, now time.Time, offset, limit int64, by string) ([]Row, int64, error) {
 	r := repo.For(pool)
+	if _, err := r.Watchlist.DeleteExpired(tstamp.From(now)); err != nil {
+		return nil, 0, err
+	}
 	total, err := r.Watchlist.Count(by)
 	if err != nil {
 		return nil, 0, err
@@ -242,15 +257,32 @@ func RefreshMetrics(pool *sql.DB, symbol string, now time.Time) error {
 		}
 		return err
 	}
-	bars, err := r.Bars.ChartSeries(id, "daily", 400)
-	if err != nil || len(bars) < 2 {
+	daily, buckets, err := r.Bars.DailyWithBuckets(id, models.DailyFloor, models.BucketKeep)
+	if err != nil {
+		return err
+	}
+	closes := closesFrom(daily, buckets)
+	if len(closes) < 2 {
 		return nil
 	}
-	closes := make([]float64, len(bars))
-	for i, b := range bars {
-		closes[i] = b.Close
-	}
 	return SetMetrics(pool, symbol, MeasureMetrics(closes), now)
+}
+
+func closesFrom(daily []models.Bar, buckets []models.Bucket) []float64 {
+	out := make([]float64, 0, len(daily)+len(buckets)*models.BucketSessions)
+	for _, b := range buckets {
+		n := b.Sessions
+		if n < 1 {
+			n = 1
+		}
+		for i := 0; i < n; i++ {
+			out = append(out, b.Mean)
+		}
+	}
+	for _, bar := range daily {
+		out = append(out, bar.Close)
+	}
+	return out
 }
 
 // SetMetrics writes a row's numbers. A row whose state changed is a name the screen just learned
@@ -315,10 +347,18 @@ func leaseLabel(until string, now time.Time) string {
 	if err != nil {
 		return "—"
 	}
-	days := int(at.Sub(now).Hours() / 24)
-	if days <= 0 {
+	left := at.Sub(now)
+	if left <= 0 {
 		return "expired"
 	}
+	if left < 24*time.Hour {
+		hours := int(left.Hours())
+		if hours < 1 {
+			return "<1h"
+		}
+		return fmt.Sprintf("%dh", hours)
+	}
+	days := int(left.Hours() / 24)
 	if days < 31 {
 		return fmt.Sprintf("%dd", days)
 	}

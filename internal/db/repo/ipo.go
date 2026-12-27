@@ -196,6 +196,14 @@ func (p *IPOs) RemoveByName(name string) (int64, error) {
 	return res.RowsAffected()
 }
 
+func (p *IPOs) DeleteByID(id string) (int64, error) {
+	res, err := p.db.Exec("DELETE FROM ipos WHERE id = ?", id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 type AllotInput struct {
 	IPOID  string
 	Symbol string

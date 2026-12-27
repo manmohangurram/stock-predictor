@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue";
 import { api } from "../api";
+import { prettyName } from "../format";
 import SettingField from "./SettingField.vue";
 
 const props = defineProps<{ symbol: string; name: string; disabled?: boolean }>();
@@ -62,7 +63,7 @@ async function remove(): Promise<void> {
                 <header class="delete-head">
                     <span class="delete-icon" aria-hidden="true">!</span>
                     <div class="delete-words">
-                        <h2 id="delete-instrument-title">Delete {{ name }}</h2>
+                        <h2 id="delete-instrument-title">Delete {{ prettyName(name) }}</h2>
                         <p class="delete-sub">{{ symbol }}</p>
                     </div>
                     <span class="pill todo">cannot be undone</span>

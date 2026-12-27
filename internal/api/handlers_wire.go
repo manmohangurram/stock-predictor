@@ -15,7 +15,7 @@ func wireView(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	suggestions, err := wire.PendingSuggestions(st.Pool)
+	suggestions, err := wire.PendingSuggestions(st.Pool, time.Now().UTC())
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -36,7 +36,7 @@ func approveWireSuggestion(c *gin.Context, st *AppState) {
 }
 
 func rejectWireSuggestion(c *gin.Context, st *AppState) {
-	if err := wire.RejectSuggestion(st.Pool, c.Param("id")); err != nil {
+	if err := wire.RejectSuggestion(st.Pool, c.Param("id"), time.Now().UTC()); err != nil {
 		respondErr(c, badRequest(err.Error()))
 		return
 	}

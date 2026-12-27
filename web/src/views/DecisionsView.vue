@@ -10,7 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { api, type DecisionPage, type Mode, type SignalRow, type WireSuggestion } from "../api";
-import { money, histDate } from "../format";
+import { money, histDate, prettyName } from "../format";
 import { ClipboardList } from "lucide-vue-next";
 import DecisionCard from "../components/DecisionCard.vue";
 import AppEmpty from "../components/ui/AppEmpty.vue";
@@ -335,7 +335,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
             </div>
             <div v-for="s in suggestions" :key="s.id" class="srow">
                 <div class="swho">
-                    <b>{{ s.name }}</b>
+                    <b>{{ prettyName(s.name) }}</b>
                     <em class="sconf">{{ s.confidence }}</em>
                     <span class="swhy">{{ s.reason }}</span>
                 </div>

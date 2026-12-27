@@ -47,35 +47,43 @@ real model without keeping a key at rest. Development convenience, not a deploym
   something in profit to fund it. One decision with two legs, approved or refused as a unit, and a
   swap that does not balance is refused before any money moves.
 - **The model sees the book, not one stock.** Every prompt carries the holdings and a plain sentence
-  saying what the purse can spend, and once a poll a book call may propose up to three **stock**
-  moves that stand or fall together — sell one holding to fund another, approved as one plan.
-  Mutual funds are not part of a plan: their own daily scan picks them, from their own purse.
+  saying what the purse can spend, and once a day two book calls ask separately: `plan_stock_v1` may
+  propose up to three **stock** moves that stand or fall together — sell one holding to fund another,
+  approved as one plan — and `plan_mf_v1` up to two **fund** moves sized in rupees from the fund
+  purse. The rules layer nominates and prices a candidate; it raises no buy of its own, so a stop,
+  target or expiry SELL is the only signal written without a model call.
 - **Two pots, one process.** Long-term and trading books with separate capital, separate limits and
   separate history. Neither can starve the other; the same stock can sit in both.
 - **Stocks and mutual funds, handled as what they are.** Funds are bought at NAV and held — no
   intraday exit exists, so they cannot be filled into the short-term pot, and their table has its own
   columns.
-- **Buy *and* sell.** A breached stop or a reached target is a SELL signal and a high-priority push
+- **Buy _and_ sell.** A breached stop or a reached target is a SELL signal and a high-priority push
   on the very next poll. The model may explain that, never talk the app out of it.
 - **Every suggestion is checked** against available cash, per-trade caps, one-instrument exposure,
   the profit band, ATR distance, stop side and positions actually held. A proposal that fails becomes
   `BLOCKED`, never silently resized.
 - **Honest about silence.** A quiet instrument says why it is quiet — "rules see no entry (trend —
-  close below SMA200)", "no key configured", "called 12 minutes ago".
+  close below SMA200)", "no DeepSeek key — no decision", "called 12 minutes ago".
 - **One notification per actionable change**, deduplicated, with a deep link back to the ledger.
 - **Cheap to run.** The model is called only when the price moved or the headlines changed — never
   just because time passed — and Audit records the exact reason for every call next to what you did
   with the decision it produced. The static prompt block is a cacheable prefix.
 - **Best-fund discovery.** Once a day, a curated list of large equity funds is ranked by their
-  trailing return (3-year, falling back to 1-year) and the top names are proposed against the
-  mutual-fund earmark. A fund is a six-month-plus commitment, so the scan runs once a day, not on a
-  tick.
+  trailing return (3-year, falling back to 1-year) and a fund you hold gets its NAV series stored for
+  the chart. The scan proposes nothing: no decision is made without a model call.
+- **The watch room.** A name that ran well and then fell waits here until it turns or its one-week
+  lease ends; expired rows prune themselves on the next poll or read. Its refresh stores the
+  two-year series and recomputes the fall, the tape and the turn, and a name that turned joins the
+  stock plan's **Watching** group. A watch row resolves to the instrument's own listing, so a
+  BSE-only name added as a bare ticker still gets its bars and quotes. Suggestions from the wire are
+  deduped per symbol, hidden once the name is watched, expire after seven days, and approving or
+  rejecting one settles its duplicates.
 - **Short-term discovery.** NSE's daily movers (top ten across all securities) are checked on every
-  tick; each name is asked about only when *it* changed, and the answer is a short-term decision with
+  tick; each name is asked about only when _it_ changed, and the answer is a short-term decision with
   a horizon and an expiry no longer than a week — and the pass sends **one push per batch**, listing
   the names with entry, stop and target, so you hear about them without opening the app.
 - **Everything is a settings row** — budget, limits, model and key, ntfy, polling cadence and an
-  HTTP proxy — edited in the UI and applied on the next tick. Three environment variables remain.
+  HTTP proxy — edited in the UI and applied on the next tick. Four environment variables remain.
 - **Auditable.** Every outbound call stores its prompt and its raw reply; the Audit page renders the
   exchange as it happened.
 - **Removable.** An instrument you never traded is deleted with its bars; one with fills is archived
@@ -146,14 +154,14 @@ the password, revokes it. Rotating `SECRET_KEY` ends every session, which is the
 
 ## Configuration
 
-Three environment variables, and nothing else:
+Four environment variables, and nothing else:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `BIND` | `127.0.0.1:8080` | Listen address; the image sets `0.0.0.0:8080` |
-| `DB_PATH` | `data/stock-predictor.db` | The SQLite file; the image sets `/data/stock-predictor.db` |
-| `PUBLIC_URL` | *(empty)* | The address you reach it at, for the deep link on a notification |
-| `SECRET_KEY` | *(key file)* | 32 bytes that encrypt the stored secrets: `openssl rand -hex 32` |
+| Variable     | Default                   | Meaning                                                          |
+| ------------ | ------------------------- | ---------------------------------------------------------------- |
+| `BIND`       | `127.0.0.1:8080`          | Listen address; the image sets `0.0.0.0:8080`                    |
+| `DB_PATH`    | `data/stock-predictor.db` | The SQLite file; the image sets `/data/stock-predictor.db`       |
+| `PUBLIC_URL` | _(empty)_                 | The address you reach it at, for the deep link on a notification |
+| `SECRET_KEY` | _(key file)_              | 32 bytes that encrypt the stored secrets: `openssl rand -hex 32` |
 
 Budget, currency, the two pots' limits, the model provider and its key, ntfy, the polling cadence and
 the proxy are **settings rows edited in the UI**, applied on the next tick. Provider keys, the ntfy
@@ -175,11 +183,15 @@ days, or never). The token (`spk_...`) is shown once and never again; only its h
 **2. Point the client at it.**
 
 ```json
-{ "mcpServers": { "stock-predictor": {
-  "type": "http",
-  "url": "https://your-host/mcp",
-  "headers": { "Authorization": "Bearer spk_..." }
-} } }
+{
+  "mcpServers": {
+    "stock-predictor": {
+      "type": "http",
+      "url": "https://your-host/mcp",
+      "headers": { "Authorization": "Bearer spk_..." }
+    }
+  }
+}
 ```
 
 **3. Use it.** A `read` key sees `get_dashboard`, `list_positions`, `list_decisions`,

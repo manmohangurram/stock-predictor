@@ -83,11 +83,12 @@ type Suggestions struct{ db *sql.DB }
 func NewSuggestions(db *sql.DB) *Suggestions { return &Suggestions{db: db} }
 
 // Pending is the names waiting for an answer, oldest first.
-func (s *Suggestions) Pending() ([]Suggestion, error) {
+func (s *Suggestions) Pending(now time.Time) ([]Suggestion, error) {
 	rows, err := s.db.Query(
 		`SELECT id, symbol, name, reason, confidence, COALESCE(headline_id, ''),
                 COALESCE(read_id, ''), status, created_at, expires_at
-           FROM watch_suggestions WHERE status = 'pending' ORDER BY created_at`)
+           FROM watch_suggestions WHERE status = 'pending' AND expires_at > ? ORDER BY created_at`,
+		tstamp.From(now))
 	if err != nil {
 		return nil, err
 	}

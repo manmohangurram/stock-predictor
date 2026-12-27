@@ -134,25 +134,6 @@ func (p *Positions) LedgerRows(mode string) ([]LedgerRow, error) {
 	return out, rows.Err()
 }
 
-func (s *Signals) CountFundProposals(reasonLike, since string) (int64, error) {
-	var n int64
-	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM signals WHERE kind = 'fundscan' AND reason_json LIKE ? AND created_at >= ?`,
-		reasonLike, since,
-	).Scan(&n)
-	return n, err
-}
-
-func (s *Signals) InsertFundProposal(id, instrumentID string, nav float64, validUntil, reasonJSON, createdAt string) error {
-	_, err := s.db.Exec(
-		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
-            created_at, confidence, mode, kind, status)
-         VALUES (?, ?, 'BUY', NULL, ?, ?, ?, ?, NULL, 'long', 'fundscan', 'pending')`,
-		id, instrumentID, nav, validUntil, reasonJSON, createdAt,
-	)
-	return err
-}
-
 func (s *Settings) Update(key, value string) error {
 	_, err := s.db.Exec("UPDATE settings SET value = ? WHERE key = ?", value, key)
 	return err

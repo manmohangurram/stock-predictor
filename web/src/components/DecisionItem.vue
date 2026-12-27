@@ -8,7 +8,7 @@
 import { computed, ref } from "vue";
 import type { SignalRow } from "../api";
 import { api } from "../api";
-import { day, histDate, money, units } from "../format";
+import { day, fieldNum, histDate, money, prettyName, units } from "../format";
 import { actionStamp, stamp, statusPill, toneOf } from "./stamp";
 import { renderConfidence } from "./confidence";
 
@@ -35,8 +35,8 @@ function open(kind: "approve" | "reject"): void {
             props.legs.map((l) => [
                 l.id,
                 {
-                    qty: String(isFundPlan.value ? (l.amount ?? "") : (l.qty ?? "")),
-                    price: String(l.entry ?? ""),
+                    qty: isFundPlan.value ? fieldNum(l.amount) : fieldNum(l.qty),
+                    price: fieldNum(l.entry),
                 },
             ]),
         );
@@ -118,7 +118,7 @@ const prose = computed(() => {
             <div v-if="!single" class="docket">
                 <div v-for="l in legs" :key="l.id" class="docket-move">
                     <span v-html="actionStamp(l.action)" />
-                    <span class="docket-sym">{{ l.name || l.symbol }}</span>
+                    <span class="docket-sym">{{ prettyName(l.name) || l.symbol }}</span>
                     <span class="docket-figs">
                         <template v-if="l.qty !== null && l.qty > 0">
                             <span class="docket-fig"
@@ -183,9 +183,7 @@ const prose = computed(() => {
             <!-- A single decision. -->
             <div v-if="single">
                 <span v-html="actionStamp(first.action)" />
-                <b :title="first.symbol">{{
-                    first.name && first.name !== first.symbol ? first.name : first.symbol
-                }}</b>
+                <b :title="first.symbol">{{ prettyName(first.name) || first.symbol }}</b>
                 <span v-if="first.name && first.name !== first.symbol" class="sub">{{
                     first.symbol
                 }}</span>
@@ -262,21 +260,22 @@ const prose = computed(() => {
                     <div v-for="l in legs" :key="l.id" class="plan-fill">
                         <span v-html="actionStamp(l.action)" />
                         <span class="plan-fill-name"
-                            >{{ l.name || l.symbol }}<span class="sub">{{ l.symbol }}</span></span
+                            >{{ prettyName(l.name) || l.symbol
+                            }}<span class="sub">{{ l.symbol }}</span></span
                         >
                         <input
                             v-model="fills[l.id].qty"
                             type="number"
                             min="0"
                             step="any"
-                            :aria-label="`${isFundPlan ? 'Amount' : 'Quantity'} for ${l.name || l.symbol}`"
+                            :aria-label="`${isFundPlan ? 'Amount' : 'Quantity'} for ${prettyName(l.name) || l.symbol}`"
                         />
                         <input
                             v-model="fills[l.id].price"
                             type="number"
                             min="0"
                             step="any"
-                            :aria-label="`${isFundPlan ? 'NAV' : 'Price'} for ${l.name || l.symbol}`"
+                            :aria-label="`${isFundPlan ? 'NAV' : 'Price'} for ${prettyName(l.name) || l.symbol}`"
                         />
                     </div>
                 </div>

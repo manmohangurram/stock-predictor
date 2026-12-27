@@ -3,7 +3,7 @@
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 import type { Dashboard, PositionRow, SignalRow } from "../api";
-import { money, units } from "../format";
+import { money, prettyName, units } from "../format";
 import { renderConfidence } from "./confidence";
 import { stamp, toneOf } from "./stamp";
 
@@ -45,13 +45,13 @@ const exitPlan = computed(() => {
         :data-symbol="p.symbol"
         tabindex="0"
         role="link"
-        :aria-label="`${p.name}, open details`"
+        :aria-label="`${prettyName(p.name)}, open details`"
         @click="open"
         @keydown.enter="open"
         @keydown.space.prevent="open"
     >
-        <td class="holding" :title="`${p.name} · ${p.symbol}`">
-            <div class="name">{{ p.name }}</div>
+        <td class="holding" :title="`${prettyName(p.name)} · ${p.symbol}`">
+            <div class="name">{{ prettyName(p.name) }}</div>
             <div class="sub">{{ p.symbol }}</div>
         </td>
         <td class="num hide-sm">{{ units(p.qty) }}</td>

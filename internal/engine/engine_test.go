@@ -9,12 +9,16 @@ import (
 	"testing"
 	"time"
 
+	"stock-predictor/internal/config"
 	"stock-predictor/internal/db"
 	"stock-predictor/internal/db/repo"
+	"stock-predictor/internal/ids"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/models"
+	"stock-predictor/internal/notify"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/tstamp"
+	"stock-predictor/internal/validate"
 )
 
 func pool(t *testing.T) *sql.DB {
@@ -177,6 +181,97 @@ func TestResolveKeepsRulesAsTheSpineForAPass(t *testing.T) {
 	}
 }
 
+// The rules layer no longer raises a buy of its own: a fee-free entry still needs the model.
+func TestRulesOnlyBuysAreNotRecordedButExitsAre(t *testing.T) {
+	now := time.Date(2026, 11, 13, 6, 0, 0, 0, time.UTC)
+	buy := models.Candidate{Action: models.ActionBuy, Entry: 100, Qty: 10}
+	rulesOnly := llm.Outcome{Kind: llm.OutcomeRules, Candidate: &buy}
+	if _, ok := resolve(buy, rulesOnly, now); ok {
+		t.Fatal("a rules-only buy must not become a decision")
+	}
+	refused := llm.Outcome{Kind: llm.OutcomeRejected, Error: &validate.Error{Kind: validate.KindStopOnWrongSide}}
+	if _, ok := resolve(buy, refused, now); ok {
+		t.Fatal("a rejected model answer must not fall back to a rules-only buy")
+	}
+	sell := models.Candidate{Action: models.ActionSell, Entry: 90, Qty: 10}
+	exit := llm.Outcome{Kind: llm.OutcomeRules, Candidate: &sell}
+	res, ok := resolve(buy, exit, now)
+	if !ok || res.action != models.ActionSell {
+		t.Fatalf("a stop or target exit still records: %+v", res)
+	}
+}
+
+func alternatingBars(n int) []models.Bar {
+	out := make([]models.Bar, n)
+	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := 100.0
+	for i := range out {
+		if i > 0 {
+			if i%2 == 1 {
+				c += 2
+			} else {
+				c -= 1
+			}
+		}
+		out[i] = models.Bar{
+			Ts:   base.AddDate(0, 0, i).Format(time.RFC3339),
+			Open: c, High: c + 1, Low: c - 1, Close: c, Volume: 1000,
+		}
+	}
+	return out
+}
+
+// Without a key the rules layer still raises a buy candidate, and nothing may be recorded for it;
+// a breached stop is an exit, not a suggestion, so it still is.
+func TestNoKeyRecordsNoRulesBuyButAStopExitStillRecords(t *testing.T) {
+	p := pool(t)
+	if err := rules.Seed(p); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.KeyEnvName("deepseek"), "")
+	now := time.Date(2026, 12, 3, 5, 0, 0, 0, time.UTC)
+	if _, err := rules.EnsureMonth(p, models.ModeLong, "", 200_000, now); err != nil {
+		t.Fatal(err)
+	}
+	id := ids.New()
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES (?, 'BUY.NS', 'stock', 'Buy Co', 'INR', 1)`, id)
+	bars := alternatingBars(250)
+	instrument := models.Instrument{
+		ID: id, Symbol: "BUY.NS", Name: "Buy Co", Class: models.ClassStock,
+		Currency: "INR", Active: true,
+	}
+	deps := &EngineDeps{
+		Pool: p, Market: &quoteMarket{bars: bars}, Runtime: rules.DefaultRuntime(),
+		Rules: rules.DefaultRuleConfig(), Force: true, Notifier: &notify.FakeNotifier{},
+	}
+	report := PollReport{}
+	if err := pollInstrument(deps, instrument, now, &report); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := p.QueryRow("SELECT COUNT(*) FROM signals").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("no key must record no rules-only buy: %d signals", n)
+	}
+
+	close := bars[len(bars)-1].Close
+	mustExec(t, p, `INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, stop, state, mode)
+        VALUES (?, ?, 10, 90, '2026-11-01T00:00:00Z', ?, 'open', 'long')`, ids.New(), id, close+5)
+	if err := pollInstrument(deps, instrument, now, &report); err != nil {
+		t.Fatal(err)
+	}
+	var action string
+	if err := p.QueryRow("SELECT action FROM signals").Scan(&action); err != nil {
+		t.Fatal(err)
+	}
+	if action != "SELL" {
+		t.Fatalf("a breached stop must still record without a key, got %q", action)
+	}
+}
+
 func TestFormatBookSortsByValueAndMarksTheOne(t *testing.T) {
 	rows := []llm.HoldingLine{
 		{Symbol: "A", Name: "A", Qty: 1, AvgCost: 10, LTP: f64(10)},
@@ -318,6 +413,41 @@ type failingBarsMarket struct {
 func (m *failingBarsMarket) Bars(string) ([]models.Bar, error) {
 	m.calls++
 	return nil, errors.New("yahoo: status 502")
+}
+
+func TestAWatchedNameThatTurnedIsMarkedTurning(t *testing.T) {
+	p := pool(t)
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+        VALUES ('01a1f000-0000-7000-8000-0000000000d1', 'STEADY.NS', 'stock', 'STEADY', 'INR', 0)`)
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state)
+        VALUES ('01a1f000-0000-7000-8000-0000000000d2', 'STEADY.NS', 'STEADY', 'stock', 'model',
+                '2026-12-08T06:00:00Z', '2026-12-15T06:00:00Z', 'watching')`)
+	closes := []float64{}
+	for i := 0; i < 192; i++ {
+		closes = append(closes, 100+28*float64(i)/191)
+	}
+	for i := 0; i < 60; i++ {
+		closes = append(closes, 128+0.01*float64(i%2))
+	}
+	base := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	bars := make([]models.Bar, len(closes))
+	for i, c := range closes {
+		bars[i] = models.Bar{
+			Ts:   base.AddDate(0, 0, i).Format("2006-01-02") + "T00:00:00.000000000+00:00",
+			Open: c, High: c, Low: c, Close: c, Volume: 1000,
+		}
+	}
+	deps := &EngineDeps{Pool: p, Market: &quoteMarket{bars: bars}, Runtime: rules.DefaultRuntime()}
+	if n, err := RefreshWatched(deps, time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC)); err != nil || n != 1 {
+		t.Fatalf("refreshed %d, %v", n, err)
+	}
+	var state string
+	if err := p.QueryRow("SELECT state FROM watchlist WHERE symbol = 'STEADY.NS'").Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	if state != "turning" {
+		t.Fatalf("a steady watched name is %q, want turning", state)
+	}
 }
 
 func TestAFailedWatchFetchWaitsForTheNextDay(t *testing.T) {

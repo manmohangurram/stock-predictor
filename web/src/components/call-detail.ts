@@ -3,7 +3,16 @@
  * card, the raw bodies a click away. Kept as pure functions — the view decides where it goes.
  */
 import type { CallRow, ScheduledPrompt } from "../api";
-import { day, dayTime, escapeHtml, humanLabel, money, titleCase, units } from "../format";
+import {
+  day,
+  dayTime,
+  escapeHtml,
+  humanLabel,
+  money,
+  prettyName,
+  titleCase,
+  units,
+} from "../format";
 import { renderMarkdown } from "../markdown";
 import { actionStamp, stamp } from "./stamp";
 import {
@@ -46,7 +55,7 @@ function decisionCard(reply: string, when: string, names: Record<string, string>
         ].join("");
         return `<div class="docket-move">
           ${actionStamp(m.action)}
-          <span class="docket-sym">${escapeHtml(names[m.symbol] || m.symbol)}</span>
+          <span class="docket-sym">${escapeHtml(prettyName(names[m.symbol]) || m.symbol)}</span>
           <span class="docket-figs">${figs}</span>
         </div>`;
       })
@@ -290,7 +299,7 @@ function parsedTable(
     .map(
       (l) => `<tr>
         <td>${l.action ? actionStamp(l.action) : "—"}</td>
-        <td>${escapeHtml(names[l.symbol] || l.symbol || fallback || "—")}</td>
+        <td>${escapeHtml(prettyName(names[l.symbol]) || l.symbol || prettyName(fallback) || "—")}</td>
         <td class="r num">${l.amount !== null ? money(l.amount) : l.qty !== null ? units(l.qty) : "—"}</td>
         <td class="r num">${l.price !== null ? money(l.price) : "—"}</td>
         <td class="r num hide-compact">${l.stop !== null ? money(l.stop) : "—"}</td>
