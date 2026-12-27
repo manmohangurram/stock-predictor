@@ -10,6 +10,23 @@ import (
 	"stock-predictor/internal/watchlist"
 )
 
+func TestABareWatchRowQuotesTheInstrumentsOwnSymbol(t *testing.T) {
+	p := pool(t)
+	now := time.Date(2026, 12, 4, 5, 0, 0, 0, time.UTC)
+	mustExec(t, p, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+		VALUES (?, 'SPICEJET.BSE', 'stock', 'SpiceJet', 'INR', 0)`, ids.New())
+	mustExec(t, p, `INSERT INTO watchlist (id, symbol, name, class, added_by, added_at, lease_until, state, tape)
+		VALUES (?, 'SPICEJET', 'SpiceJet', 'stock', 'user', ?, ?, 'turning', ?)`,
+		ids.New(), tstamp.From(now), tstamp.From(now.Add(watchlist.Lease)), `[100,101,102,110]`)
+	picks, err := watchPicks(p, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(picks) != 1 || picks[0].Symbol != "SPICEJET.BSE" {
+		t.Fatalf("picks = %+v", picks)
+	}
+}
+
 func TestWatchPicksKeepsOnlyTurningNames(t *testing.T) {
 	p := pool(t)
 	now := time.Date(2026, 12, 4, 5, 0, 0, 0, time.UTC)

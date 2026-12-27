@@ -205,8 +205,12 @@ type HeadlineRow struct {
 }
 
 type BarPoint struct {
-	Ts    string  `json:"ts"`
-	Close float64 `json:"close"`
+	Ts     string  `json:"ts"`
+	Open   float64 `json:"open"`
+	High   float64 `json:"high"`
+	Low    float64 `json:"low"`
+	Close  float64 `json:"close"`
+	Volume int64   `json:"volume"`
 }
 
 type CheckRow struct {
@@ -454,7 +458,9 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 		start = 0
 	}
 	for _, b := range bars[start:] {
-		out.Bars = append(out.Bars, BarPoint{Ts: b.Ts, Close: b.Close})
+		out.Bars = append(out.Bars, BarPoint{
+			Ts: b.Ts, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume,
+		})
 	}
 	tradeRows, err := trades.History(st.Pool, &inst.ID, nil, 200)
 	if err != nil {

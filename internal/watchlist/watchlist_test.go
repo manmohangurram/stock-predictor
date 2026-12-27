@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"stock-predictor/internal/db"
+	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ids"
+	"stock-predictor/internal/models"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -206,6 +208,26 @@ func TestRemoveForgetsTheRowAndLeavesThePriceCache(t *testing.T) {
 	}
 }
 
+func TestABareTickerResolvesToTheInstrumentThatExists(t *testing.T) {
+	pool := setup(t)
+	now := time.Now().UTC()
+	addInstrument(t, pool, "SPICEJET.BSE", "SpiceJet", false, false)
+	row, err := Add(pool, Input{Symbol: "spicejet", Name: "SpiceJet"}, "user", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Symbol != "SPICEJET.BSE" {
+		t.Fatalf("stored %q, want the instrument that exists", row.Symbol)
+	}
+	var n int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM instruments WHERE symbol LIKE 'SPICEJET%'").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("a shadow instrument was created: %d rows", n)
+	}
+}
+
 // The watchlist row outlives the instrument it was added with, so the page it still offers has to
 // get the row back rather than answer "no instrument".
 func TestAWatchRowGivesANameItsInstrumentBack(t *testing.T) {
@@ -238,5 +260,65 @@ func TestAWatchRowGivesANameItsInstrumentBack(t *testing.T) {
 	}
 	if err := EnsureInstrument(pool, "NOTWATCHED"); err != nil {
 		t.Fatal("a name nobody watches is not an error")
+	}
+}
+
+func TestTheLeaseSaysExpiredOnlyAfterItEnds(t *testing.T) {
+	now := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	if got := leaseLabel(tstamp.From(now.Add(12*time.Hour)), now); got != "12h" {
+		t.Fatalf("twelve hours left shows %q", got)
+	}
+	if got := leaseLabel(tstamp.From(now.Add(-time.Minute)), now); got != "expired" {
+		t.Fatalf("past the lease shows %q", got)
+	}
+	if got := leaseLabel(tstamp.From(now.Add(5*24*time.Hour)), now); got != "5d" {
+		t.Fatalf("five days left shows %q", got)
+	}
+}
+
+func TestAnExpiredWatchRowIsRemovedOnRead(t *testing.T) {
+	pool := setup(t)
+	now := time.Now().UTC()
+	if _, err := Add(pool, Input{Symbol: "OLD.NS"}, "user", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.For(pool).Watchlist.SetLease("OLD.NS", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rows, total, err := Page(pool, now, 0, 25, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 || len(rows) != 0 {
+		t.Fatalf("an expired row still shows: %d rows of %d", len(rows), total)
+	}
+	var n int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM watchlist").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("an expired row was not removed")
+	}
+	if _, err := Add(pool, Input{Symbol: "OLD.NS"}, "user", now); err != nil {
+		t.Fatalf("adding the name again after expiry: %v", err)
+	}
+}
+
+func TestFoldedHistoryReachesAYear(t *testing.T) {
+	daily := make([]models.Bar, models.DailyFloor)
+	for i := range daily {
+		daily[i] = models.Bar{Close: 100}
+	}
+	buckets := make([]models.Bucket, models.BucketKeep)
+	for i := range buckets {
+		buckets[i] = models.Bucket{Sessions: models.BucketSessions, Mean: 100}
+	}
+	closes := closesFrom(daily, buckets)
+	want := models.DailyFloor + models.BucketKeep*models.BucketSessions
+	if len(closes) != want {
+		t.Fatalf("folded series has %d closes, want %d", len(closes), want)
+	}
+	if len(closes) < 252 {
+		t.Fatalf("folded series is only %d closes — short of the year the screen needs", len(closes))
 	}
 }

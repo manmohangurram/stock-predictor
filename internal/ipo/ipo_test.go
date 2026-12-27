@@ -312,6 +312,35 @@ func TestANotAllottedIssueIsWatchedOnce(t *testing.T) {
 	if n := watchRows(t, pool); n != 1 {
 		t.Fatalf("want one watch row, got %d", n)
 	}
+	if n := iposCount(t, pool); n != 0 {
+		t.Fatalf("a not-allotted issue stayed in the tracker")
+	}
+}
+
+func TestANotAllottedClickAfterListingLeavesTheTracker(t *testing.T) {
+	pool := pool(t)
+	now := time.Now().UTC()
+	in := sample("Matangi Rubber Limited")
+	in.ListsAt = date(-1)
+	row, err := Save(pool, "", in, now)
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if _, _, err := SettleDue(pool, now); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if _, err := Mark(pool, row.Name, "not_allotted", 0, now); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	if _, _, err := SettleDue(pool, now); err != nil {
+		t.Fatalf("second settle: %v", err)
+	}
+	if n := watchRows(t, pool); n != 1 {
+		t.Fatalf("want one watch row, got %d", n)
+	}
+	if n := iposCount(t, pool); n != 0 {
+		t.Fatalf("a not-allotted issue stayed in the tracker")
+	}
 }
 
 func TestAnAllottedIssueIsLeftAlone(t *testing.T) {
@@ -338,8 +367,8 @@ func TestAnAllottedIssueIsLeftAlone(t *testing.T) {
 	if n := watchRows(t, pool); n != 0 {
 		t.Fatalf("an allotted issue wrote %d watch rows", n)
 	}
-	if n := iposCount(t, pool); n != 1 {
-		t.Fatalf("an allotted issue left the tracker")
+	if n := iposCount(t, pool); n != 0 {
+		t.Fatalf("an allotted issue stayed in the tracker")
 	}
 }
 

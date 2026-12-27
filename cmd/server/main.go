@@ -227,7 +227,7 @@ func run(debug bool) error {
 		rt := deps.Runtime
 		client, _ := httpx.ClientWith(&rt, 20, "Mozilla/5.0 stock-predictor")
 		if client != nil {
-			if scan, err := fundscan.Run(pool, &rt, client, time.Now().UTC()); err == nil && scan.Examined > 0 {
+			if scan, err := fundscan.Run(pool, client, time.Now().UTC()); err == nil && scan.Examined > 0 {
 				fmt.Printf("fund scan: %+v\n", scan)
 			}
 		}
@@ -430,8 +430,8 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			}
 			rt := deps.Runtime
 			if client, err := httpx.ClientWith(&rt, 20, "Mozilla/5.0 stock-predictor"); err == nil {
-				if fs, err := fundscan.Run(pool, &rt, client, time.Now().UTC()); err == nil && fs.Examined > 0 {
-					slog.Info("fund scan", "examined", fs.Examined, "proposed", fs.Proposed)
+				if fs, err := fundscan.Run(pool, client, time.Now().UTC()); err == nil && fs.Examined > 0 {
+					slog.Info("fund scan", "examined", fs.Examined, "ranked", fs.Ranked)
 				}
 			}
 			if _, _, err := engine.PlanFunds(deps, time.Now().UTC(), nil); err != nil {

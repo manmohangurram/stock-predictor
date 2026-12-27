@@ -54,6 +54,14 @@ func (w *Watchlist) MarkRefreshed(symbol string, at time.Time) error {
 	return err
 }
 
+func (w *Watchlist) DeleteExpired(at string) (int64, error) {
+	res, err := w.db.Exec("DELETE FROM watchlist WHERE lease_until < ?", at)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // Note is the read's reason for a watched name; the bool is false when it has none.
 func (w *Watchlist) Note(symbol string) (string, bool, error) {
 	var note sql.NullString

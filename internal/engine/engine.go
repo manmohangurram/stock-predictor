@@ -195,6 +195,9 @@ func RefreshWatched(deps *EngineDeps, now time.Time) (int, error) {
 		return 0, nil
 	}
 	repos := repo.For(deps.Pool)
+	if _, err := repos.Watchlist.DeleteExpired(tstamp.From(now)); err != nil {
+		return 0, err
+	}
 	symbols, err := repos.Watchlist.Stale(now.Add(-24 * time.Hour))
 	if err != nil {
 		return 0, err
@@ -226,7 +229,11 @@ func refreshWatchedSymbol(deps *EngineDeps, repos *repo.Repos, symbol string, no
 	if err := repos.Bars.Upsert(id, bars); err != nil {
 		return false
 	}
-	return watchlist.RefreshMetrics(deps.Pool, symbol, now) == nil
+	closes := make([]float64, len(bars))
+	for i, b := range bars {
+		closes[i] = b.Close
+	}
+	return watchlist.SetMetrics(deps.Pool, symbol, watchlist.MeasureMetrics(closes), now) == nil
 }
 
 // The morning search walks the book and the watch room: a watched name is an inactive instrument
@@ -688,10 +695,10 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			"plan_rationale": plan.Rationale,
 			"plan":           true,
 			"scope":          scope.PurseName(),
-			"amount":         m.Amount,
+			"amount":         round3p(m.Amount),
 			"entry_basis":    m.Basis(),
 			"reference":      m.Reference,
-			"quote":          quotes[m.Symbol].Price,
+			"quote":          round3(quotes[m.Symbol].Price),
 			"quote_atr":      quotes[m.Symbol].ATR,
 			"quote_at":       tstamp.From(now),
 		})
@@ -706,7 +713,8 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			moveMode = models.ModeTrade
 		}
 		id, err := repos.Signals.InsertPlanLeg(repo.PlanLeg{
-			Action: string(m.Action), Qty: m.Qty, Entry: m.Price, Stop: m.Stop, Target: m.Target,
+			Action: string(m.Action), Qty: round3p(m.Qty), Entry: round3p(m.Price),
+			Stop: round3p(m.Stop), Target: round3p(m.Target),
 			ValidUntil: validUntil, ReasonJSON: reasonJSON, CreatedAt: now,
 			Confidence: m.ConfidenceWord(), Mode: string(moveMode), PlanID: planID,
 			Conversation: &conversation, Symbol: m.Symbol,
@@ -1384,11 +1392,14 @@ func pollInstrument(deps *EngineDeps, instrument models.Instrument, now time.Tim
 	}
 	if dsKey == nil {
 		broken, _ := unreadableKey(deps.Pool, "deepseek_key")
-		note := instrument.Symbol + ": no DeepSeek key — rules only"
+		note := instrument.Symbol + ": no DeepSeek key — no decision"
 		if broken {
 			note = instrument.Symbol + ": the stored key cannot be opened with the current SECRET_KEY — re-enter it in Settings"
 		}
 		report.Notes = append(report.Notes, note)
+		if candidate.Action != models.ActionSell {
+			return nil
+		}
 		valid := tstamp.From(now.Add(18 * time.Hour))
 		r := resolved{
 			action: candidate.Action, entry: candidate.Entry, stop: candidate.Stop,
@@ -1637,6 +1648,9 @@ func resolve(candidate models.Candidate, outcome llm.Outcome, now time.Time) (re
 	switch outcome.Kind {
 	case llm.OutcomeRules:
 		c := outcome.Candidate
+		if c.Action != models.ActionSell {
+			return resolved{}, false
+		}
 		return resolved{
 			action: c.Action, entry: c.Entry, stop: c.Stop, target: c.Target,
 			validUntil: &validUntil, qty: c.Qty, reasons: c.Reasons,
@@ -1654,6 +1668,9 @@ func resolve(candidate models.Candidate, outcome llm.Outcome, now time.Time) (re
 	case llm.OutcomeRejected:
 		if outcome.Error != nil && outcome.Error.Kind == validate.KindInsufficientCash {
 			return fromProposal(candidate, outcome.Proposal, validUntil), true
+		}
+		if candidate.Action == models.ActionBuy {
+			return resolved{}, false
 		}
 		return resolved{
 			action: candidate.Action, entry: candidate.Entry, stop: candidate.Stop,
@@ -1770,6 +1787,16 @@ func reuseModelSignal(repos *repo.Repos, instrumentID string, price, atr float64
 		return err == nil, err
 	}
 	return false, nil
+}
+
+func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+func round3p(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	r := round3(*v)
+	return &r
 }
 
 func stopRound(v *float64) *int64 {
@@ -2238,6 +2265,7 @@ func watchPicks(pool *sql.DB, now time.Time) ([]benchmark.Pick, error) {
 	if err != nil {
 		return nil, err
 	}
+	repos := repo.For(pool)
 	out := []benchmark.Pick{}
 	for _, r := range rows {
 		if r.State != "turning" || len(r.Tape) < 2 {
@@ -2247,8 +2275,12 @@ func watchPicks(pool *sql.DB, now time.Time) ([]benchmark.Pick, error) {
 		if len(r.Tape) >= 6 {
 			ret5 = r.Tape[len(r.Tape)-1]/r.Tape[len(r.Tape)-6] - 1
 		}
+		symbol := r.Symbol
+		if resolved, rerr := repos.Instruments.Symbol(r.Symbol); rerr == nil {
+			symbol = resolved
+		}
 		out = append(out, benchmark.Pick{
-			Symbol: r.Symbol, Name: r.Name, Close: r.Tape[len(r.Tape)-1], Ret5: ret5,
+			Symbol: symbol, Name: r.Name, Close: r.Tape[len(r.Tape)-1], Ret5: ret5,
 			Slice: "watching",
 		})
 	}

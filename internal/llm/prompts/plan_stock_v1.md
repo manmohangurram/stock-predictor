@@ -77,7 +77,9 @@ rather than supply one. Judge the business on these; the chart only says what th
 
 Two offers. The first group moved over the last five sessions — it is where a chase would come from.
 The second is barely moving: above its 50-day and within a few percent of its 200-day. A steady name
-that clears every rule below is a candidate in a way an extended one is not. The list is evidence,
+that clears every rule below is a candidate in a way an extended one is not. A third group headed
+**Watching** is the names you asked to follow instead of holding: they fell and have turned. A buy
+may choose one of them even though it is not held, at the quote on its line. The list is evidence,
 not instruction.
 
 {{candidates}}
