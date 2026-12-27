@@ -10,7 +10,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { Archive, ChevronRight } from "lucide-vue-next";
 import { api, type ArchivedInstrument } from "../api";
-import { histDate, money } from "../format";
+import { histDate, money, prettyName } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 
 const router = useRouter();
@@ -140,12 +140,12 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                         :key="r.id"
                         tabindex="0"
                         role="link"
-                        :aria-label="`${r.name}, archived — open its record`"
+                        :aria-label="`${prettyName(r.name)}, archived — open its record`"
                         @click="visit(r.symbol)"
                         @keydown.enter="visit(r.symbol)"
                     >
                         <td class="hold">
-                            <b>{{ r.name || r.symbol }}</b><span
+                            <b>{{ prettyName(r.name) || r.symbol }}</b><span
                                 v-if="r.name && r.name !== r.symbol"
                                 class="sym"
                                 >{{ r.symbol }}</span
@@ -183,12 +183,12 @@ const visit = (symbol: string): void => void router.push(`/i/${encodeURIComponen
                     class="arch-row"
                     tabindex="0"
                     role="link"
-                    :aria-label="`${r.name}, archived — open its record`"
+                    :aria-label="`${prettyName(r.name)}, archived — open its record`"
                     @click="visit(r.symbol)"
                     @keydown.enter="visit(r.symbol)"
                 >
                     <div>
-                        <div class="nm">{{ r.name }}</div>
+                        <div class="nm">{{ prettyName(r.name) }}</div>
                         <div class="sy">
                             {{ r.symbol }} · {{ r.fills }} {{ r.fills === 1 ? "fill" : "fills" }} ·
                             {{ phoneTail(r) }}

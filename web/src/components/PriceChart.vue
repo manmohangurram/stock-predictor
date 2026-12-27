@@ -2,7 +2,7 @@
 /** Price with real axes, candles or a line, volume under it, and a card that reads the bar under the pointer. */
 import { computed, ref } from "vue";
 import type { Analysis, BarPoint } from "../api";
-import { day, dayTime, money } from "../format";
+import { day, dayTime, money, prettyName } from "../format";
 import { LineChart } from "lucide-vue-next";
 import AppEmpty from "./ui/AppEmpty.vue";
 
@@ -289,7 +289,7 @@ const refs = computed(() => {
             <svg
                 :viewBox="`0 0 ${w} ${h}`"
                 role="img"
-                :aria-label="`${a.instrument.name}, ${candleSeries ? 'candlestick' : 'close'} chart, last ${geo.closes.length} sessions`"
+                :aria-label="`${prettyName(a.instrument.name)}, ${candleSeries ? 'candlestick' : 'close'} chart, last ${geo.closes.length} sessions`"
                 @pointermove="onMove"
                 @pointerdown="onMove"
                 @pointerleave="hoverIndex = null"

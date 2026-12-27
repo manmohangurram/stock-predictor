@@ -6,7 +6,7 @@
  */
 import { computed, onMounted, ref } from "vue";
 import { api, type Mode, type SignalRow } from "../api";
-import { dayTime, floorUnits, money, units } from "../format";
+import { dayTime, fieldNum, floorUnits, money, prettyName, units } from "../format";
 import { renderConfidence } from "../components/confidence";
 import { debitOf, legValue, rewardRisk } from "../lib/decision";
 import { livePrice } from "../lib/live";
@@ -28,7 +28,7 @@ const isFund = computed(
 );
 const title = computed(() =>
     !props.plan
-        ? `${first.value.name || first.value.symbol} · 1 move`
+        ? `${prettyName(first.value.name) || first.value.symbol} · 1 move`
         : isFund.value
           ? "Fund plan"
           : props.mode === "trade"
@@ -70,8 +70,8 @@ function open(kind: "approve" | "reject"): void {
             props.legs.map((l) => [
                 l.id,
                 {
-                    qty: String(isFund.value ? (l.amount ?? "") : (l.qty ?? "")),
-                    price: String(live.value[l.symbol] ?? l.entry ?? ""),
+                    qty: isFund.value ? fieldNum(l.amount) : fieldNum(l.qty),
+                    price: fieldNum(live.value[l.symbol] ?? l.entry),
                 },
             ]),
         );
@@ -209,7 +209,7 @@ const posted = computed(() => {
                 <div class="legbody">
                     <div class="legtop">
                         <RouterLink class="sym-link" :to="`/i/${encodeURIComponent(l.symbol)}`"
-                            ><b>{{ l.name || l.symbol }}</b></RouterLink
+                            ><b>{{ prettyName(l.name) || l.symbol }}</b></RouterLink
                         >
                         <span v-if="l.symbol !== l.name" class="sym">{{ l.symbol }}</span>
                         <span class="qty num">{{ legQty(l) }}</span>

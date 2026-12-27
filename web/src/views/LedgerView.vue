@@ -15,7 +15,7 @@ import {
     type Trade,
     type WatchRow,
 } from "../api";
-import { clock, histDate, money, units } from "../format";
+import { clock, histDate, money, prettyName, units } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 import AppPager from "../components/ui/AppPager.vue";
 import IpoPanel from "../components/IpoPanel.vue";
@@ -517,7 +517,9 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                                     <span class="pill" :class="t.side === 'buy' ? 'p-b' : 'p-s'">{{
                                         t.side.toUpperCase()
                                     }}</span>
-                                    <span class="fill-name">{{ t.name || t.symbol }}</span>
+                                    <span class="fill-name">{{
+                                        prettyName(t.name) || t.symbol
+                                    }}</span>
                                     <span v-if="t.name && t.name !== t.symbol" class="sym">{{
                                         t.symbol
                                     }}</span>
@@ -569,7 +571,7 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                     >
                         <div class="bk-who">
                             <div class="bk-name">
-                                <span class="bk-title">{{ p.name || p.symbol }}</span>
+                                <span class="bk-title">{{ prettyName(p.name) || p.symbol }}</span>
                                 <span class="tag" :class="{ fund: p.class !== 'stock' }">{{
                                     p.class === "stock" ? "STOCK" : "FUND"
                                 }}</span>
@@ -692,7 +694,7 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                                     class="wrow"
                                     tabindex="0"
                                     role="link"
-                                    :aria-label="`${r.name}, open the stock page`"
+                                    :aria-label="`${prettyName(r.name)}, open the stock page`"
                                     @click="openWatch(r)"
                                     @keydown.enter="openWatch(r)"
                                     @keydown.space.prevent="openWatch(r)"
@@ -700,7 +702,9 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                                     <td class="nm">
                                         <div class="nm-line">
                                             <div class="nm-id">
-                                                <span class="nm-name">{{ r.name }}</span>
+                                                <span class="nm-name">{{
+                                                    prettyName(r.name)
+                                                }}</span>
                                                 <span class="tk"
                                                     >{{ shortSymbol(r.symbol)
                                                     }}<template v-if="r.sessions !== null">
@@ -744,7 +748,7 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                                         <button
                                             class="del"
                                             type="button"
-                                            :aria-label="`Remove ${r.name} from watching`"
+                                            :aria-label="`Remove ${prettyName(r.name)} from watching`"
                                             @click.stop="removeWatch(r)"
                                         >
                                             <Trash2

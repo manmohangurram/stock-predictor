@@ -9,6 +9,115 @@ export const units = (n: number): string =>
     ? String(n)
     : new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 }).format(n);
 
+/** Rounded to three decimals: a NAV, an amount or a quantity is read and typed at that precision. */
+export const round3 = (n: number): number => Math.round((n + Number.EPSILON) * 1000) / 1000;
+
+/** A prefilled number field: at most three decimals, never a long float. */
+export const fieldNum = (n: number | null | undefined): string =>
+  n === null || n === undefined ? "" : String(round3(n));
+
+const KEEP_UPPER = new Set([
+  "HDFC",
+  "ICICI",
+  "SBI",
+  "SBIN",
+  "TCS",
+  "ITC",
+  "LIC",
+  "PNB",
+  "BSE",
+  "NSE",
+  "AMFI",
+  "SEBI",
+  "RBI",
+  "ETF",
+  "IPO",
+  "REIT",
+  "INVIT",
+  "NBFC",
+  "AMC",
+  "UTI",
+  "IDFC",
+  "REC",
+  "PFC",
+  "SAIL",
+  "NTPC",
+  "ONGC",
+  "BPCL",
+  "HPCL",
+  "IOC",
+  "GAIL",
+  "NHPC",
+  "SJVN",
+  "IRCTC",
+  "IRFC",
+  "RVNL",
+  "BEML",
+  "BEL",
+  "BHEL",
+  "HAL",
+  "DLF",
+  "MMTC",
+  "MRPL",
+  "CESC",
+  "TVS",
+  "ABB",
+  "HUL",
+  "PSU",
+  "FMCG",
+  "SME",
+  "SIP",
+  "NFO",
+  "ELSS",
+  "JSW",
+  "IIFL",
+  "GMR",
+  "GVK",
+  "NCC",
+  "NMDC",
+  "PTC",
+  "UCO",
+  "IOB",
+  "LTIM",
+  "LTTS",
+]);
+
+const LOWER_WORDS = new Set(["of", "and", "the", "for", "in", "on", "at", "to", "a", "an"]);
+
+function titleWord(word: string, first: boolean): string {
+  const lead = word.match(/^[^A-Za-z]*/)?.[0] ?? "";
+  const tail = word.match(/[^A-Za-z]*$/)?.[0] ?? "";
+  const core = word.slice(lead.length, word.length - tail.length);
+  if (!core) return word;
+  const upper = core.toUpperCase();
+  if (/[0-9&]/.test(core) || KEEP_UPPER.has(upper)) return lead + upper + tail;
+  const lower = core.toLowerCase();
+  if (!first && LOWER_WORDS.has(lower)) return lead + lower + tail;
+  return lead + lower.charAt(0).toUpperCase() + lower.slice(1) + tail;
+}
+
+/**
+ * A company or fund name in title case. A name that already has lower-case letters is left alone;
+ * an all-caps one (AMFI, NSE feeds, a model's symbol fallback) is title-cased with its acronyms kept.
+ */
+export const prettyName = (raw: string | null | undefined): string => {
+  const name = (raw ?? "").trim();
+  if (!name || /[a-z]/.test(name) || !/[A-Z]/.test(name)) return name;
+  let first = true;
+  return name
+    .split(/(\s+)/)
+    .map((chunk) => {
+      if (!chunk || /^\s+$/.test(chunk)) return chunk;
+      const out = chunk
+        .split("-")
+        .map((part, i) => titleWord(part, first && i === 0))
+        .join("-");
+      first = false;
+      return out;
+    })
+    .join("");
+};
+
 export const clock = (iso: string | null): string => {
   if (!iso) return "—";
   const d = new Date(iso);

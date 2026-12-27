@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { Newspaper, Search } from "lucide-vue-next";
 import { api, type Hit, type NewsLink, type NewsRow } from "../api";
-import { clock } from "../format";
+import { clock, prettyName } from "../format";
 import AppEmpty from "../components/ui/AppEmpty.vue";
 
 type Filter = "all" | "book" | "watching";
@@ -217,7 +217,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
                                 <p class="lhead">Linked</p>
                                 <div v-for="l in r.links" :key="l.symbol" class="lrow">
                                     <span
-                                        ><b>{{ l.name }}</b
+                                        ><b>{{ prettyName(l.name) }}</b
                                         ><em
                                             >{{ bare(l.symbol)
                                             }}<template v-if="l.in_book">
@@ -256,7 +256,7 @@ onBeforeUnmount(() => window.clearInterval(timer));
                                     @click="addLink(r, h)"
                                 >
                                     <span
-                                        ><b>{{ h.name }}</b
+                                        ><b>{{ prettyName(h.name) }}</b
                                         ><em>{{ bare(h.code) }}</em></span
                                     >
                                     <span class="lplus">Add</span>

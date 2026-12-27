@@ -8,6 +8,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Search } from "lucide-vue-next";
 import { useRouter } from "vue-router";
 import { api, type Hit, type IpoHit } from "../api";
+import { prettyName } from "../format";
 
 type Option =
     | { kind: "instrument"; hit: Hit }
@@ -248,19 +249,19 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                             @click="choose(o)"
                         >
                             <template v-if="o.kind === 'instrument'">
-                                <b>{{ o.hit.name }}</b>
+                                <b>{{ prettyName(o.hit.name) }}</b>
                                 <span class="meta">{{ o.hit.code }}</span>
                                 <span class="state" :class="{ on: watched.has(o.hit.code) }">{{
                                     watchLabel(o.hit)
                                 }}</span>
                             </template>
                             <template v-else-if="o.kind === 'issue'">
-                                <b>{{ o.hit.name }}</b>
+                                <b>{{ prettyName(o.hit.name) }}</b>
                                 <span class="meta">{{ o.hit.symbol }}</span>
                                 <span class="state on">{{ o.hit.board || "issue" }}</span>
                             </template>
                             <template v-else>
-                                <b>Add “{{ o.name }}” as an issue</b>
+                                <b>Add “{{ prettyName(o.name) }}” as an issue</b>
                                 <span class="meta">not in NSE’s list</span>
                             </template>
                         </div>

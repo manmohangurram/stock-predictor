@@ -13,7 +13,7 @@ import {
     type IpoOutcome,
     type IpoRow,
 } from "../api";
-import { money } from "../format";
+import { money, prettyName } from "../format";
 import AppDateField from "./ui/AppDateField.vue";
 
 const props = defineProps<{ row: IpoRow | null; prefill: IpoHit | null }>();
@@ -232,7 +232,7 @@ onMounted(() => {
         <form class="ipodlg-form" @submit.prevent="save">
             <header class="ipodlg-head">
                 <div>
-                    <h2>{{ editing ? row?.name : "Add an issue" }}</h2>
+                    <h2>{{ editing ? prettyName(row?.name) : "Add an issue" }}</h2>
                     <p>
                         {{
                             editing

@@ -5,7 +5,7 @@
  */
 import { computed, onMounted, ref, watch } from "vue";
 import { api, type IpoHit, type IpoRow } from "../api";
-import { day, money } from "../format";
+import { day, money, prettyName } from "../format";
 import IpoDialog from "./IpoDialog.vue";
 
 const props = defineProps<{ add?: string | null; manual?: string | null }>();
@@ -213,13 +213,13 @@ defineExpose({ sync });
                         class="wrow"
                         tabindex="0"
                         role="button"
-                        :aria-label="`${r.name}, open the issue`"
+                        :aria-label="`${prettyName(r.name)}, open the issue`"
                         @click="edit(r)"
                         @keydown.enter="edit(r)"
                         @keydown.space.prevent="edit(r)"
                     >
                         <td class="nm">
-                            <span class="nm-name">{{ r.name }}</span>
+                            <span class="nm-name">{{ prettyName(r.name) }}</span>
                             <span class="tk">{{ r.symbol ?? "—" }}</span>
                         </td>
                         <td class="num c-band">{{ band(r) }}</td>
