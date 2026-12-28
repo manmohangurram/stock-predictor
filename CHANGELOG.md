@@ -1,3 +1,23 @@
+## v1.10.1
+
+Freshly listed IPOs are tracked from their first bar, priced every minute and offered to the short-term plan on a ten-rupee move; removing or editing a sell keeps a fund's cost basis and purse.
+
+### Added
+
+- **Freshly listed IPOs.** `internal/listing` discovers recently closed NSE issues whose first daily bar is inside a seven-day window, keeps them in `fresh_listings` (`0043_fresh_listings.sql`), and prices them from the one-minute tape on every minute tick. A rise of at least ₹10 since the app last looked triggers the short-term plan out of its slot, with the IPO band and tape in `plan_trade_v1`. `GET /api/fresh-listings` backs a **Freshly listed** panel on the Watching tab — name, days since listing, live price, change and IPO band — refreshed every 60 seconds.
+- **Recently closed issues stay in the NSE cache.** `NSEIssues.ReplaceAll` keeps issues closed within 21 days so their listing day can still be found, and `ClosedSince` feeds discovery.
+
+### Fixed
+
+- **Removing or editing a sell moved a fund's average cost.** Sell fills no longer recompute the position's cost basis, and the cash adjustment is posted to the instrument's own bucket (`mf` for a fund) instead of the stock purse.
+- **A fresh listing was swept as an unused glance.** `SweepUnusedGlances` now keeps instruments named in `fresh_listings`, so the listing keeps its instrument and bars and can store a signal.
+- **Off-hours polling used the market-hours interval.** The loop uses `off_hours_secs` outside the session and `poll_secs` inside it for both the wait and the full-cycle gate.
+- **A fresh listing that was also on the day's gainers list was offered twice** — the normal candidate loop now skips fresh-triggered symbols and keeps their one-minute quote.
+- **A forced plan inside a live slot did not record the slot**, and a held or pending fresh listing forced a paid plan; both are fixed.
+- **One failed fresh-listings request blanked the Watching page**; the table now keeps its last rows.
+
+---
+
 ## v1.10.0
 
 Suggestions come only from the model, the watch room works end to end, names read in one case and money fields in three decimals, and listing-day issues settle cleanly.
