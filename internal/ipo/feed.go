@@ -54,8 +54,19 @@ type nseIssue struct {
 	Status      string `json:"status"`
 }
 
-// Sync replaces the cache with today's list. A failure rolls it back, so the cache never half-lists
-// the exchange.
+type pastIssue struct {
+	CompanyName  string `json:"company"`
+	Symbol       string `json:"symbol"`
+	IssuePrice   string `json:"priceRange"`
+	IssueStart   string `json:"ipoStartDate"`
+	IssueEnd     string `json:"ipoEndDate"`
+	SecurityType string `json:"securityType"`
+	ListingDate  string `json:"listingDate"`
+}
+
+// Sync replaces the cache with today's list, plus recent past issues so a listing day can be found
+// after NSE drops the issue from its current list. A failure rolls it back, so the cache never
+// half-lists the exchange.
 func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 	client, err := httpx.ClientWith(rt, 25, userAgent)
 	if err != nil {
@@ -69,7 +80,11 @@ func Sync(pool *sql.DB, rt *rules.Runtime, now time.Time) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	merged := mergeIssues(upcoming, current)
+	past, err := fetchPast(client)
+	if err != nil {
+		return 0, err
+	}
+	merged := mergeIssues(past, upcoming, current)
 	if len(merged) == 0 {
 		return 0, fmt.Errorf("NSE answered with no issues — the list is left as it was")
 	}
@@ -199,6 +214,38 @@ func fetchList(client *http.Client, path string) ([]nseIssue, error) {
 	return issues, nil
 }
 
+func fetchPast(client *http.Client) ([]nseIssue, error) {
+	body, err := get(client, "/api/past-issues?category=ipo&type=ipo")
+	if err != nil {
+		return nil, err
+	}
+	return parsePastIssues(body)
+}
+
+func parsePastIssues(body []byte) ([]nseIssue, error) {
+	var raw []pastIssue
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("NSE's past issue list did not parse: %w", err)
+	}
+	out := make([]nseIssue, 0, len(raw))
+	for _, p := range raw {
+		status := "Past"
+		if parseDay(p.ListingDate) != "" {
+			status = "Listed"
+		}
+		out = append(out, nseIssue{
+			CompanyName: strings.TrimSpace(p.CompanyName),
+			Symbol:      strings.TrimSpace(p.Symbol),
+			IssuePrice:  strings.TrimSpace(p.IssuePrice),
+			IssueStart:  p.IssueStart,
+			IssueEnd:    p.IssueEnd,
+			Series:      p.SecurityType,
+			Status:      status,
+		})
+	}
+	return out, nil
+}
+
 func get(client *http.Client, path string) ([]byte, error) {
 	req, err := http.NewRequest(http.MethodGet, "https://www.nseindia.com"+path, nil)
 	if err != nil {
@@ -221,8 +268,8 @@ func get(client *http.Client, path string) ([]byte, error) {
 	return body, nil
 }
 
-// Both lists in one, the current list winning.
-func mergeIssues(upcoming, current []nseIssue) []nseIssue {
+// Every list in one, later lists winning.
+func mergeIssues(lists ...[]nseIssue) []nseIssue {
 	bySymbol := map[string]nseIssue{}
 	order := []string{}
 	add := func(list []nseIssue) {
@@ -237,8 +284,9 @@ func mergeIssues(upcoming, current []nseIssue) []nseIssue {
 			bySymbol[symbol] = issue
 		}
 	}
-	add(upcoming)
-	add(current)
+	for _, list := range lists {
+		add(list)
+	}
 	out := make([]nseIssue, 0, len(order))
 	for _, symbol := range order {
 		out = append(out, bySymbol[symbol])

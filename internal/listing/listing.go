@@ -56,7 +56,7 @@ type Result struct {
 // MoveStep above the price the app last looked at. It discovers new listings when the window is due.
 func Sync(pool *sql.DB, m Market, now time.Time) (Result, error) {
 	result := Result{}
-	if m == nil || !schedule.InStockWindow(now) {
+	if m == nil {
 		return result, nil
 	}
 	repos := repo.For(pool)
@@ -73,6 +73,9 @@ func Sync(pool *sql.DB, m Market, now time.Time) (Result, error) {
 		if err := repos.Settings.Put(discoverKey, tstamp.From(now), now); err != nil {
 			return result, err
 		}
+	}
+	if !schedule.InStockWindow(now) {
+		return result, nil
 	}
 	stored, err := repos.FreshListings.All()
 	if err != nil {

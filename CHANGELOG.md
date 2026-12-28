@@ -1,3 +1,13 @@
+## v1.10.4
+
+Freshly listed IPOs whose issue closed before the app's first cache pull are discovered again, including after market hours.
+
+### Fixed
+
+- **Fresh listings missed IPOs that had already closed.** `ipo.Sync` now also reads NSE's past-issue list, so a listing day can still be found after the issue leaves NSE's current list. `listing.Sync` discovers listings outside the session too; pricing still waits for market hours.
+
+---
+
 ## v1.10.3
 
 A re-buy after a full exit reopens the same position row instead of adding a second one, and a closed row can be deleted over the API and MCP.

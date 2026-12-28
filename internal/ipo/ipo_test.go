@@ -435,3 +435,41 @@ func reasonAndPicked(t *testing.T, pool *sql.DB, name string) (string, string) {
 	}
 	return reason.String, picked.String
 }
+
+func TestPastIssuesParseWithTheDatesAndBandTheCacheNeeds(t *testing.T) {
+	body := []byte(`[
+		{"company":"Anjali Labtech Limited","symbol":"ANJALILAB","priceRange":"Rs.512 to Rs.539",
+		 "ipoStartDate":"18-DEC-2026","ipoEndDate":"22-DEC-2026","listingDate":"28-DEC-2026","securityType":"Equity"}
+	]`)
+	past, err := parsePastIssues(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(past) != 1 {
+		t.Fatalf("past issues %+v", past)
+	}
+	issue := past[0]
+	if issue.Symbol != "ANJALILAB" || issue.CompanyName != "Anjali Labtech Limited" {
+		t.Fatalf("%+v", issue)
+	}
+	if parseDay(issue.IssueEnd) != "2026-12-22" || parseDay(issue.IssueStart) != "2026-12-18" {
+		t.Fatalf("dates %q %q", issue.IssueStart, issue.IssueEnd)
+	}
+	low, high := parseBand(issue.IssuePrice)
+	if low != 512 || high != 539 {
+		t.Fatalf("band %v %v", low, high)
+	}
+	if issue.Status != "Listed" {
+		t.Fatalf("status %q", issue.Status)
+	}
+}
+
+func TestPastIssuesCannotOverrideTheCurrentList(t *testing.T) {
+	merged := mergeIssues(
+		[]nseIssue{{Symbol: "OSWALCABLE", CompanyName: "Past", Status: "Listed"}},
+		[]nseIssue{{Symbol: "OSWALCABLE", CompanyName: "Current", Status: "Active"}},
+	)
+	if len(merged) != 1 || merged[0].Status != "Active" || merged[0].CompanyName != "Current" {
+		t.Fatalf("merged %+v", merged)
+	}
+}
