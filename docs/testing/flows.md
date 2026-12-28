@@ -237,16 +237,18 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 ## 14. Watching (`/?mode=watching`)
 
-| Control                         | Must do                                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| The table                       | Stocks only — there is no Funds panel; a fund is held, not watched                                |
-| The row                         | Name, symbol and sessions, the tape, how far it fell, its state, who added it, and the lease left |
-| The row click                   | Opens the name's instrument page, archived or watched                                             |
-| The filter                      | `All · Model · You` filters on the server, resets to page 1, and the count follows the filter     |
-| The pager                       | The same one as Audit: `Showing x–y of n`, the page size, and Previous/Next disabled at the ends  |
-| Removing the last row of a page | Steps back a page instead of showing an empty one                                                 |
-| The fund page                   | Carries no Watch button; a stock page outside the book does                                       |
-| The lease                       | Renews when the row's state changes — a name only waiting is not deleted mid-watch                |
+| Control                         | Must do                                                                                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Freshly listed                  | An IPO in its first week sits above the table: name, symbol, days since listing, live price, change and IPO band; a click opens the instrument page |
+| Freshly listed empty            | The panel is hidden when no stock listed in the last seven days                                                                                     |
+| The table                       | Stocks only — there is no Funds panel; a fund is held, not watched                                                                                  |
+| The row                         | Name, symbol and sessions, the tape, how far it fell, its state, who added it, and the lease left                                                   |
+| The row click                   | Opens the name's instrument page, archived or watched                                                                                               |
+| The filter                      | `All · Model · You` filters on the server, resets to page 1, and the count follows the filter                                                       |
+| The pager                       | The same one as Audit: `Showing x–y of n`, the page size, and Previous/Next disabled at the ends                                                    |
+| Removing the last row of a page | Steps back a page instead of showing an empty one                                                                                                   |
+| The fund page                   | Carries no Watch button; a stock page outside the book does                                                                                         |
+| The lease                       | Renews when the row's state changes — a name only waiting is not deleted mid-watch                                                                  |
 
 ## Known limits (accepted, not bugs)
 

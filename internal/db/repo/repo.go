@@ -21,6 +21,7 @@ type Repos struct {
 	CashLedger      *CashLedger
 	Fills           *Fills
 	Fingerprints    *Fingerprints
+	FreshListings   *FreshListings
 	Instruments     *Instruments
 	IPOApplications *IPOApplications
 	IPOs            *IPOs
@@ -53,6 +54,7 @@ func newSet(pool *sql.DB) *Repos {
 		CashLedger:      NewCashLedger(pool),
 		Fills:           NewFills(pool),
 		Fingerprints:    NewFingerprints(pool),
+		FreshListings:   NewFreshListings(pool),
 		Instruments:     NewInstruments(pool),
 		IPOApplications: NewIPOApplications(pool),
 		IPOs:            NewIPOs(pool),

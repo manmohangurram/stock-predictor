@@ -10,6 +10,7 @@ import { ChevronRight, RefreshCw, Trash2, Wallet } from "lucide-vue-next";
 import {
     api,
     type Dashboard,
+    type FreshListing,
     type Mode,
     type PositionRow,
     type Trade,
@@ -194,6 +195,7 @@ async function loadSparks(rows: PositionRow[]): Promise<void> {
 /* Watching: the names that ran and fell, kept until they turn or their lease ends. */
 const watchRows = ref<WatchRow[]>([]);
 const watchTotal = ref(0);
+const freshRows = ref<FreshListing[]>([]);
 const watchBy = computed(() => {
     const raw = route.query.by;
     return raw === "model" || raw === "user" ? raw : "";
@@ -210,9 +212,13 @@ const WATCH_FILTERS = [
 ] as const;
 
 async function loadWatch(): Promise<void> {
-    const page = await api.watchlist(watchOffset.value, watchLimit.value, watchBy.value);
+    const [page, fresh] = await Promise.all([
+        api.watchlist(watchOffset.value, watchLimit.value, watchBy.value),
+        api.freshListings().catch(() => freshRows.value),
+    ]);
     watchRows.value = page.rows;
     watchTotal.value = page.total;
+    freshRows.value = fresh;
 }
 
 function watchPage(next: number): void {
@@ -265,6 +271,18 @@ function dirOfTape(points: number[] | undefined): "up" | "down" | "flat" {
 function openWatch(row: WatchRow): void {
     void router.push(`/i/${encodeURIComponent(row.symbol)}`);
 }
+
+function openFresh(row: FreshListing): void {
+    void router.push(`/i/${encodeURIComponent(row.symbol)}`);
+}
+
+const listedLabel = (days: number): string => (days <= 0 ? "today" : `${days}d ago`);
+const pctText = (n: number): string =>
+    `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}%`;
+const bandText = (r: FreshListing): string =>
+    r.band_low !== null && r.band_high !== null
+        ? `${money(r.band_low, 0)}–${money(r.band_high, 0)}`
+        : "—";
 
 async function load(): Promise<void> {
     busy.value = true;
@@ -660,6 +678,88 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
             </template>
 
             <template v-else>
+                <section v-if="freshRows.length" class="panel fresh-panel">
+                    <div class="panel-head">
+                        <h2>Freshly listed</h2>
+                        <span class="r"
+                            >{{ freshRows.length }} in first week · priced every minute</span
+                        >
+                    </div>
+                    <div class="wtab-wrap">
+                        <table class="wtab">
+                            <colgroup>
+                                <col />
+                                <col style="width: 96px" />
+                                <col style="width: 150px" />
+                                <col style="width: 110px" />
+                            </colgroup>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Stock</th>
+                                    <th scope="col" class="num">Price</th>
+                                    <th scope="col" class="num">Change</th>
+                                    <th scope="col" class="num">IPO band</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr
+                                    v-for="r in freshRows"
+                                    :key="r.symbol"
+                                    class="wrow"
+                                    tabindex="0"
+                                    role="link"
+                                    :aria-label="`${prettyName(r.name)}, open the stock page`"
+                                    @click="openFresh(r)"
+                                    @keydown.enter="openFresh(r)"
+                                    @keydown.space.prevent="openFresh(r)"
+                                >
+                                    <td class="nm">
+                                        <div class="nm-line">
+                                            <div class="nm-id">
+                                                <span class="nm-name">{{
+                                                    prettyName(r.name)
+                                                }}</span>
+                                                <span class="tk"
+                                                    >{{ shortSymbol(r.symbol) }} ·
+                                                    {{ listedLabel(r.days) }}</span
+                                                >
+                                            </div>
+                                            <svg
+                                                v-if="r.tape && r.tape.length > 1"
+                                                class="spark"
+                                                :class="dirOfTape(r.tape)"
+                                                viewBox="0 0 110 30"
+                                                preserveAspectRatio="none"
+                                                aria-hidden="true"
+                                            >
+                                                <polyline
+                                                    :points="tapePoints(r.tape)"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    stroke-width="1.7"
+                                                    stroke-linecap="round"
+                                                    stroke-linejoin="round"
+                                                    vector-effect="non-scaling-stroke"
+                                                />
+                                            </svg>
+                                        </div>
+                                    </td>
+                                    <td class="num">{{ money(r.price) }}</td>
+                                    <td class="num fresh-chg">
+                                        <span :class="r.change >= 0 ? 'up' : 'down'">{{
+                                            signed(r.change)
+                                        }}</span>
+                                        <small :class="r.change >= 0 ? 'up' : 'down'">{{
+                                            pctText(r.change_pct)
+                                        }}</small>
+                                    </td>
+                                    <td class="num">{{ bandText(r) }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
                 <section class="panel watch-panel">
                     <div class="panel-head">
                         <h2>Stocks</h2>
@@ -1072,8 +1172,13 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
 }
 
 /* watching */
-.watch-panel .wtab-wrap {
+.watch-panel .wtab-wrap,
+.fresh-panel .wtab-wrap {
     overflow-x: auto;
+}
+.fresh-chg small {
+    margin-left: 6px;
+    font-size: 10.5px;
 }
 .wtab {
     width: 100%;

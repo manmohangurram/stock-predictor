@@ -87,7 +87,8 @@ func (r *Instruments) SweepUnusedGlances() (int64, error) {
             AND NOT EXISTS (SELECT 1 FROM watchlist w
                              WHERE w.symbol = i.symbol
                                 OR (instr(w.symbol, '.') = 0
-                                    AND substr(i.symbol, 1, length(w.symbol) + 1) = w.symbol || '.'))`)
+                                    AND substr(i.symbol, 1, length(w.symbol) + 1) = w.symbol || '.'))
+            AND NOT EXISTS (SELECT 1 FROM fresh_listings f WHERE f.symbol = i.symbol)`)
 	if err != nil {
 		return 0, err
 	}

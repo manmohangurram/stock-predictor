@@ -17,6 +17,7 @@ import (
 
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
+	"stock-predictor/internal/listing"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
@@ -147,12 +148,21 @@ func SweepGlances(pool *sql.DB) (int64, error) {
 func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport, now time.Time) (string, map[string]llm.Quote) {
 	const evidence = 4
 	quotes := map[string]llm.Quote{}
+	freshOut, freshQuotes := freshCandidates(pool, now)
+	fresh := map[string]bool{}
+	for symbol, q := range freshQuotes {
+		quotes[symbol] = q
+		fresh[symbol] = true
+	}
 	rt, err := rules.LoadRuntime(pool)
 	if err != nil {
 		rt = rules.DefaultRuntime()
 	}
 	client, err := httpx.ClientWith(&rt, 20, "Mozilla/5.0 stock-predictor")
 	if err != nil {
+		if freshOut != "" {
+			return freshOut, quotes
+		}
 		return "no list today — the exchange could not be reached\n", quotes
 	}
 	report := Report{}
@@ -174,9 +184,15 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			report.Notes = append(report.Notes, c.symbol+" left out: already held or under review")
 			continue
 		}
+		if fresh[c.symbol] {
+			continue
+		}
 		kept = append(kept, c)
 	}
 	if len(kept) == 0 {
+		if freshOut != "" {
+			return freshOut, quotes
+		}
 		notes := ""
 		if len(report.Notes) > 0 {
 			notes = " (" + strings.Join(report.Notes, "; ") + ")"
@@ -267,8 +283,56 @@ func CandidateBlock(pool *sql.DB, m market.MarketSource, transport llm.Transport
 			}
 		}
 	}
+	if freshOut != "" {
+		out += "\n" + freshOut
+	}
 	out += fmt.Sprintf("\n(evidence supplied for the first %d; every name above carries a live quote)\n", evidence)
 	return out, quotes
+}
+
+// freshCandidates are the freshly listed IPO stocks that just crossed a ten-rupee move and are not
+// already held or under review. They carry their IPO band and first-hour tape — all a listing can
+// be judged on before it has daily history.
+func freshCandidates(pool *sql.DB, now time.Time) (string, map[string]llm.Quote) {
+	quotes := map[string]llm.Quote{}
+	rows, err := listing.Triggered(pool, now)
+	if err != nil || len(rows) == 0 {
+		return "", quotes
+	}
+	held := tradeState(pool)
+	lines := []string{}
+	for _, r := range rows {
+		if held[r.Symbol] {
+			continue
+		}
+		quotes[r.Symbol] = llm.Quote{Price: r.Price, ATR: r.ATR, At: now}
+		band := "IPO band not on record"
+		if r.BandLow != nil && r.BandHigh != nil {
+			band = fmt.Sprintf("IPO band %.2f–%.2f", *r.BandLow, *r.BandHigh)
+		}
+		line := fmt.Sprintf("%s · %s · %.2f live · %+.2f since listing open %.2f · %s · listed %s",
+			r.Symbol, r.Name, r.Price, r.Change, r.Open, band, r.ListedOn)
+		if len(r.Tape) > 1 {
+			line += "\n   tape (1m): " + tapeLine(r.Tape)
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return "", quotes
+	}
+	return "Freshly listed — moved at least ₹10 since the app last looked:\n" +
+		strings.Join(lines, "\n") + "\n", quotes
+}
+
+func tapeLine(tape []float64) string {
+	if len(tape) > 40 {
+		tape = tape[len(tape)-40:]
+	}
+	parts := make([]string, len(tape))
+	for i, v := range tape {
+		parts[i] = fmt.Sprintf("%.2f", v)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Today's list: read from the table if it was asked, otherwise asked and stored.

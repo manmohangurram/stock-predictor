@@ -224,6 +224,7 @@ func Router(st *AppState) *gin.Engine {
 	r.GET("/api/watchlist/symbols", func(c *gin.Context) { watchSymbols(c, st) })
 	r.POST("/api/watchlist", func(c *gin.Context) { postWatchlist(c, st) })
 	r.DELETE("/api/watchlist/:symbol", func(c *gin.Context) { removeWatchlist(c, st) })
+	r.GET("/api/fresh-listings", func(c *gin.Context) { freshListings(c, st) })
 	r.GET("/api/schedule", func(c *gin.Context) { scheduleView(c, st) })
 	r.GET("/api/keys", func(c *gin.Context) { listKeys(c, st) })
 	r.POST("/api/keys", func(c *gin.Context) { createKey(c, st) })

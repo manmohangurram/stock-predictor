@@ -80,6 +80,61 @@ func TestTheWindowAndTheLimitAreTheCallers(t *testing.T) {
 	}
 }
 
+func TestASyncKeepsRecentlyClosedIPOs(t *testing.T) {
+	p := pool(t)
+	now := time.Date(2026, 12, 28, 4, 30, 0, 0, time.UTC)
+	issues := repo.NewNSEIssues(p)
+	str := func(v string) *string { return &v }
+	issue := func(symbol, closes string) repo.NSEIssue {
+		return repo.NSEIssue{Symbol: symbol, Name: symbol, ClosesAt: str(closes), Status: "Active"}
+	}
+	if err := issues.ReplaceAll([]repo.NSEIssue{
+		issue("NEWCO", "2026-12-24"), issue("OLDCO", "2026-09-01"),
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := issues.ReplaceAll([]repo.NSEIssue{issue("LATER", "2026-12-26")}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := issues.ClosedSince("2026-12-14", "2026-12-28")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Symbol != "LATER" || got[1].Symbol != "NEWCO" {
+		t.Fatalf("closed since: %+v", got)
+	}
+}
+
+func TestASweepKeepsAFreshListingInstrument(t *testing.T) {
+	p := pool(t)
+	id := instrument(t, p, "FRESH.NS")
+	if _, err := p.Exec(
+		"INSERT INTO bars (instrument_id, ts, close) VALUES (?, '2026-12-28', 118.0)", id); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.NewFreshListings(p).Insert(repo.FreshListing{
+		Symbol: "FRESH.NS", Name: "Fresh Limited", ListedOn: "2026-12-28", Open: 100,
+		Price: 118, PriceAt: "2026-12-28T04:30:00Z", LastLooked: 100,
+		UpdatedAt: "2026-12-28T04:30:00Z",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := repo.NewInstruments(p).SweepUnusedGlances()
+	if err != nil || dropped != 0 {
+		t.Fatalf("dropped %d, %v", dropped, err)
+	}
+	var left, bars int
+	if err := p.QueryRow("SELECT COUNT(*) FROM instruments WHERE id = ?", id).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.QueryRow("SELECT COUNT(*) FROM bars WHERE instrument_id = ?", id).Scan(&bars); err != nil {
+		t.Fatal(err)
+	}
+	if left != 1 || bars != 1 {
+		t.Fatalf("the sweep removed the fresh listing: instruments %d, bars %d", left, bars)
+	}
+}
+
 func TestASettingReadThatWasNeverWrittenIsNil(t *testing.T) {
 	p := pool(t)
 	got, err := repo.NewSettings(p).Get("stock_plan_last")

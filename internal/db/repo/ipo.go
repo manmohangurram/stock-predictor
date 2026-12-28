@@ -7,6 +7,7 @@ import (
 
 	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
+	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -32,21 +33,57 @@ func (n *NSEIssues) ReplaceAll(issues []NSEIssue, now time.Time) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("DELETE FROM nse_ipos"); err != nil {
-		return err
-	}
 	at := tstamp.From(now)
 	for _, issue := range issues {
 		if _, err := tx.Exec(
 			`INSERT OR REPLACE INTO nse_ipos
-				 (symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					 (symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			issue.Symbol, issue.Name, issue.PriceLow, issue.PriceHigh, issue.Board,
 			issue.OpensAt, issue.ClosesAt, issue.Status, at); err != nil {
 			return err
 		}
 	}
+	// NSE drops an issue once it lists; the recently closed ones stay so the listing day can be
+	// found from the symbol's first price bar.
+	cutoff := schedule.ISTDay(now.AddDate(0, 0, -21))
+	if _, err := tx.Exec(
+		`DELETE FROM nse_ipos
+		  WHERE (closes_at IS NOT NULL AND closes_at < ?)
+		     OR (closes_at IS NULL AND synced_at < ?)`,
+		cutoff, tstamp.From(now.AddDate(0, 0, -21))); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// ClosedSince is the issues that closed inside a window, newest first: the ones that can list now.
+func (n *NSEIssues) ClosedSince(from, to string) ([]NSEIssue, error) {
+	rows, err := n.db.Query(
+		`SELECT symbol, name, price_low, price_high, board, opens_at, closes_at, status, synced_at
+		   FROM nse_ipos
+		  WHERE closes_at IS NOT NULL AND closes_at >= ? AND closes_at <= ?
+		  ORDER BY closes_at DESC, symbol`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NSEIssue{}
+	for rows.Next() {
+		var r NSEIssue
+		var low, high sql.NullFloat64
+		var opens, closes sql.NullString
+		if err := rows.Scan(&r.Symbol, &r.Name, &low, &high, &r.Board, &opens, &closes,
+			&r.Status, &r.SyncedAt); err != nil {
+			return nil, err
+		}
+		r.PriceLow = nullableFloatPtr(low)
+		r.PriceHigh = nullableFloatPtr(high)
+		r.OpensAt = nullableStringPtr(opens)
+		r.ClosesAt = nullableStringPtr(closes)
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (n *NSEIssues) Lookup(like, exact string, limit int) ([]NSEIssue, error) {

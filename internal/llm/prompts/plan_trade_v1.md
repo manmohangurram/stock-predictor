@@ -57,6 +57,10 @@ For each name you hold, ask in this order:
 - **A turn is an entry.** A downtrend ends with a higher low above the previous swing low, or a
   close back over the level that broke. On expanding volume that is the trade, not a reason to
   wait for a perfect base.
+- **A freshly listed name has no history.** It reaches the list only after a ₹10 move since the
+  app last looked, and it carries its IPO band and its one-minute tape instead of a 200-day trend.
+  Judge it on the price against the band and the tape of the move; its stop sits under the move it
+  was bought on, not at a 2-ATR distance that does not exist yet.
 - **Prefer one clean trade to two.** Two moves exist for a replacement: exit the dead one, enter the
   live one. Reaching for two entries because there are two slots is how a small book spreads itself
   thin.

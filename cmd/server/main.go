@@ -26,6 +26,7 @@ import (
 	"stock-predictor/internal/fundscan"
 	"stock-predictor/internal/housekeeping"
 	"stock-predictor/internal/httpx"
+	"stock-predictor/internal/listing"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/logging"
 	"stock-predictor/internal/market"
@@ -361,6 +362,7 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 		slog.Info("closed orphaned runs", "count", n)
 	}
 	var pending *api.ManualRequest
+	var lastCycle time.Time
 	for {
 		now := time.Now().UTC()
 		deps, err := buildDeps(pool, cfg)
@@ -374,12 +376,21 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 		slog.Debug("tick start", "manual", pending != nil, "poll_secs", deps.Runtime.PollSecs,
 			"off_hours_secs", deps.Runtime.OffHoursSecs, "daily_cap", deps.Runtime.DailyCap,
 			"in_session", schedule.InStockWindow(time.Now().UTC()))
+		fullDue := fullCycleDue(lastCycle, now, deps.Runtime)
+		if !fullDue {
+			if sched, err := rules.PlanScheduleOf(pool); err == nil {
+				if d := schedule.NextBoundary(lastCycle, sched.AllAttempts()); d > 0 && !lastCycle.Add(d).After(now) {
+					fullDue = true
+				}
+			}
+		}
 		if pending != nil {
 			req := *pending
 			pending = nil
 			slog.Info("manual run starting", "run", req.RunID, "command", req.Cmd)
 			runManual(deps, req)
-		} else {
+			lastCycle = now
+		} else if fullDue {
 			rollMonths(pool)
 			report, err := engine.PollOnce(deps, now)
 			if err != nil {
@@ -440,17 +451,18 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			if _, _, err := engine.PlanTrade(deps, time.Now().UTC(), nil); err != nil {
 				slog.Warn("trade plan failed", "error", err)
 			}
+			lastCycle = now
 		}
-		secs := deps.Runtime.OffHoursSecs
-		if schedule.InStockWindow(time.Now().UTC()) {
-			secs = deps.Runtime.PollSecs
-		}
-		if secs < 60 {
-			secs = 60
+		if deps.Market != nil {
+			if n, err := engine.RefreshListings(deps, now); err != nil {
+				slog.Warn("fresh listings refresh failed", "error", err)
+			} else if n > 0 {
+				slog.Debug("fresh listings priced", "count", n)
+			}
 		}
 		// Wake on an attempt boundary rather than wherever a fixed interval lands, so a plan runs at
 		// the time it was set for and not up to a whole poll later.
-		wait := time.Duration(secs) * time.Second
+		wait := pollInterval(deps.Runtime, time.Now().UTC())
 		reason := "interval"
 		if sched, err := rules.PlanScheduleOf(pool); err == nil {
 			if d := schedule.NextBoundary(time.Now().UTC(), sched.AllAttempts()); d > 0 && d < wait {
@@ -462,11 +474,32 @@ func pollLoop(ctx context.Context, pool *sql.DB, cfg *config.Config, manual <-ch
 			wait = d
 			reason = "next open"
 		}
+		if schedule.InStockWindow(time.Now().UTC()) && listing.Active(pool, time.Now().UTC()) {
+			if d := time.Minute; d < wait {
+				wait = d
+				reason = "fresh listings"
+			}
+		}
 		slog.Debug("sleeping", "in", wait.Round(time.Second), "reason", reason)
 		if !sleepOrManual(ctx, manual, &pending, wait) {
 			return
 		}
 	}
+}
+
+func pollInterval(rt rules.Runtime, now time.Time) time.Duration {
+	secs := rt.OffHoursSecs
+	if schedule.InStockWindow(now) {
+		secs = rt.PollSecs
+	}
+	if secs < 60 {
+		secs = 60
+	}
+	return time.Duration(secs) * time.Second
+}
+
+func fullCycleDue(lastCycle, now time.Time, rt rules.Runtime) bool {
+	return lastCycle.IsZero() || now.Sub(lastCycle) >= pollInterval(rt, now)
 }
 
 // sleepOrManual waits for the next tick or a request from the API, whichever comes first.

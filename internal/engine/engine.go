@@ -15,6 +15,7 @@ import (
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/httpx"
 	"stock-predictor/internal/ipo"
+	"stock-predictor/internal/listing"
 	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
@@ -346,6 +347,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		marker = "trade_plan_last_slot"
 	}
 	var slot string
+	inSlot := false
 	if when.Daily() {
 		// A day purse asks at the open, and only once every Days days — the marker remembers the
 		// day it last asked, so a restart does not ask twice.
@@ -369,8 +371,9 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		}
 	} else {
 		s, ok := schedule.SlotAt(now, when.Attempts())
+		inSlot = ok
 		if !ok {
-			if !manual {
+			if !manual && !force {
 				return skip("skipped: no attempt is due")
 			}
 			s = schedule.ISTDay(now)
@@ -582,7 +585,7 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		return false, "", err
 	}
 
-	if !manual && !force {
+	if !manual && (!force || inSlot) {
 		if err := putSetting(repos, marker, slot, now); err != nil {
 			return false, "", err
 		}
@@ -761,6 +764,53 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		_ = runs.Finish(deps.Pool, *runID, fmt.Sprintf("%d %s stored", len(plan.Moves), noun), &conversation)
 	}
 	return true, "", nil
+}
+
+// RefreshListings discovers freshly listed IPO stocks, prices them every minute and, when one has
+// moved at least ten rupees, asks the short-term plan about it right then.
+func RefreshListings(deps *EngineDeps, now time.Time) (int, error) {
+	if deps.Market == nil {
+		return 0, nil
+	}
+	res, err := listing.Sync(deps.Pool, deps.Market, now)
+	if err != nil {
+		return 0, err
+	}
+	if len(res.Triggered) == 0 {
+		return res.Updated, nil
+	}
+	held, err := repo.For(deps.Pool).Instruments.TradeBook()
+	if err != nil {
+		return res.Updated, err
+	}
+	triggered := make([]string, 0, len(res.Triggered))
+	skipped := []string{}
+	for _, symbol := range res.Triggered {
+		if containsStr(held, symbol) {
+			skipped = append(skipped, symbol)
+		} else {
+			triggered = append(triggered, symbol)
+		}
+	}
+	if len(skipped) > 0 {
+		if err := listing.ClearTriggers(deps.Pool, skipped, now); err != nil {
+			return res.Updated, err
+		}
+	}
+	if len(triggered) == 0 {
+		return res.Updated, nil
+	}
+	if _, note, perr := planBookWith(deps, now, llm.ScopeTrade, nil, "", true); perr != nil {
+		slog.Warn("fresh listing plan failed", "error", perr)
+		_ = listing.ClearTriggers(deps.Pool, triggered, now)
+		return res.Updated, perr
+	} else if note != "" {
+		slog.Info("fresh listing plan", "note", note)
+	}
+	if err := listing.ClearTriggers(deps.Pool, triggered, now); err != nil {
+		return res.Updated, err
+	}
+	return res.Updated, nil
 }
 
 // One live plan per purse: the newest trade plan retires the one it replaces, or the queue counts
