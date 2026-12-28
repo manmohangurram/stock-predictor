@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"stock-predictor/internal/listing"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/watchlist"
@@ -54,6 +55,15 @@ func watchSymbols(c *gin.Context, st *AppState) {
 		return
 	}
 	c.JSON(http.StatusOK, symbols)
+}
+
+func freshListings(c *gin.Context, st *AppState) {
+	rows, err := listing.Fresh(st.Pool, time.Now().UTC())
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	c.JSON(http.StatusOK, rows)
 }
 
 func postWatchlist(c *gin.Context, st *AppState) {

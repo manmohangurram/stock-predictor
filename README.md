@@ -78,6 +78,10 @@ real model without keeping a key at rest. Development convenience, not a deploym
   BSE-only name added as a bare ticker still gets its bars and quotes. Suggestions from the wire are
   deduped per symbol, hidden once the name is watched, expire after seven days, and approving or
   rejecting one settles its duplicates.
+- **Freshly listed IPOs.** In their first week, stocks that just listed are priced every minute from
+  their one-minute tape and shown in a **Freshly listed** panel on Watching with their IPO band and
+  first-day move. A rise of at least ₹10 since the app last looked asks the short-term plan for a
+  normal buy — including issues you never applied to — with the stop under the move it was bought on.
 - **Short-term discovery.** NSE's daily movers (top ten across all securities) are checked on every
   tick; each name is asked about only when _it_ changed, and the answer is a short-term decision with
   a horizon and an expiry no longer than a week — and the pass sends **one push per batch**, listing
@@ -241,8 +245,9 @@ protects a copied database — not a machine. The full note is in
 - **Indian markets only.** NSE/BSE via Yahoo, mutual fund NAV via AMFI. The session window is IST.
 - **Yahoo and AMFI are unofficial.** A shape change breaks the fetch; the parsers fail loudly rather
   than inventing a number.
-- **The short-term pot gets no recommendations of its own** — it accepts the fills you record. A swing
-  strategy is not built.
+- **The short-term book is a model plan, not a backtested strategy.** Entries come from the day's
+  movers and freshly listed IPOs, carry an expiry of at most three sessions, and stops are advisory
+  between plans.
 - **No stop-loss automation.** The app never trades; it tells you what it would do.
 - **One process, one SQLite file.** No clustering, no read replicas. That is the point.
 

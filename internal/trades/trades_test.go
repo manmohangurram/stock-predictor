@@ -2,6 +2,7 @@ package trades
 
 import (
 	"database/sql"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -109,6 +110,110 @@ func TestEditingAFillUnarchivesItsInstrument(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Qty != 12 {
 		t.Fatalf("the corrected holding is back: %+v", rows)
+	}
+}
+
+func TestDeletingASellKeepsTheCostBasis(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sell float64
+	}{
+		{"partial", 5}, {"full", 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool, id := setup(t)
+			if err := Record(pool, id, SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
+				t.Fatal(err)
+			}
+			if err := Record(pool, id, SideSell, tc.sell, 120, nil, nil, models.ModeLong); err != nil {
+				t.Fatal(err)
+			}
+			var sellID string
+			if err := pool.QueryRow("SELECT id FROM trades WHERE side = 'sell'").Scan(&sellID); err != nil {
+				t.Fatal(err)
+			}
+			if err := Delete(pool, sellID); err != nil {
+				t.Fatal(err)
+			}
+			var qty, cost float64
+			var state string
+			if err := pool.QueryRow("SELECT qty, avg_cost, state FROM positions WHERE instrument_id = ?", id).
+				Scan(&qty, &cost, &state); err != nil {
+				t.Fatal(err)
+			}
+			if qty != 10 || math.Abs(cost-100) > 1e-9 || state != "open" {
+				t.Fatalf("the removed sale became profit: qty %v cost %v state %q", qty, cost, state)
+			}
+		})
+	}
+}
+
+func TestEditingASellKeepsTheCostBasis(t *testing.T) {
+	pool, id := setup(t)
+	if err := Record(pool, id, SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(pool, id, SideSell, 5, 120, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	var sellID string
+	if err := pool.QueryRow("SELECT id FROM trades WHERE side = 'sell'").Scan(&sellID); err != nil {
+		t.Fatal(err)
+	}
+	newQty := 6.0
+	if err := Edit(pool, sellID, &newQty, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var qty, cost, realised float64
+	if err := pool.QueryRow("SELECT qty, avg_cost FROM positions WHERE instrument_id = ?", id).
+		Scan(&qty, &cost); err != nil {
+		t.Fatal(err)
+	}
+	if qty != 4 || math.Abs(cost-100) > 1e-9 {
+		t.Fatalf("an edited sale moved the cost basis: qty %v cost %v", qty, cost)
+	}
+	if err := pool.QueryRow("SELECT realised FROM trades WHERE id = ?", sellID).Scan(&realised); err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(realised-120) > 1e-9 {
+		t.Fatalf("realised %v, want 120", realised)
+	}
+}
+
+func TestAFundFillAdjustmentStaysInTheFundPurse(t *testing.T) {
+	pool, _ := setup(t)
+	fundID := ids.New()
+	if _, err := pool.Exec(
+		"INSERT INTO instruments (id, symbol, class, name, currency, active) VALUES (?, 'AMFI:118955', 'mutual_fund', 'Fund', 'INR', 1)",
+		fundID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rules.EnsureMonth(pool, models.ModeLong, "mf", 10_000, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(pool, fundID, SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	newPrice := 90.0
+	var buyID string
+	if err := pool.QueryRow("SELECT id FROM trades WHERE instrument_id = ?", fundID).Scan(&buyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(pool, buyID, nil, &newPrice, nil); err != nil {
+		t.Fatal(err)
+	}
+	if mf, err := rules.AvailableMF(pool); err != nil || math.Abs(mf-9_100) > 1e-6 {
+		t.Fatalf("the edited fund fill must adjust the fund purse: %v %v", mf, err)
+	}
+	if err := Delete(pool, buyID); err != nil {
+		t.Fatal(err)
+	}
+	if mf, err := rules.AvailableMF(pool); err != nil || math.Abs(mf-10_000) > 1e-6 {
+		t.Fatalf("the refund must return to the fund purse: %v %v", mf, err)
+	}
+	if main, err := rules.AvailableIn(pool, models.ModeLong); err != nil || math.Abs(main-100_000) > 1e-6 {
+		t.Fatalf("the stock purse took the fund money: %v %v", main, err)
 	}
 }
 

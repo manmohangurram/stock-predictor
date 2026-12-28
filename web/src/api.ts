@@ -480,6 +480,21 @@ export interface WatchRow {
   in_book: boolean;
 }
 
+export interface FreshListing {
+  symbol: string;
+  name: string;
+  band_low: number | null;
+  band_high: number | null;
+  listed_on: string;
+  open_price: number;
+  price: number;
+  price_at: string;
+  change: number;
+  change_pct: number;
+  days: number;
+  tape: number[] | null;
+}
+
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
 
@@ -786,6 +801,7 @@ export const api = {
     return { rows, total };
   },
   watchSymbols: () => req<string[]>("/api/watchlist/symbols"),
+  freshListings: () => req<FreshListing[]>("/api/fresh-listings"),
   addNewsLink: (id: string, symbol: string, name: string) =>
     req<{ links: NewsLink[] }>(`/api/news/${encodeURIComponent(id)}/links`, json({ symbol, name })),
   removeNewsLink: (id: string, symbol: string) =>

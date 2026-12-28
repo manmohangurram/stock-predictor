@@ -272,6 +272,10 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 		when = parsed.UTC()
 	}
 
+	class, err := instrumentClass(q, fill.InstrumentID)
+	if err != nil {
+		return err
+	}
 	pos, err := q.PositionForFill(fill.InstrumentID, string(mode))
 	if err != nil {
 		return err
@@ -294,13 +298,10 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 
 	if pos.ID != "" {
 		newHeld := pos.Qty.Float64 + deltaUnits
-		basis := pos.Qty.Float64 * pos.Cost.Float64
-		if side == SideBuy {
-			basis += newValue - oldValue
-		}
 		newCost := pos.Cost.Float64
-		if newHeld > 1e-9 {
-			newCost = basis / newHeld
+		if side == SideBuy && newHeld > 1e-9 {
+			basis := pos.Qty.Float64*pos.Cost.Float64 + newValue - oldValue
+			newCost = math.Max(basis/newHeld, 0)
 		}
 		state := "closed"
 		if newHeld > 1e-9 {
@@ -324,6 +325,7 @@ func EditOn(tx *sql.Tx, id string, qty, price *float64, at *time.Time) error {
 		// Money back when the fill was overstated, more when it was understated.
 		if err := rules.RecordOn(tx, rules.NewCashEntry{
 			Kind: rules.CashAdjust, Amount: deltaCash, Reference: fmt.Sprintf("correct fill %s", id),
+			Bucket: rules.BucketFor(class),
 		}, tstamp.From(when), mode); err != nil {
 			return err
 		}
@@ -354,6 +356,14 @@ func Delete(pool *sql.DB, id string) error {
 	return nil
 }
 
+func instrumentClass(q *repo.FillTx, instrumentID string) (models.AssetClass, error) {
+	raw, err := q.Class(instrumentID)
+	if err != nil {
+		return "", err
+	}
+	return models.ParseAssetClass(raw)
+}
+
 func DeleteOn(tx *sql.Tx, id string) error {
 	q := repo.NewFillTx(tx)
 	fill, err := q.FillForDelete(id)
@@ -368,6 +378,10 @@ func DeleteOn(tx *sql.Tx, id string) error {
 		return err
 	}
 	side, err := ParseSide(fill.Side)
+	if err != nil {
+		return err
+	}
+	class, err := instrumentClass(q, fill.InstrumentID)
 	if err != nil {
 		return err
 	}
@@ -389,12 +403,9 @@ func DeleteOn(tx *sql.Tx, id string) error {
 
 	if pos.ID != "" {
 		newHeld := pos.Qty.Float64 + deltaUnits
-		basis := pos.Qty.Float64 * pos.Cost.Float64
-		if side == SideBuy {
-			basis -= value
-		}
 		newCost := pos.Cost.Float64
-		if newHeld > 1e-9 {
+		if side == SideBuy && newHeld > 1e-9 {
+			basis := pos.Qty.Float64*pos.Cost.Float64 - value
 			newCost = math.Max(basis/newHeld, 0)
 		}
 		state := "closed"
@@ -414,6 +425,7 @@ func DeleteOn(tx *sql.Tx, id string) error {
 	if math.Abs(cash) > 1e-9 {
 		if err := rules.RecordOn(tx, rules.NewCashEntry{
 			Kind: rules.CashAdjust, Amount: cash, Reference: fmt.Sprintf("delete fill %s", id),
+			Bucket: rules.BucketFor(class),
 		}, tstamp.Now(), mode); err != nil {
 			return err
 		}
