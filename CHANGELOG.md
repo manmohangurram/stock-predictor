@@ -1,3 +1,14 @@
+## v1.10.5
+
+CI now scans the Go module graph for known vulnerabilities, and the flagged dependencies are current.
+
+### Changed
+
+- **CI runs `govulncheck ./...`** in the backend job after `go vet`.
+- **Go directive and dependencies bumped** — Go 1.27.5, `golang.org/x/net` v0.65.0, `github.com/quic-go/quic-go` v0.67.0, `golang.org/x/crypto` v0.61.0 — so the vulnerability scan is clean.
+
+---
+
 ## v1.10.4
 
 Freshly listed IPOs whose issue closed before the app's first cache pull are discovered again, including after market hours.

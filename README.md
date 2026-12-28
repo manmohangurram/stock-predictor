@@ -222,6 +222,7 @@ Keys guard `/mcp` only. The web UI and `/api/...` are unchanged.
 go build ./...                   # must compile
 gofmt -l cmd internal            # must print nothing
 go vet ./...                     # must be warning-free
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...   # no known vulnerabilities
 go test ./...                    # no test touches the network
 go test ./internal/rules/ -bench . -run XXX   # indicators, prompt render, bar upsert
 cd web && npx vitest run && npm run build

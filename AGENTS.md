@@ -223,7 +223,8 @@ methods; it does not open a query of its own.
 - JSON served to the app is snake_case and mirrors the column names; the field is documented by its
   name, not by a comment.
 - `gofmt` is the formatter, and CI runs `gofmt -l cmd internal`, `go build ./...`, `go vet ./...`,
-  `go test ./... -count=1`, the `internal/rules` benchmarks, then `vitest` and `npm run build`.
+  `govulncheck ./...`, `go test ./... -count=1`, the `internal/rules` benchmarks, then `vitest` and
+  `npm run build`.
 
 ## Front-end work: always use the `ui-ux-design-pro` skill
 
@@ -350,6 +351,7 @@ into a draft. They are cheap, and a red one is always cheaper to fix now than af
 go build ./...                               # must compile
 gofmt -l cmd internal                        # must print nothing
 go vet ./...                                 # must be warning-free
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...  # no known vulnerabilities
 go test ./...                                # no network
 go test ./internal/rules/ -bench . -run XXX  # indicators, prompt render, bar upsert
 cd web && npx vitest run && npm run build
@@ -364,7 +366,7 @@ the diff of a formatting pass to its own PR.
 
 **Audit findings are fixed by updating dependencies**, not by ignoring them: bump the module
 (`go get <module>@latest && go mod tidy`), and if a pin blocks the fix, say which pin and when it
-lifts. `govulncheck ./...` when it is available; a suppression needs a reason and an **end
+lifts. CI runs `govulncheck ./...`; a suppression needs a reason and an **end
 condition**, the same rule the old `.cargo/audit.toml` entry followed.
 
 Indexes answer a query that exists. Every one was checked with `EXPLAIN QUERY PLAN` against the
