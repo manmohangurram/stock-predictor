@@ -297,3 +297,26 @@ func TestOldListingsDropOutOfTheFreshWindow(t *testing.T) {
 		t.Fatalf("fresh %+v, %v", rows, err)
 	}
 }
+
+func TestDiscoveryRunsOutsideTheSession(t *testing.T) {
+	p := pool(t)
+	now := time.Date(2026, 12, 28, 11, 0, 0, 0, time.UTC) // 16:30 IST, after the close
+	seedIssue(t, p, "ANJALILAB", "Anjali Labtech Limited", "2026-12-22", 512, 539, now)
+	m := &fakeMarket{daily: map[string][]models.Bar{
+		"ANJALILAB.NS": {{Ts: "2026-12-28T03:45:00Z", Open: 539, High: 851, Low: 539, Close: 822}},
+	}}
+	res, err := Sync(p, m, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Updated != 0 {
+		t.Fatalf("prices must wait for the session: %+v", res)
+	}
+	rows, err := Fresh(p, now)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("fresh %+v, %v", rows, err)
+	}
+	if rows[0].Symbol != "ANJALILAB.NS" || rows[0].ListedOn != "2026-12-28" {
+		t.Fatalf("%+v", rows[0])
+	}
+}
