@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +14,27 @@ import (
 
 	"stock-predictor/internal/apikeys"
 	"stock-predictor/internal/config"
+	"stock-predictor/internal/ids"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/trades"
 )
+
+var readToolNames = []string{
+	"get_dashboard", "list_positions", "list_decisions", "list_trades", "get_instrument",
+	"list_archived", "get_market", "list_runs", "get_settings", "list_watchlist",
+	"list_watch_symbols", "list_fresh_listings", "list_ipos", "lookup_ipo",
+	"get_ipo_sheet", "list_news", "get_wire", "list_calls", "get_call",
+	"list_call_facets", "list_mcp_calls", "search_instruments", "get_instrument_chart",
+}
+
+var writeToolNames = []string{
+	"approve_decision", "reject_decision", "record_trade", "edit_trade", "add_instrument",
+	"restore_instrument", "set_target_profit", "update_settings", "delete_trade",
+	"archive_instrument", "delete_instrument", "refresh_instrument", "add_watch",
+	"remove_watch", "add_ipo", "update_ipo", "remove_ipo", "sync_ipos", "link_news",
+	"unlink_news", "approve_wire_suggestion", "reject_wire_suggestion", "start_run",
+	"test_notify", "test_proxy",
+}
 
 // bearerTransport puts the key on every request, which is what a real client does with its header.
 type bearerTransport struct{ token string }
@@ -31,6 +51,11 @@ func mcpSession(t *testing.T, scope apikeys.Scope) (*mcp.ClientSession, func()) 
 	if err := trades.Record(pool, id, trades.SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
 		t.Fatal(err)
 	}
+	return mcpSessionOn(t, pool, engine, scope)
+}
+
+func mcpSessionOn(t *testing.T, pool *sql.DB, engine http.Handler, scope apikeys.Scope) (*mcp.ClientSession, func()) {
+	t.Helper()
 	token, _, err := apikeys.New(pool, "test client", scope, nil, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
@@ -73,12 +98,12 @@ func TestAReadKeySeesTheBookAndNotTheWriteTools(t *testing.T) {
 	defer done()
 
 	names := toolNames(t, session)
-	for _, want := range []string{"get_dashboard", "list_positions", "list_decisions", "get_instrument"} {
+	for _, want := range readToolNames {
 		if !containsName(names, want) {
 			t.Fatalf("read catalogue is missing %s: %v", want, names)
 		}
 	}
-	for _, forbidden := range []string{"approve_decision", "record_trade", "update_settings"} {
+	for _, forbidden := range writeToolNames {
 		if containsName(names, forbidden) {
 			t.Fatalf("a read key was offered %s: %v", forbidden, names)
 		}
@@ -102,8 +127,17 @@ func TestEveryToolCarriesAnExampleForTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list tools: %v", err)
 	}
-	if len(res.Tools) != 16 {
-		t.Fatalf("%d tools registered, want 16", len(res.Tools))
+	if len(res.Tools) != len(readToolNames)+len(writeToolNames) {
+		t.Fatalf("%d tools registered, want %d", len(res.Tools), len(readToolNames)+len(writeToolNames))
+	}
+	writes := map[string]bool{}
+	for _, name := range writeToolNames {
+		writes[name] = true
+	}
+	destructive := map[string]bool{
+		"approve_decision": true, "reject_decision": true, "record_trade": true, "edit_trade": true,
+		"delete_trade": true, "archive_instrument": true, "delete_instrument": true,
+		"remove_watch": true, "remove_ipo": true, "unlink_news": true, "reject_wire_suggestion": true,
 	}
 	for _, tool := range res.Tools {
 		if tool.Title == "" {
@@ -112,14 +146,9 @@ func TestEveryToolCarriesAnExampleForTheModel(t *testing.T) {
 		if !strings.Contains(tool.Description, "Example input:") {
 			t.Errorf("%s has no example", tool.Name)
 		}
-		writes := map[string]bool{"approve_decision": true, "reject_decision": true, "record_trade": true,
-			"edit_trade": true, "add_instrument": true, "restore_instrument": true,
-			"set_target_profit": true, "update_settings": true}
 		if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != !writes[tool.Name] {
 			t.Errorf("%s has the wrong read-only hint", tool.Name)
 		}
-		destructive := map[string]bool{"approve_decision": true, "reject_decision": true,
-			"record_trade": true, "edit_trade": true}
 		if destructive[tool.Name] != (tool.Annotations.DestructiveHint != nil && *tool.Annotations.DestructiveHint) {
 			t.Errorf("%s has the wrong destructive hint", tool.Name)
 		}
@@ -131,7 +160,7 @@ func TestAWriteKeyCanRecordAFillOverMCP(t *testing.T) {
 	defer done()
 
 	names := toolNames(t, session)
-	for _, want := range []string{"record_trade", "approve_decision", "update_settings"} {
+	for _, want := range append(append([]string{}, readToolNames...), writeToolNames...) {
 		if !containsName(names, want) {
 			t.Fatalf("write catalogue is missing %s: %v", want, names)
 		}
@@ -154,6 +183,145 @@ func TestAWriteKeyCanRecordAFillOverMCP(t *testing.T) {
 	}
 	if !strings.Contains(resultText(t, res), `"qty":13`) {
 		t.Fatalf("the fill did not move the position: %s", resultText(t, res))
+	}
+}
+
+func TestListDecisionsReturnsTheQueueOverMCP(t *testing.T) {
+	pool, engine, id := setup(t)
+	if _, err := pool.Exec(
+		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
+            created_at, status, mode)
+         VALUES (?, ?, 'BUY', 10, 100, '2030-01-01T00:00:00Z', '{}', ?, 'pending', 'long')`,
+		ids.New(), id, time.Now().UTC().Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	session, done := mcpSessionOn(t, pool, engine, apikeys.ScopeRead)
+	defer done()
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_decisions"})
+	if err != nil {
+		t.Fatalf("list_decisions: %v", err)
+	}
+	text := resultText(t, res)
+	if res.IsError || !strings.Contains(text, `"rows"`) || !strings.Contains(text, "INFY.NS") {
+		t.Fatalf("the queue did not carry the pending decision: %s", text)
+	}
+}
+
+func TestSettingsAndWatchRoomOverMCP(t *testing.T) {
+	session, done := mcpSession(t, apikeys.ScopeWrite)
+	defer done()
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_settings"})
+	if err != nil || res.IsError || !strings.Contains(resultText(t, res), `"currency"`) {
+		t.Fatalf("get_settings: %v %s", err, resultText(t, res))
+	}
+
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "add_watch",
+		Arguments: map[string]any{"symbol": "TCS.NS", "name": "Tata Consultancy Services"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("add_watch: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_watchlist"})
+	if err != nil || res.IsError || !strings.Contains(resultText(t, res), "TCS.NS") {
+		t.Fatalf("list_watchlist: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_watch_symbols"})
+	if err != nil || res.IsError || !strings.Contains(resultText(t, res), "TCS.NS") {
+		t.Fatalf("list_watch_symbols: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "remove_watch", Arguments: map[string]any{"symbol": "TCS.NS"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("remove_watch: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_watch_symbols"})
+	if err != nil || res.IsError || strings.Contains(resultText(t, res), "TCS.NS") {
+		t.Fatalf("the watch row stayed: %v %s", err, resultText(t, res))
+	}
+}
+
+func TestIPOTrackerOverMCP(t *testing.T) {
+	session, done := mcpSession(t, apikeys.ScopeWrite)
+	defer done()
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "add_ipo",
+		Arguments: map[string]any{
+			"name": "Test IPO Limited", "lists_at": "2026-12-30", "applied_qty": 1,
+		},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("add_ipo: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_ipos"})
+	if err != nil || res.IsError || !strings.Contains(resultText(t, res), "Test IPO Limited") {
+		t.Fatalf("list_ipos: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "update_ipo",
+		Arguments: map[string]any{"issue": "Test IPO Limited", "outcome": "not_allotted"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("update_ipo: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "remove_ipo", Arguments: map[string]any{"name": "Test IPO Limited"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("remove_ipo: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_ipos"})
+	if err != nil || res.IsError || strings.Contains(resultText(t, res), "Test IPO Limited") {
+		t.Fatalf("the IPO row stayed: %v %s", err, resultText(t, res))
+	}
+}
+
+func TestATradeCanBeDeletedOverMCP(t *testing.T) {
+	session, done := mcpSession(t, apikeys.ScopeWrite)
+	defer done()
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "record_trade",
+		Arguments: map[string]any{"symbol": "INFY.NS", "side": "buy", "qty": 2, "price": 110.0},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("record_trade: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_trades"})
+	if err != nil || res.IsError {
+		t.Fatalf("list_trades: %v %s", err, resultText(t, res))
+	}
+	var rows []struct {
+		ID    string  `json:"id"`
+		Qty   float64 `json:"qty"`
+		Price float64 `json:"price"`
+	}
+	if err := json.Unmarshal([]byte(resultText(t, res)), &rows); err != nil {
+		t.Fatalf("list_trades json: %v", err)
+	}
+	id := ""
+	for _, r := range rows {
+		if r.Qty == 2 && r.Price == 110 {
+			id = r.ID
+			break
+		}
+	}
+	if id == "" {
+		t.Fatalf("the recorded fill is missing: %s", resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "delete_trade", Arguments: map[string]any{"id": id},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("delete_trade: %v %s", err, resultText(t, res))
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_trades"})
+	if err != nil || res.IsError || strings.Contains(resultText(t, res), id) {
+		t.Fatalf("the fill stayed: %v %s", err, resultText(t, res))
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,11 +87,16 @@ type restCaller struct {
 
 // call dispatches one request through the app's own router and decodes the JSON answer.
 func (c restCaller) call(method, path string, body any) (json.RawMessage, error) {
+	out, _, err := c.callWithHeaders(method, path, body)
+	return out, err
+}
+
+func (c restCaller) callWithHeaders(method, path string, body any) (json.RawMessage, http.Header, error) {
 	var reader io.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		reader = bytes.NewReader(encoded)
 	}
@@ -112,9 +118,9 @@ func (c restCaller) call(method, path string, body any) (json.RawMessage, error)
 		if apiErr.Error == "" {
 			apiErr.Error = strings.TrimSpace(string(out))
 		}
-		return nil, fmt.Errorf("%s", apiErr.Error)
+		return nil, nil, fmt.Errorf("%s", apiErr.Error)
 	}
-	return json.RawMessage(out), nil
+	return json.RawMessage(out), rec.Header(), nil
 }
 
 func (c restCaller) get(path string) (json.RawMessage, error) {
@@ -211,11 +217,11 @@ func newMCPServer(st *AppState, engine http.Handler, key *apikeys.Key, access st
 	}
 
 	mcp.AddTool(server, tool("get_dashboard", "Read the whole book",
-		"The book as the ledger page shows it: the head figures, every open position, the decisions and the recent fills. Start here when the question is about the portfolio as a whole.",
+		"The book as the ledger page shows it: the head figures, every open position and the recent fills. Use list_decisions for the proposal queue. Start here when the question is about the portfolio as a whole.",
 		`{"mode":"long"}`, true, false),
 		func(ctx context.Context, req *mcp.CallToolRequest, args modeArg) (*mcp.CallToolResult, any, error) {
 			return audited(st, key, "get_dashboard", args, func() (json.RawMessage, error) {
-				return rest.get("/api/dashboard?mode=" + pickMode(args.Mode) + "&decisions=all")
+				return rest.get("/api/dashboard?mode=" + pickMode(args.Mode))
 			})
 		})
 
@@ -239,28 +245,32 @@ func newMCPServer(st *AppState, engine http.Handler, key *apikeys.Key, access st
 		})
 
 	mcp.AddTool(server, tool("list_decisions", "List decisions",
-		"Proposals the app made for one purse, filtered by state. A decision carries the uuid that approve_decision and reject_decision take.",
-		`{"mode":"long","status":"pending"}`, true, false),
+		"Proposals the app made, filtered by purse and state. A decision carries the uuid that approve_decision and reject_decision take. The answer is the queue page: rows, counts, free cash, what pending rows need, and next_cursor.",
+		`{"mode":"all","status":"pending"}`, true, false),
 		func(ctx context.Context, req *mcp.CallToolRequest, args struct {
-			Mode   string `json:"mode,omitempty" jsonschema:"long or trade; default long"`
-			Status string `json:"status,omitempty" jsonschema:"pending, approved, rejected, all; default pending"`
+			Mode   string `json:"mode,omitempty" jsonschema:"long, trade or all; default all"`
+			Status string `json:"status,omitempty" jsonschema:"pending, approved, rejected or all; default pending"`
+			Limit  int    `json:"limit,omitempty" jsonschema:"default 50, at most 100"`
+			Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
 		}) (*mcp.CallToolResult, any, error) {
 			return audited(st, key, "list_decisions", args, func() (json.RawMessage, error) {
-				status := args.Status
+				mode := strings.ToLower(strings.TrimSpace(args.Mode))
+				if mode == "" {
+					mode = "all"
+				}
+				status := strings.ToLower(strings.TrimSpace(args.Status))
 				if status == "" {
 					status = "pending"
 				}
-				raw, err := rest.get("/api/dashboard?mode=" + pickMode(args.Mode) + "&decisions=" + url.QueryEscape(status))
-				if err != nil {
-					return nil, err
+				limit := args.Limit
+				if limit < 1 || limit > 100 {
+					limit = 50
 				}
-				var payload struct {
-					Signals json.RawMessage `json:"signals"`
+				q := url.Values{"mode": {mode}, "status": {status}, "limit": {strconv.Itoa(limit)}}
+				if strings.TrimSpace(args.Cursor) != "" {
+					q.Set("cursor", args.Cursor)
 				}
-				if err := json.Unmarshal(raw, &payload); err != nil {
-					return nil, err
-				}
-				return payload.Signals, nil
+				return rest.get("/api/decisions?" + q.Encode())
 			})
 		})
 
@@ -331,6 +341,7 @@ func newMCPServer(st *AppState, engine http.Handler, key *apikeys.Key, access st
 			})
 		})
 
+	registerExtraReadTools(server, st, key, rest)
 	if key == nil || !key.CanWrite() {
 		return server
 	}
@@ -340,18 +351,25 @@ func newMCPServer(st *AppState, engine http.Handler, key *apikeys.Key, access st
 
 func registerWriteTools(server *mcp.Server, st *AppState, key *apikeys.Key, rest restCaller) {
 	mcp.AddTool(server, tool("approve_decision", "Approve a decision",
-		"Approve a pending decision and post the fill it implies. Money moves: the position, the fill row and the cash ledger change together in one transaction. Pass qty and price only when the fill differs from the proposal; anything already decided is refused.",
+		"Approve a pending decision and post the fill it implies. Money moves: the position, the fill row and the cash ledger change together in one transaction. Pass qty and price only when the fill differs from the proposal; for a plan pass fills with the actual qty and price per leg id. Anything already decided is refused.",
 		`{"id":"<decision uuid from list_decisions>","qty":11,"price":1410}`, false, true),
 		func(ctx context.Context, req *mcp.CallToolRequest, args struct {
 			ID    string   `json:"id" jsonschema:"the decision uuid from list_decisions"`
 			Qty   *float64 `json:"qty,omitempty" jsonschema:"units actually filled; defaults to the proposal"`
 			Price *float64 `json:"price,omitempty" jsonschema:"price actually paid; defaults to the entry"`
 			At    *string  `json:"at,omitempty" jsonschema:"when it filled, RFC3339; default now"`
+			Fills []struct {
+				ID    string   `json:"id" jsonschema:"leg uuid from the plan"`
+				Qty   *float64 `json:"qty,omitempty" jsonschema:"units actually filled"`
+				Price *float64 `json:"price,omitempty" jsonschema:"price actually paid"`
+			} `json:"fills,omitempty" jsonschema:"one entry per plan leg; omit to accept each leg's proposal"`
 		}) (*mcp.CallToolResult, any, error) {
 			return audited(st, key, "approve_decision", args, func() (json.RawMessage, error) {
-				return rest.call(http.MethodPost, "/api/signals/"+percentEscape(args.ID)+"/approve", map[string]any{
-					"qty": args.Qty, "price": args.Price, "at": args.At,
-				})
+				body := map[string]any{"qty": args.Qty, "price": args.Price, "at": args.At}
+				if len(args.Fills) > 0 {
+					body["fills"] = args.Fills
+				}
+				return rest.call(http.MethodPost, "/api/signals/"+percentEscape(args.ID)+"/approve", body)
 			})
 		})
 
@@ -451,6 +469,7 @@ func registerWriteTools(server *mcp.Server, st *AppState, key *apikeys.Key, rest
 				return rest.call(http.MethodPut, "/api/settings", args)
 			})
 		})
+	registerExtraWriteTools(server, st, key, rest)
 }
 
 func pickModeOr(m string) string {
