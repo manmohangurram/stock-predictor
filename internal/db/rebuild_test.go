@@ -136,3 +136,61 @@ func TestTheInstrumentRewriteRunsAfterTheSignalsRewrite(t *testing.T) {
 		t.Fatalf("the notification lost its decision: %q", noteSignal)
 	}
 }
+
+// A re-buy after a full exit left a closed row beside the open one, and a manual add could stack
+// open rows; the migration folds them to one row per instrument and purse.
+func TestThePositionMigrationKeepsOneRowPerPurse(t *testing.T) {
+	pool, err := Connect(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	idx := migrationIndex(t, "0044_positions_one_per_purse")
+	applyPrefix(t, pool, idx)
+	for _, id := range []string{
+		"01a1f000-0000-7000-8000-0000000000d1", "01a1f000-0000-7000-8000-0000000000e1",
+	} {
+		mustExec(t, pool, `INSERT INTO instruments (id, symbol, class, name, currency, active)
+            VALUES (?, ?, 'stock', 'X', 'INR', 1)`, id, "X"+id[len(id)-2:]+".NS")
+	}
+	mustExec(t, pool, `INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, state, mode)
+        VALUES ('01a1f000-0000-7000-8000-0000000000d2', '01a1f000-0000-7000-8000-0000000000d1',
+                0, 100, '2026-11-01T00:00:00Z', 'closed', 'long'),
+               ('01a1f000-0000-7000-8000-0000000000d3', '01a1f000-0000-7000-8000-0000000000d1',
+                5, 90, '2026-11-02T00:00:00Z', 'open', 'long'),
+               ('01a1f000-0000-7000-8000-0000000000e2', '01a1f000-0000-7000-8000-0000000000e1',
+                10, 100, '2026-11-01T00:00:00Z', 'open', 'long'),
+               ('01a1f000-0000-7000-8000-0000000000e3', '01a1f000-0000-7000-8000-0000000000e1',
+                10, 120, '2026-11-02T00:00:00Z', 'open', 'long')`)
+
+	for i := 0; i < 2; i++ {
+		if _, err := pool.Exec(Migrations[idx].SQL); err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+	}
+
+	var count int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM positions").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("%d position rows survived, want 2", count)
+	}
+	var id, state string
+	var qty, avgCost float64
+	if err := pool.QueryRow(`SELECT id, state, qty, avg_cost FROM positions
+        WHERE instrument_id = '01a1f000-0000-7000-8000-0000000000d1'`).Scan(&id, &state, &qty, &avgCost); err != nil {
+		t.Fatal(err)
+	}
+	if id != "01a1f000-0000-7000-8000-0000000000d3" || state != "open" || qty != 5 || avgCost != 90 {
+		t.Fatalf("closed duplicate kept instead of the open row: %s %s %v %v", id, state, qty, avgCost)
+	}
+	if err := pool.QueryRow(`SELECT id, qty, avg_cost FROM positions
+        WHERE instrument_id = '01a1f000-0000-7000-8000-0000000000e1'`).Scan(&id, &qty, &avgCost); err != nil {
+		t.Fatal(err)
+	}
+	if id != "01a1f000-0000-7000-8000-0000000000e3" || qty != 20 || avgCost != 110 {
+		t.Fatalf("open duplicates not merged: %s %v %v", id, qty, avgCost)
+	}
+}

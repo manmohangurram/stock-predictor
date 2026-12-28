@@ -1,3 +1,17 @@
+## v1.10.3
+
+A re-buy after a full exit reopens the same position row instead of adding a second one, and a closed row can be deleted over the API and MCP.
+
+### Added
+
+- **`delete_position` MCP tool and `DELETE /api/positions/{id}`.** Removes a closed, zero-unit position row; an open position is refused.
+
+### Fixed
+
+- **Re-buying a fully sold instrument created a second position row.** The old closed row stayed beside the new open one, so the ledger showed the same symbol twice. `trades.Record` now reopens the closed row (clearing stale stop and target), manual adds merge into the existing row, and `0044_positions_one_per_purse.sql` folds existing duplicates into one row per instrument and purse.
+
+---
+
 ## v1.10.2
 
 MCP now reaches every book page: the decision queue returns its rows, and the watch room, fresh listings, IPO tracker, news, wire, audit, settings, runs and remaining instrument/trade actions are available as tools.

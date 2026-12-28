@@ -45,6 +45,7 @@ part of the surface (a script or a curl can use it), not because a page calls it
 | POST | `/api/notify/test` | yes | Send one push |
 | POST | `/api/positions` | — | Add a position without a ledger entry (import path) |
 | PATCH | `/api/positions/{id}` | — | Adjust a position (import path) |
+| DELETE | `/api/positions/{id}` | — | Delete a closed, zero-unit position row; an open position is refused |
 | POST | `/api/ipo` | — | Reserve cash for an IPO application; not surfaced in the UI yet |
 
 **Contract rules**

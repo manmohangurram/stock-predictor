@@ -30,7 +30,7 @@ var readToolNames = []string{
 var writeToolNames = []string{
 	"approve_decision", "reject_decision", "record_trade", "edit_trade", "add_instrument",
 	"restore_instrument", "set_target_profit", "update_settings", "delete_trade",
-	"archive_instrument", "delete_instrument", "refresh_instrument", "add_watch",
+	"delete_position", "archive_instrument", "delete_instrument", "refresh_instrument", "add_watch",
 	"remove_watch", "add_ipo", "update_ipo", "remove_ipo", "sync_ipos", "link_news",
 	"unlink_news", "approve_wire_suggestion", "reject_wire_suggestion", "start_run",
 	"test_notify", "test_proxy",
@@ -136,7 +136,7 @@ func TestEveryToolCarriesAnExampleForTheModel(t *testing.T) {
 	}
 	destructive := map[string]bool{
 		"approve_decision": true, "reject_decision": true, "record_trade": true, "edit_trade": true,
-		"delete_trade": true, "archive_instrument": true, "delete_instrument": true,
+		"delete_trade": true, "delete_position": true, "archive_instrument": true, "delete_instrument": true,
 		"remove_watch": true, "remove_ipo": true, "unlink_news": true, "reject_wire_suggestion": true,
 	}
 	for _, tool := range res.Tools {
@@ -322,6 +322,43 @@ func TestATradeCanBeDeletedOverMCP(t *testing.T) {
 	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_trades"})
 	if err != nil || res.IsError || strings.Contains(resultText(t, res), id) {
 		t.Fatalf("the fill stayed: %v %s", err, resultText(t, res))
+	}
+}
+
+func TestAClosedPositionCanBeDeletedOverMCP(t *testing.T) {
+	pool, engine, id := setup(t)
+	session, done := mcpSessionOn(t, pool, engine, apikeys.ScopeWrite)
+	defer done()
+
+	if err := trades.Record(pool, id, trades.SideBuy, 5, 100, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	var posID string
+	if err := pool.QueryRow(
+		"SELECT id FROM positions WHERE instrument_id = ? AND state = 'open'", id).Scan(&posID); err != nil {
+		t.Fatal(err)
+	}
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "delete_position", Arguments: map[string]any{"id": posID},
+	})
+	if err == nil && !res.IsError {
+		t.Fatal("an open position was deleted over MCP")
+	}
+	if err := trades.Record(pool, id, trades.SideSell, 5, 110, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	res, err = session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "delete_position", Arguments: map[string]any{"id": posID},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("delete_position: %v %s", err, resultText(t, res))
+	}
+	var left int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM positions WHERE id = ?", posID).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatal("the closed position stayed")
 	}
 }
 

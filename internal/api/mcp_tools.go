@@ -297,6 +297,17 @@ func registerExtraWriteTools(server *mcp.Server, st *AppState, key *apikeys.Key,
 			})
 		})
 
+	mcp.AddTool(server, tool("delete_position", "Delete a closed position",
+		"Remove a closed, zero-unit position row left behind after a full exit. An open or still-held position is refused — sell it or correct its fills instead.",
+		`{"id":"<position uuid from list_positions>"}`, false, true),
+		func(ctx context.Context, req *mcp.CallToolRequest, args struct {
+			ID string `json:"id" jsonschema:"the position uuid from list_positions"`
+		}) (*mcp.CallToolResult, any, error) {
+			return audited(st, key, "delete_position", args, func() (json.RawMessage, error) {
+				return rest.call(http.MethodDelete, "/api/positions/"+percentEscape(args.ID), nil)
+			})
+		})
+
 	mcp.AddTool(server, tool("archive_instrument", "Archive an instrument",
 		"Move an instrument with history out of the book while keeping its fills and decisions. A held instrument is refused.",
 		`{"symbol":"INFY.NS"}`, false, true),
