@@ -99,6 +99,28 @@ func (t *FillTx) OpenPosition(instrumentID, mode string) (OpenFillPosition, bool
 	return p, err == nil, err
 }
 
+func (t *FillTx) ClosedPosition(instrumentID, mode string) (string, bool, error) {
+	var id string
+	err := t.tx.QueryRow(
+		`SELECT id FROM positions
+		 WHERE instrument_id = ? AND state = 'closed' AND mode = ?
+		 ORDER BY id DESC LIMIT 1`, instrumentID, mode,
+	).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}
+
+func (t *FillTx) ReopenPosition(id string, qty, avgCost float64, openedAt time.Time) error {
+	_, err := t.tx.Exec(
+		`UPDATE positions SET qty = ?, avg_cost = ?, opened_at = ?, state = 'open',
+		 stop = NULL, target = NULL WHERE id = ?`,
+		qty, avgCost, tstamp.From(openedAt), id,
+	)
+	return err
+}
+
 func (t *FillTx) PositionForFill(instrumentID, mode string) (FillPosition, error) {
 	var p FillPosition
 	err := t.tx.QueryRow(

@@ -190,6 +190,7 @@ func Router(st *AppState) *gin.Engine {
 
 	r.POST("/api/positions", func(c *gin.Context) { postPosition(c, st) })
 	r.PATCH("/api/positions/:id", func(c *gin.Context) { patchPosition(c, st) })
+	r.DELETE("/api/positions/:id", func(c *gin.Context) { deletePosition(c, st) })
 	r.POST("/api/ipo", func(c *gin.Context) { postIPO(c, st) })
 
 	r.GET("/api/ipos", func(c *gin.Context) { listIPOs(c, st) })

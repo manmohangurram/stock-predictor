@@ -204,7 +204,7 @@ days, or never). The token (`spk_...`) is shown once and never again; only its h
 `list_fresh_listings`, `list_ipos`, `lookup_ipo`, `get_ipo_sheet`, `list_news`, `get_wire`,
 `list_calls`, `get_call`, `list_call_facets`, `list_mcp_calls` and `search_instruments`. A `write`
 key also gets `approve_decision`, `reject_decision`, `record_trade`, `edit_trade`, `delete_trade`,
-`add_instrument`, `restore_instrument`, `archive_instrument`, `delete_instrument`,
+`delete_position`, `add_instrument`, `restore_instrument`, `archive_instrument`, `delete_instrument`,
 `refresh_instrument`, `set_target_profit`, `add_watch`, `remove_watch`, `add_ipo`, `update_ipo`,
 `remove_ipo`, `sync_ipos`, `link_news`, `unlink_news`, `approve_wire_suggestion`,
 `reject_wire_suggestion`, `start_run`, `test_notify`, `test_proxy` and `update_settings`.

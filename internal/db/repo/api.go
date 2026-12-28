@@ -369,11 +369,39 @@ func (p *Positions) Add(in PositionInsert, cash func(tx *sql.Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(
-		`INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, stop, target, state)
+	var existingID, state string
+	var qty, avgCost float64
+	err = tx.QueryRow(
+		`SELECT id, qty, avg_cost, state FROM positions
+		 WHERE instrument_id = ? AND mode = 'long' ORDER BY state = 'open' DESC, id DESC LIMIT 1`,
+		in.InstrumentID,
+	).Scan(&existingID, &qty, &avgCost, &state)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err := tx.Exec(
+			`INSERT INTO positions (id, instrument_id, qty, avg_cost, opened_at, stop, target, state)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'open')`,
-		ids.New(), in.InstrumentID, in.Qty, in.AvgCost, tstamp.From(in.Now), in.Stop, in.Target); err != nil {
+			ids.New(), in.InstrumentID, in.Qty, in.AvgCost, tstamp.From(in.Now), in.Stop, in.Target); err != nil {
+			return err
+		}
+	case err != nil:
 		return err
+	case state == "open":
+		newQty := qty + in.Qty
+		newCost := (qty*avgCost + in.Qty*in.AvgCost) / newQty
+		if _, err := tx.Exec(
+			`UPDATE positions SET qty = ?, avg_cost = ?, stop = COALESCE(?, stop),
+			 target = COALESCE(?, target) WHERE id = ?`,
+			newQty, newCost, in.Stop, in.Target, existingID); err != nil {
+			return err
+		}
+	default:
+		if _, err := tx.Exec(
+			`UPDATE positions SET qty = ?, avg_cost = ?, opened_at = ?, stop = ?, target = ?, state = 'open'
+			 WHERE id = ?`,
+			in.Qty, in.AvgCost, tstamp.From(in.Now), in.Stop, in.Target, existingID); err != nil {
+			return err
+		}
 	}
 	if err := cash(tx); err != nil {
 		return err
@@ -385,6 +413,22 @@ func (p *Positions) QtyAndCost(id string) (float64, float64, error) {
 	var qty, avgCost float64
 	err := p.db.QueryRow("SELECT qty, avg_cost FROM positions WHERE id = ?", id).Scan(&qty, &avgCost)
 	return qty, avgCost, err
+}
+
+func (p *Positions) PositionState(id string) (float64, string, error) {
+	var qty float64
+	var state string
+	err := p.db.QueryRow("SELECT qty, state FROM positions WHERE id = ?", id).Scan(&qty, &state)
+	return qty, state, err
+}
+
+func (p *Positions) DeleteClosed(id string) (int64, error) {
+	res, err := p.db.Exec(
+		"DELETE FROM positions WHERE id = ? AND state = 'closed' AND qty <= ?", id, 1e-9)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (p *Positions) Patch(id string, oldQty float64, patch PositionPatch,

@@ -152,6 +152,12 @@ func RecordOn(tx *sql.Tx, instrumentID string, side Side, qty, price float64, no
 			if err := q.AddToPosition(pos.ID, newQty, newCost, started); err != nil {
 				return err
 			}
+		} else if closedID, hasClosed, err := q.ClosedPosition(instrumentID, string(mode)); err != nil {
+			return err
+		} else if hasClosed {
+			if err := q.ReopenPosition(closedID, qty, price, when); err != nil {
+				return err
+			}
 		} else {
 			if err := q.CreatePosition(instrumentID, qty, price, when, string(mode)); err != nil {
 				return err

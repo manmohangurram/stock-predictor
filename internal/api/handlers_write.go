@@ -372,6 +372,36 @@ func patchPosition(c *gin.Context, st *AppState) {
 	c.JSON(http.StatusOK, gin.H{"id": c.Param("id"), "updated": true})
 }
 
+func deletePosition(c *gin.Context, st *AppState) {
+	id := c.Param("id")
+	qty, state, err := st.Repo.Positions.PositionState(id)
+	if err == sql.ErrNoRows {
+		respondErr(c, notFound("no position"))
+		return
+	}
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	if state != "closed" || qty > 1e-9 {
+		respondErr(c, badRequest(fmt.Sprintf(
+			"cannot delete position %s while it is %s with %v units — sell or correct its fills first",
+			id, state, qty)))
+		return
+	}
+	n, err := st.Repo.Positions.DeleteClosed(id)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	if n == 0 {
+		respondErr(c, notFound("no position"))
+		return
+	}
+	slog.Info("closed position deleted", "id", id)
+	c.JSON(http.StatusOK, gin.H{"id": id, "deleted": true})
+}
+
 func postIPO(c *gin.Context, st *AppState) {
 	var body struct {
 		Symbol string  `json:"symbol"`

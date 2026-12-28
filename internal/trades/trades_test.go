@@ -78,6 +78,30 @@ func TestASellDownToZeroKeepsTheRowVisible(t *testing.T) {
 	}
 }
 
+func TestRebuyingAfterAFullExitReusesThePositionRow(t *testing.T) {
+	pool, id := setup(t)
+	if err := Record(pool, id, SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(pool, id, SideSell, 10, 120, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	if err := Record(pool, id, SideBuy, 5, 90, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := ledger.Positions(pool, models.ModeLong)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("one row per instrument and purse: %+v", rows)
+	}
+	if rows[0].State != "open" || rows[0].Qty != 5 || math.Abs(rows[0].AvgCost-90) > 1e-9 {
+		t.Fatalf("the row must reopen at the new buy: %+v", rows[0])
+	}
+}
+
 func TestEditingAFillUnarchivesItsInstrument(t *testing.T) {
 	pool, id := setup(t)
 	if err := Record(pool, id, SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
