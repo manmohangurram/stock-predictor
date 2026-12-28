@@ -198,10 +198,16 @@ days, or never). The token (`spk_...`) is shown once and never again; only its h
 }
 ```
 
-**3. Use it.** A `read` key sees `get_dashboard`, `list_positions`, `list_decisions`,
-`list_trades`, `get_instrument`, `list_archived`, `get_market` and `list_runs`. A `write` key also
-gets `approve_decision`, `reject_decision`, `record_trade`, `edit_trade`, `add_instrument`,
-`restore_instrument`, `set_target_profit` and `update_settings`.
+**3. Use it.** A `read` key sees the whole book and its surrounding pages: `get_dashboard`,
+`list_positions`, `list_decisions`, `list_trades`, `get_instrument`, `get_instrument_chart`,
+`list_archived`, `get_market`, `list_runs`, `get_settings`, `list_watchlist`, `list_watch_symbols`,
+`list_fresh_listings`, `list_ipos`, `lookup_ipo`, `get_ipo_sheet`, `list_news`, `get_wire`,
+`list_calls`, `get_call`, `list_call_facets`, `list_mcp_calls` and `search_instruments`. A `write`
+key also gets `approve_decision`, `reject_decision`, `record_trade`, `edit_trade`, `delete_trade`,
+`add_instrument`, `restore_instrument`, `archive_instrument`, `delete_instrument`,
+`refresh_instrument`, `set_target_profit`, `add_watch`, `remove_watch`, `add_ipo`, `update_ipo`,
+`remove_ipo`, `sync_ipos`, `link_news`, `unlink_news`, `approve_wire_suggestion`,
+`reject_wire_suggestion`, `start_run`, `test_notify`, `test_proxy` and `update_settings`.
 
 A `write` key can move money: it approves proposals and records fills. It can also write settings,
 including the provider key, the ntfy token and the proxy password -- **written but never returned**.

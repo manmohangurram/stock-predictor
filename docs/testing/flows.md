@@ -182,7 +182,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Revoke                    | Arms on the first click, revokes on the second; the row survives and reads _revoked_            |
 | `POST /mcp` without a key | `401` with `WWW-Authenticate: Bearer`                                                           |
 | A revoked key             | `401`; an expired one too                                                                       |
-| A read key's `tools/list` | Eight read tools, no write tool at all                                                          |
+| A read key's `tools/list` | 23 read tools (book, watch room, fresh listings, IPO, news, wire, audit), no write tool at all  |
 
 ## 11. Mobile (390 x 844)
 

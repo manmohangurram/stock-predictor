@@ -1,3 +1,19 @@
+## v1.10.2
+
+MCP now reaches every book page: the decision queue returns its rows, and the watch room, fresh listings, IPO tracker, news, wire, audit, settings, runs and remaining instrument/trade actions are available as tools.
+
+### Added
+
+- **MCP tools for the remaining pages.** `read` now also sees `get_settings`, `list_watchlist`, `list_watch_symbols`, `list_fresh_listings`, `list_ipos`, `lookup_ipo`, `get_ipo_sheet`, `list_news`, `get_wire`, `list_calls`, `get_call`, `list_call_facets`, `list_mcp_calls`, `search_instruments` and `get_instrument_chart`. `write` also gets `delete_trade`, `archive_instrument`, `delete_instrument`, `refresh_instrument`, `add_watch`, `remove_watch`, `add_ipo`, `update_ipo`, `remove_ipo`, `sync_ipos`, `link_news`, `unlink_news`, `approve_wire_suggestion`, `reject_wire_suggestion`, `start_run`, `test_notify` and `test_proxy`.
+- **Plan approvals can record per-leg fills.** `approve_decision` takes an optional `fills` list (leg id, qty, price) so a plan's legs can be approved with the actual fills, the same shape the decision card sends.
+
+### Fixed
+
+- **`list_decisions` returned an empty answer.** It read `signals` from `/api/dashboard`, which no longer carries the queue; it now calls `/api/decisions` and supports purse (`long`/`trade`/`all`), status, paging and the cursor.
+- **`get_dashboard` promised decisions it does not carry.** The description now points at `list_decisions` for the queue.
+
+---
+
 ## v1.10.1
 
 Freshly listed IPOs are tracked from their first bar, priced every minute and offered to the short-term plan on a ten-rupee move; removing or editing a sell keeps a fund's cost basis and purse.
