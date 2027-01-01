@@ -22,7 +22,6 @@ import (
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
-	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/tstamp"
 )
 
@@ -113,6 +112,7 @@ func respondErr(c *gin.Context, err error) {
 // which the server mounts as a fallback.
 func Router(st *AppState) *gin.Engine {
 	r := gin.New()
+	_ = r.SetTrustedProxies(nil)
 	r.Use(authGate(st))
 	// A panic must leave a stack in the log file, not only on the terminal that happened to be
 	// attached.
@@ -275,15 +275,16 @@ func dashboardETag(st *AppState, mode models.Mode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%s-%s-%s-%d-%s-%s",
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%s-%s-%s-%s-%s-%s-%s",
 		tag.Signals, tag.Pending, tag.Trades, tag.Ledger, tag.Positions, tag.Instruments,
-		tag.Settings, mode)))
+		tag.Bars, tag.Settings, mode)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
 
 // The decisions fingerprint covers what the queue's numbers are made of: the rows, their
 // statuses, and the money the purses hold. A quiet poll answers 304 with no body.
-func decisionsETag(st *AppState, mode models.Mode, status, focus string) (string, error) {
+func decisionsETag(st *AppState, mode models.Mode, status, focus, cursorAt, cursorID string,
+	inclusive bool, limit int) (string, error) {
 	tag, err := st.Repo.Fingerprints.Decisions()
 	if err != nil {
 		return "", err
@@ -291,14 +292,11 @@ func decisionsETag(st *AppState, mode models.Mode, status, focus string) (string
 	// The pause is part of the body, so it is part of the tag: saving a window must not answer
 	// 304 with a cached body that still says the purse is free. A focused page starts somewhere
 	// else, so the anchor is part of it too.
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s-%s",
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s-%d-%d-%d-%d-%s-%.2f-%.2f-%s-%s-%s-%s-%s-%s-%t-%d",
 		tag.MaxCreated, tag.Count, tag.Pending, tag.Approved, tag.Rejected, tag.CashMax,
-		tag.CashSum.Float64, tag.IPOSum.Float64, tag.Pause, mode, status, focus)))
+		tag.CashSum.Float64, tag.IPOSum.Float64, tag.Pause, mode, status, focus,
+		cursorAt, cursorID, inclusive, limit)))
 	return `"` + hex.EncodeToString(sum[:]) + `"`, nil
 }
-
-var _ = schedule.ISTDay
-var _ = time.Now
-var _ = rules.DefaultLimits
 
 func tstampNow() string { return tstamp.Now() }

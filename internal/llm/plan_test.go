@@ -136,7 +136,7 @@ func TestFundPlanMayOnlyMoveFunds(t *testing.T) {
 
 func TestTradePlanBuyNeedsAnExpiryWithinThreeSessions(t *testing.T) {
 	now := time.Date(2026, 11, 9, 6, 0, 0, 0, time.UTC) // Monday
-	buy := planMove(models.ActionBuy, "TCS.NS", 1, 100)
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 100)
 	buy.Stop, buy.Target = f64(95), f64(110)
 	if err := ValidatePlan(Plan{Moves: []Move{buy}}, nil, Cash{Trade: 10_000}, rules.DefaultLimits(), "INR", now, nil, ScopeTrade, nil, 2.0); err == nil {
 		t.Fatal("a trade buy without expiry passed")
@@ -155,7 +155,7 @@ func TestTradePlanBuyNeedsAnExpiryWithinThreeSessions(t *testing.T) {
 
 func TestATradePlanCannotAddToANameItAlreadyHolds(t *testing.T) {
 	now := time.Date(2026, 11, 9, 6, 0, 0, 0, time.UTC) // Monday
-	buy := planMove(models.ActionBuy, "TCS.NS", 1, 100)
+	buy := planMove(models.ActionBuy, "TCS.NS", 10, 100)
 	buy.Stop, buy.Target = f64(95), f64(110)
 	until := SessionDeadline(now, 2).Format(time.RFC3339)
 	buy.ValidUntil = &until

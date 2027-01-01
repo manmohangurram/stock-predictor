@@ -113,6 +113,7 @@ func Poll(pool *sql.DB, rt *rules.Runtime, now time.Time) (stored int, err error
 			items, err := market.FetchGoogleNews(client, t.Name, 3)
 			if err != nil {
 				slog.Debug("news query failed", "name", t.Name, "error", err)
+				complete = false
 				continue
 			}
 			for _, h := range items {

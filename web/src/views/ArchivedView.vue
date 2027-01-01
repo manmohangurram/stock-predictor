@@ -15,6 +15,7 @@ import AppEmpty from "../components/ui/AppEmpty.vue";
 
 const router = useRouter();
 const rows = ref<ArchivedInstrument[]>([]);
+const loaded = ref(false);
 const error = ref("");
 
 onMounted(async () => {
@@ -22,6 +23,8 @@ onMounted(async () => {
         rows.value = await api.archived();
     } catch (e) {
         error.value = String(e);
+    } finally {
+        loaded.value = true;
     }
 });
 
@@ -40,13 +43,13 @@ const panels = computed(() => [
         key: "stock",
         label: "Stocks",
         rows: [...stocks.value].sort(byRealised),
-        empty: "No stocks archived.",
+        empty: loaded.value ? "No stocks archived." : "Reading archived instruments…",
     },
     {
         key: "fund",
         label: "Funds",
         rows: [...funds.value].sort(byRealised),
-        empty: "No funds archived.",
+        empty: loaded.value ? "No funds archived." : "Reading archived instruments…",
     },
 ]);
 

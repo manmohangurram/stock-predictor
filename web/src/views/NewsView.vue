@@ -23,6 +23,7 @@ const total = ref(0);
 const error = ref("");
 const busy = ref(false);
 let timer: number | undefined;
+let loadSeq = 0;
 
 const PAGE = 40;
 
@@ -121,17 +122,19 @@ const groups = computed(() => {
 });
 
 async function load(reset = true): Promise<void> {
+    const seq = ++loadSeq;
     busy.value = true;
     try {
         const offset = reset ? 0 : rows.value.length;
         const page = await api.news(filter.value, offset, PAGE);
+        if (seq !== loadSeq) return;
         rows.value = reset ? page.rows : [...rows.value, ...page.rows];
         total.value = page.total;
         error.value = "";
     } catch (e) {
-        error.value = String(e);
+        if (seq === loadSeq) error.value = String(e);
     } finally {
-        busy.value = false;
+        if (seq === loadSeq) busy.value = false;
     }
 }
 
@@ -143,7 +146,9 @@ function setFilter(next: Filter): void {
 
 onMounted(() => {
     void load(true);
-    timer = window.setInterval(() => void load(true), 120_000);
+    timer = window.setInterval(() => {
+        if (!busy.value && rows.value.length <= PAGE) void load(true);
+    }, 120_000);
 });
 onBeforeUnmount(() => window.clearInterval(timer));
 </script>
@@ -500,11 +505,15 @@ onBeforeUnmount(() => window.clearInterval(timer));
     background: var(--paper-soft);
     color: var(--ink-tertiary);
 }
+.lsearch:focus-within {
+    border-color: var(--rule-focus);
+    outline: 2px solid var(--rule-focus);
+    outline-offset: 1px;
+}
 .lsearch input {
     flex: 1;
     min-width: 0;
     border: 0;
-    outline: 0;
     background: transparent;
     font: inherit;
     font-size: 12.5px;

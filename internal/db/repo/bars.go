@@ -166,7 +166,7 @@ func (b *Bars) DailyWithBuckets(instrumentID string, dailyLimit, bucketLimit int
 func (b *Bars) buckets(instrumentID string, limit int) ([]models.Bucket, error) {
 	rows, err := b.db.Query(
 		`SELECT ts, close, COALESCE(high, close), COALESCE(low, close), COALESCE(volume, 0)
-         FROM bars WHERE instrument_id = ? AND resolution = 'bucket' ORDER BY ts ASC LIMIT ?`,
+         FROM bars WHERE instrument_id = ? AND resolution = 'bucket' ORDER BY ts DESC LIMIT ?`,
 		instrumentID, limit)
 	if err != nil {
 		return nil, err
@@ -182,6 +182,9 @@ func (b *Bars) buckets(instrumentID string, limit int) ([]models.Bucket, error) 
 		bucket.Sessions = int(sessions)
 		out = append(out, bucket)
 	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
 	return out, rows.Err()
 }
 
@@ -193,7 +196,7 @@ func (b *Bars) Fold(instrumentID string) (kept, folded int, err error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	if len(all) <= models.DailyFloor {
+	if len(all) < models.DailyFloor+models.BucketSessions {
 		return len(all), 0, nil
 	}
 	keepFrom := len(all) - models.DailyFloor

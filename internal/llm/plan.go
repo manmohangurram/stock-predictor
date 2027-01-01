@@ -308,6 +308,13 @@ func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits,
 				if !finite(*m.Target) || *m.Target <= price {
 					return fmt.Errorf("%s: target on the wrong side of entry", m.Symbol)
 				}
+				achieved := (*m.Target - price) / price * 100
+				if err := limits.CheckProfit(achieved, limits.MinProfitPct); err != nil {
+					return fmt.Errorf("%s: %v", m.Symbol, err)
+				}
+			}
+			if err := limits.Check(value); err != nil {
+				return fmt.Errorf("%s: %v", m.Symbol, err)
 			}
 			spent += value
 		}
@@ -318,7 +325,7 @@ func ValidatePlan(plan Plan, book []HoldingLine, cash Cash, limits rules.Limits,
 			"the %s purse does not balance: buys cost %.2f but the plan frees %.2f plus %.2f %s of %s cash",
 			scope.PurseName(), spent, freed, purse, currency, scope.PurseName())
 	}
-	if spent > limits.MaxTradeAmount+freed+1e-6 {
+	if scope != ScopeFund && spent > limits.MaxTradeAmount+freed+1e-6 {
 		return fmt.Errorf("the plan spends %.2f, above the %.2f ceiling for one plan", spent, limits.MaxTradeAmount)
 	}
 	return nil

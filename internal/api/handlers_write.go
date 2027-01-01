@@ -29,6 +29,9 @@ func httpxClientFor(rt *rules.Runtime) (*http.Client, error) {
 
 func archiveInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
+	if resolved, err := st.Repo.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	}
 	instruments := st.Repo.Instruments
 	state, err := instruments.StateBySymbol(symbol)
 	if err == sql.ErrNoRows {
@@ -64,6 +67,9 @@ func archiveInstrument(c *gin.Context, st *AppState) {
 // deleteInstrument erases one instrument and everything recorded against it, and returns its cash to the pot.
 func deleteInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
+	if resolved, err := st.Repo.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	}
 	instruments := st.Repo.Instruments
 	id, classRaw, err := instruments.IDAndClassBySymbol(symbol)
 	if err == sql.ErrNoRows {
@@ -316,7 +322,15 @@ func postPosition(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	row, _ := ledgerPosition(st.Pool, body.Symbol)
+	row, err := ledgerPosition(st.Pool, body.Symbol)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	if row == nil {
+		respondErr(c, internalErr(fmt.Errorf("position for %s vanished after add", body.Symbol)))
+		return
+	}
 	c.JSON(http.StatusOK, row)
 }
 
@@ -345,6 +359,14 @@ func patchPosition(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("invalid body"))
 		return
 	}
+	if body.Qty != nil && !(*body.Qty > 0) {
+		respondErr(c, badRequest("qty must be positive"))
+		return
+	}
+	if body.State != nil && *body.State != "open" && *body.State != "closed" {
+		respondErr(c, badRequest("state must be open or closed"))
+		return
+	}
 	oldQty, avgCost, err := st.Repo.Positions.QtyAndCost(id)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no position"))
@@ -361,9 +383,15 @@ func patchPosition(c *gin.Context, st *AppState) {
 				class, _ := models.ParseAssetClass(classRaw)
 				bucket = rules.BucketFor(class)
 			}
+			if math.Abs(sold) <= 1e-9 {
+				return nil
+			}
+			kind, ref := rules.CashSell, fmt.Sprintf("sell position %s", id)
+			if sold < 0 {
+				kind, ref = rules.CashBuy, fmt.Sprintf("buy position %s", id)
+			}
 			return rules.RecordOn(tx, rules.NewCashEntry{
-				Kind: rules.CashSell, Amount: sold * avgCost,
-				Reference: fmt.Sprintf("sell position %s", id), Bucket: bucket,
+				Kind: kind, Amount: sold * avgCost, Reference: ref, Bucket: bucket,
 			}, tstampNow(), models.ModeLong)
 		}); err != nil {
 		respondErr(c, internalErr(err))
@@ -512,24 +540,40 @@ func approveSignal(c *gin.Context, st *AppState) {
 		return
 	}
 	note := fmt.Sprintf("decision %s", id)
-	_, err = st.Repo.Fills.TradedNote(note, sig.InstrumentID)
-	recorded := err == sql.ErrNoRows
-	if err == sql.ErrNoRows {
-		if rerr := trades.Record(st.Pool, sig.InstrumentID, side, fillQty, fillPrice, &note, &when, mode); rerr != nil {
-			respondErr(c, badRequest(rerr.Error()))
-			return
+	recorded := false
+	var recordErr error
+	err = st.Repo.Fills.Record(func(tx *sql.Tx) error {
+		n, err := st.Repo.Signals.ApproveTx(tx, id, fillQty, fillPrice, time.Now())
+		if err != nil {
+			return err
 		}
-		if aerr := st.Repo.Positions.ApplyExit(sig.InstrumentID, string(mode),
+		if n == 0 {
+			return badRequest("decision " + id + " is already decided")
+		}
+		if _, found, err := repo.NewFillTx(tx).TradedNote(note, sig.InstrumentID); err != nil {
+			return err
+		} else if found {
+			return nil
+		}
+		if rerr := trades.RecordOn(tx, sig.InstrumentID, side, fillQty, fillPrice, &note, &when, mode); rerr != nil {
+			recordErr = rerr
+			return rerr
+		}
+		if aerr := st.Repo.Positions.ApplyExitTx(tx, sig.InstrumentID, string(mode),
 			nullFloat(sig.Stop), nullFloat(sig.Target)); aerr != nil {
-			respondErr(c, internalErr(aerr))
-			return
+			return aerr
 		}
-	} else if err != nil {
-		respondErr(c, internalErr(err))
-		return
-	}
-	if err := st.Repo.Signals.Approve(id, fillQty, fillPrice, time.Now()); err != nil {
-		respondErr(c, internalErr(err))
+		recorded = true
+		return nil
+	})
+	if err != nil {
+		if apiErr, ok := err.(*ApiError); ok {
+			respondErr(c, apiErr)
+		} else if recordErr != nil {
+			respondErr(c, badRequest(recordErr.Error()))
+		} else {
+			respondErr(c, internalErr(err))
+		}
 		return
 	}
 	slog.Info("decision approved", "id", id, "side", side, "qty", fillQty, "price", fillPrice,

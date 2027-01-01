@@ -2,6 +2,7 @@ package repo
 
 import (
 	"database/sql"
+	"math"
 	"strings"
 	"time"
 
@@ -21,9 +22,10 @@ type DashboardTag struct {
 	Trades      string
 	Ledger      string
 	Positions   string
+	Instruments string
+	Bars        string
 	Settings    string
 	Pending     int64
-	Instruments int64
 }
 
 type DecisionTag struct {
@@ -45,17 +47,24 @@ func NewFingerprints(db *sql.DB) *Fingerprints { return &Fingerprints{db: db} }
 func (f *Fingerprints) Dashboard(mode string) (DashboardTag, error) {
 	var t DashboardTag
 	err := f.db.QueryRow(
-		`SELECT (SELECT COALESCE(MAX(created_at),'') FROM signals WHERE mode = ?) AS signals,
+		`SELECT (SELECT COALESCE(MAX(created_at),'') || ':' || COUNT(*) FROM signals WHERE mode = ?) AS signals,
                 (SELECT COUNT(*) FROM signals WHERE mode = ? AND status = 'pending') AS pending,
-                (SELECT COALESCE(MAX(traded_at),'') FROM trades WHERE mode = ?) AS trades,
-                (SELECT COALESCE(MAX(ts),'') FROM cash_ledger WHERE mode = ?) AS ledger,
+                (SELECT COALESCE(MAX(traded_at),'') || ':' || COUNT(*) || ':'
+                        || COALESCE(SUM(qty * price), 0) || ':' || COALESCE(SUM(COALESCE(realised, 0)), 0)
+                   FROM trades WHERE mode = ?) AS trades,
+                (SELECT COALESCE(MAX(ts),'') || ':' || COUNT(*) || ':' || COALESCE(SUM(amount), 0)
+                   FROM cash_ledger WHERE mode = ?) AS ledger,
                 (SELECT COALESCE(group_concat(id || ':' || qty || ':' || avg_cost || ':'
                          || COALESCE(stop, '') || ':' || COALESCE(target, '') || ':' || state), '')
                    FROM positions WHERE mode = ?) AS positions,
-                (SELECT COUNT(*) FROM instruments WHERE active = 1) AS instruments,
+                (SELECT COALESCE(group_concat(id || ':' || symbol || ':' || class || ':' || name || ':'
+                         || active), '') FROM instruments) AS instruments,
+                (SELECT COALESCE(MAX(ts),'') || ':' || COUNT(*) || ':' || COALESCE(SUM(close), 0)
+                   FROM bars) AS bars,
                 (SELECT COALESCE(group_concat(key || '=' || value), '') FROM settings) AS settings`,
 		mode, mode, mode, mode, mode,
-	).Scan(&t.Signals, &t.Pending, &t.Trades, &t.Ledger, &t.Positions, &t.Instruments, &t.Settings)
+	).Scan(&t.Signals, &t.Pending, &t.Trades, &t.Ledger, &t.Positions, &t.Instruments,
+		&t.Bars, &t.Settings)
 	return t, err
 }
 
@@ -301,7 +310,9 @@ func (r *Instruments) Promote(code, class, name string) error {
 	_, err := r.db.Exec(
 		`INSERT INTO instruments (id, symbol, class, name, currency, active)
          VALUES (?, ?, ?, ?, 'INR', 1)
-         ON CONFLICT(symbol) DO UPDATE SET active = 1`, ids.New(), code, class, name)
+         ON CONFLICT(symbol) DO UPDATE SET active = 1, class = excluded.class,
+           name = CASE WHEN excluded.name <> '' AND excluded.name <> excluded.symbol
+                       THEN excluded.name ELSE name END`, ids.New(), code, class, name)
 	return err
 }
 
@@ -445,7 +456,7 @@ func (p *Positions) Patch(id string, oldQty float64, patch PositionPatch,
 			return err
 		}
 		sold := oldQty - *patch.Qty
-		if sold > 0 {
+		if math.Abs(sold) > 1e-9 {
 			var instrumentID string
 			if err := tx.QueryRow("SELECT instrument_id FROM positions WHERE id = ?", id).Scan(&instrumentID); err != nil {
 				return err
@@ -479,19 +490,11 @@ func (p *Positions) Patch(id string, oldQty float64, patch PositionPatch,
 	return tx.Commit()
 }
 
-func (p *Positions) ApplyExit(instrumentID, mode string, stop, target *float64) error {
-	tx, err := p.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := applyExitOn(tx, instrumentID, mode, stop, target); err != nil {
-		return err
-	}
-	return tx.Commit()
+func (p *Positions) ApplyExitTx(tx *sql.Tx, instrumentID, mode string, stop, target *float64) error {
+	return applyExitTx(tx, instrumentID, mode, stop, target)
 }
 
-func applyExitOn(tx *sql.Tx, instrumentID, mode string, stop, target *float64) error {
+func applyExitTx(tx *sql.Tx, instrumentID, mode string, stop, target *float64) error {
 	if stop == nil && target == nil {
 		return nil
 	}
@@ -603,11 +606,14 @@ func (s *Signals) ApprovalInput(id string) (ApprovalInput, error) {
 	return a, err
 }
 
-func (s *Signals) Approve(id string, qty, price float64, now time.Time) error {
-	_, err := s.db.Exec(
+func (s *Signals) ApproveTx(tx *sql.Tx, id string, qty, price float64, now time.Time) (int64, error) {
+	res, err := tx.Exec(
 		`UPDATE signals SET status = 'approved', status_at = ?, filled_qty = ?, filled_price = ?
-         WHERE id = ?`, tstamp.From(now), qty, price, id)
-	return err
+         WHERE id = ? AND status = 'pending'`, tstamp.From(now), qty, price, id)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 func (s *Signals) RejectOne(id string, reason *string, now time.Time) (int64, error) {
@@ -655,7 +661,7 @@ func (s *Signals) PostPlan(legs []PlanLegPost, when, now time.Time, mode string,
              WHERE id = ?`, tstamp.From(now), leg.Qty, leg.Price, leg.ID); err != nil {
 			return nil, &InternalError{Err: err}
 		}
-		if err := applyExitOn(tx, leg.InstrumentID, mode, leg.Stop, leg.Target); err != nil {
+		if err := applyExitTx(tx, leg.InstrumentID, mode, leg.Stop, leg.Target); err != nil {
 			return nil, &InternalError{Err: err}
 		}
 		posted = append(posted, leg.ID)
@@ -702,6 +708,35 @@ func (s *Signals) Anchor(id string) (QueueAnchor, error) {
 		`SELECT created_at, id FROM signals WHERE plan_id = ?
          ORDER BY created_at DESC, id DESC LIMIT 1`, plan.String).Scan(&a.CreatedAt, &a.ID)
 	return a, err
+}
+
+func (s *Signals) ForInstrument(instrumentID string, limit int) ([]QueueSignal, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.Query(
+		`SELECT s.id, i.symbol, i.name, i.class, s.action, s.qty, s.confidence, s.entry, s.stop,
+                s.target, s.valid_until, s.reason_json, s.created_at, s.status, s.status_reason,
+                s.filled_qty, s.filled_price, (SELECT p.id FROM signals p WHERE p.id = s.plan_id),
+                s.conversation_id, s.mode
+         FROM signals s JOIN instruments i ON i.id = s.instrument_id
+         WHERE s.instrument_id = ? AND s.action <> 'BLOCKED'
+         ORDER BY s.created_at DESC, s.id DESC LIMIT ?`, instrumentID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []QueueSignal{}
+	for rows.Next() {
+		var r QueueSignal
+		if err := rows.Scan(&r.ID, &r.Symbol, &r.Name, &r.Class, &r.Action, &r.Qty, &r.Confidence,
+			&r.Entry, &r.Stop, &r.Target, &r.ValidUntil, &r.ReasonJSON, &r.CreatedAt, &r.Status,
+			&r.StatusReason, &r.FilledQty, &r.FilledPrice, &r.PlanID, &r.ConversationID, &r.Mode); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (s *Signals) Page(mode models.Mode, status, cursorAt, cursorID string, limit int) ([]QueueSignal, error) {
@@ -813,11 +848,14 @@ func (s *Signals) SchemeCode(instrumentID string) (sql.NullString, error) {
 	return stored, err
 }
 
-func (f *Fills) TradedNote(note, instrumentID string) (string, error) {
+func (f *FillTx) TradedNote(note, instrumentID string) (string, bool, error) {
 	var id string
-	err := f.db.QueryRow("SELECT id FROM trades WHERE note = ? AND instrument_id = ?",
+	err := f.tx.QueryRow("SELECT id FROM trades WHERE note = ? AND instrument_id = ?",
 		note, instrumentID).Scan(&id)
-	return id, err
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	return id, err == nil, err
 }
 
 type NewsHeadline struct {

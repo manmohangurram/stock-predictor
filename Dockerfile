@@ -32,7 +32,7 @@ WORKDIR /app
 COPY --from=builder /app/stock-predictor /usr/local/bin/stock-predictor
 COPY --from=frontend /app/web/dist ./web/dist
 
-# The server has no authentication on purpose: it is meant for a home LAN.
+# The app has one admin login and scoped MCP keys, but is still meant for a home LAN.
 # Binding 0.0.0.0 is what makes it usable in a container, so publish the port
 # only on a trusted network and never port-forward it to the internet.
 ENV BIND=0.0.0.0:8080 \

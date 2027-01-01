@@ -10,8 +10,8 @@ DB schema, API JSON, prompt files, the four env vars, and the `enc:v1:` secret f
 byte-compatible on XChaCha20-Poly1305, existing databases decrypt unchanged).
 
 The Go module lives at the repo root (`go.mod`), packages under `internal/`. `go:embed` serves the
-migrations from a copy at `internal/db/migrations/` (embed cannot cross the module root); the source
-of truth for schema remains `migrations/*.sql` — copy again if a new migration lands.
+migrations from `internal/db/migrations/` — the only migration tree there is; do not recreate
+`migrations/` at the repo root.
 
 ## Behaviour requested during the migration (2026-11-16)
 
@@ -80,7 +80,7 @@ provider keys are reused.
 - [x] `internal/schedule` — `schedule.rs`: IST session window, three trade slots, IST day (tests green)
 - [x] `internal/engine` — `engine.rs`: `PollOnce`, `pollInstrument` (trailed stop, clamp, band trigger,
       call gate, rules-only fallback, rotation, two-phase decide, blocked/refused rows, push), `Advise`,
-      `DecideOne`, `PlanStock`/`PlanTrade`/`PlanFunds`, `ExpireTradePositions`, `RefreshNews`,
+      `DecideOne`, `PlanStock`/`PlanTrade`/`PlanFunds`, `ExitTradePositions`, `RefreshNews`,
       `FormatBook`, window/daily renderers (tests green). **Wiring note:** the four inputs that live in
       not-yet-ported modules are injected on `EngineDeps` — `CandidateBlock`/`SweepGlances` (trend),
       `DailyList` (benchmark), `NewsSearch` (googlenews), `Fundamentals` (fundamentals). Nil means the
@@ -93,7 +93,7 @@ provider keys are reused.
        the add-dialog Escape check, and a search with live Yahoo results (upstream returned 429 during the
        walk). The desktop pages, decisions, fills, archive/restore, audit and settings were walked and are
        green on 2026-11-17; three bugs found there are fixed.
-2. [ ] Cutover: ship the Go binary, then delete `src/`, `Cargo.toml`, `build.rs`, benches
+2. [x] Cutover: the Go binary is shipped and `src/`, `Cargo.toml`, `build.rs` and the old benches are gone.
 
 CI and packaging are updated for the Go tree: `.github/workflows/ci.yml` now runs module-tidiness,
 gofmt, build, vet, tests and all three benchmark suites (Rust jobs removed); the `Dockerfile`

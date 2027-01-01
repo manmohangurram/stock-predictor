@@ -120,9 +120,11 @@ async function signOutAll(): Promise<void> {
     busySessions.value = true;
     try {
         await api.revokeAllSessions();
-    } finally {
         auth.set(null);
         window.location.href = "/login";
+    } catch (e) {
+        error.value = String(e);
+        busySessions.value = false;
     }
 }
 

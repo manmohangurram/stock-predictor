@@ -72,6 +72,12 @@ func bar(close, high, low float64, volume int64) models.Bar {
 	}
 }
 
+func barWithOpen(open, high, low, close float64) models.Bar {
+	return models.Bar{
+		Ts: "2026-11-06T00:00:00Z", Open: open, High: high, Low: low, Close: close, Volume: 1000,
+	}
+}
+
 func series(n int, step float64) []models.Bar {
 	out := make([]models.Bar, n)
 	for i := range out {
@@ -291,5 +297,41 @@ func TestCandidateMFBuyCarriesNoStop(t *testing.T) {
 	}
 	if c.Stop != nil || c.Target != nil {
 		t.Fatal("a fund buy has no price to stop at")
+	}
+}
+
+func TestAFlatRSISeriesIsNeutral(t *testing.T) {
+	ind, err := ComputeIndicators(series(20, 0.0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ind.RSI14 != 50 {
+		t.Fatalf("flat series RSI %v, want 50", ind.RSI14)
+	}
+}
+
+func TestTheShortCardRangeUsesOnlyTheLastYear(t *testing.T) {
+	bars := series(300, 0.0)
+	for i := 0; i < 48; i++ {
+		bars[i] = bar(1000, 1001, 999, 1000)
+	}
+	today := time.Date(2026, 11, 9, 6, 0, 0, 0, time.UTC)
+	c := ComputeShortContext(bars, nil, today)
+	if c.From52wHighPct == nil || *c.From52wHighPct > 5 {
+		t.Fatalf("a two-year-old peak set the 52-week high: %v", c.From52wHighPct)
+	}
+}
+
+func TestTheShortCardATRUsesThePriorClose(t *testing.T) {
+	bars := series(15, 0.0)
+	bars[0] = bar(100, 101, 99, 1000)
+	bars[1] = barWithOpen(150, 151, 149, 150)
+	for i := 2; i < len(bars); i++ {
+		bars[i] = bar(150, 151, 149, 1000)
+	}
+	today := time.Date(2026, 11, 9, 6, 0, 0, 0, time.UTC)
+	c := ComputeShortContext(bars, nil, today)
+	if c.ATR14 == nil || *c.ATR14 < 5 {
+		t.Fatalf("the gap from the prior close was dropped: %v", c.ATR14)
 	}
 }

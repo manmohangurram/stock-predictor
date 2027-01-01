@@ -11,7 +11,7 @@ export async function ensureSearchHit(hit: Hit, watched: Set<string>): Promise<v
   }
   if (watched.has(hit.code)) return;
   try {
-    await api.addWatch(hit.code, hit.name, hit.class);
+    await api.addWatch(hit.code, hit.name);
   } catch (e) {
     // Already watching or already in the book is fine: the page is what we want.
     const text = String(e).toLowerCase();

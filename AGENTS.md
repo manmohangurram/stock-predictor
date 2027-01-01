@@ -90,9 +90,9 @@ files directly when you need exact wording.
   re-entering them. Everything else — budget, limits, provider and keys, ntfy/PushGo toggles,
   polling cadence, the proxy bypass — is a `settings` row, edited on the Settings page and applied
   without a restart.
-- The settings page is six routed tabs (`/settings/:tab`), each stamped on its own.
+- The settings page is six settings tabs (`/settings/:tab`), each stamped on its own, plus `/settings/access` and `/settings/logs`.
 - Prompt files: `prompts/{decide_v1,escalate_v1,rotate_v1,plan_stock_v1,plan_mf_v1,plan_trade_v1,watch_v1,news_analyse_v1,wire_read_v1,wire_triage_v1}.md`.
-  Two book calls, two books, two purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy
+  Two book calls, two books, three purses: `plan_stock_v1` (whole stock book, 0–3 moves, every buy
   carries a stop and target, stored as one `plan_id` group) and `plan_mf_v1` (fund book only, 0–2
   moves sized in rupees, no stops — a fund has no price to stop at). Both daily plans are asked on
   the first tick at or after 09:05 IST (`stock_plan_last` / `mf_plan_last`), whether or not the scan
@@ -108,8 +108,8 @@ files directly when you need exact wording.
   `BBOX.NS`), so a hit is checked against the name's own words and dropped when they are absent.
   The query carries the window as operators — `after:YYYY-MM-DD lang:en` — and a result older than
   three days, undated or untitled is dropped anyway.
-- The proxy is chosen only by the database: `internal/httpx` is the one client builder and calls
-  `.no_proxy()` first, so `HTTP_PROXY` can never win.
+- The proxy is chosen only by the database: `internal/httpx` is the one client builder and sets
+  `Transport.Proxy` from the stored setting (nil for direct), so `HTTP_PROXY` can never win.
 
 ## Project structure: where a change goes
 
@@ -130,6 +130,7 @@ below it and never reaches around it.
 | `internal/trend`                                                                | the short-term list and the evidence block `plan_trade_v1` reads.                                           |
 | `internal/wire`                                                                 | the once-a-day wire read (`wire_read_v1`) every plan consumes.                                              |
 | `internal/benchmark`                                                            | the long-term list: the Nifty 100 ranked by return.                                                         |
+| `internal/listing`                                                              | fresh IPO listings: discovery, minute pricing, the listing-day trigger and the first-week panel.            |
 | `internal/scan`, `internal/screen`, `internal/watchlist`                        | the watch scan, the turn test, and the waiting room the Book shows.                                         |
 | `internal/fundscan`, `internal/ipo`                                             | fund discovery, and one issue from application to listing.                                                  |
 | `internal/trades`                                                               | fills, the position projection and the cash ledger, in one transaction.                                     |
@@ -241,7 +242,7 @@ checklist that keep this app looking like one hand drew it. Then obey `.interfac
 
 Non-negotiables it enforces here: one alignment rule per table (text left, numbers right), no
 column whose content can force the table wider than the page (long text wraps in its own cell),
-and no new rail item appended to a growing list — a page joins a group.
+and no new navigation item appended to a growing list — a page joins a group.
 
 A UI change is done when a headless screenshot shows it, at 1440 and 390, not when the file is
 written — and when the alignment is measured, not eyeballed: `getBoundingClientRect()` on the

@@ -348,3 +348,49 @@ func TestRejectingOneLegRejectsThePlan(t *testing.T) {
 func itoa(v int64) string {
 	return fmt.Sprint(v)
 }
+
+func TestTheDashboardETagMovesWhenOnlyAPriceChanges(t *testing.T) {
+	pool, r, id := setup(t)
+	if err := trades.Record(pool, id, trades.SideBuy, 10, 100, nil, nil, models.ModeLong); err != nil {
+		t.Fatal(err)
+	}
+	req := withAuth(httptest.NewRequest(http.MethodGet, "/api/dashboard?mode=long", nil))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	etag := w.Header().Get("ETag")
+	if etag == "" || w.Code != http.StatusOK {
+		t.Fatalf("etag %q code %d", etag, w.Code)
+	}
+	if _, err := pool.Exec(
+		`INSERT INTO bars (instrument_id, ts, open, high, low, close, resolution)
+         VALUES (?, '2026-12-28T00:00:00Z', 100, 110, 99, 109, 'daily')`, id); err != nil {
+		t.Fatal(err)
+	}
+	code, _ := do(t, r, http.MethodGet, "/api/dashboard?mode=long", nil,
+		map[string]string{"If-None-Match": etag})
+	if code != http.StatusOK {
+		t.Fatalf("a new price answered %d", code)
+	}
+}
+
+func TestTheDecisionsETagCoversTheCursorAndLimit(t *testing.T) {
+	pool, r, id := setup(t)
+	if _, err := pool.Exec(
+		`INSERT INTO signals (id, instrument_id, action, qty, entry, created_at, status, mode)
+         VALUES (?, ?, 'BUY', 1, 100, '2026-12-28T04:00:00Z', 'pending', 'long')`,
+		ids.New(), id); err != nil {
+		t.Fatal(err)
+	}
+	req := withAuth(httptest.NewRequest(http.MethodGet, "/api/decisions?status=pending&mode=long&limit=1", nil))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	etag := w.Header().Get("ETag")
+	if etag == "" || w.Code != http.StatusOK {
+		t.Fatalf("etag %q code %d", etag, w.Code)
+	}
+	code, _ := do(t, r, http.MethodGet, "/api/decisions?status=pending&mode=long&limit=2", nil,
+		map[string]string{"If-None-Match": etag})
+	if code != http.StatusOK {
+		t.Fatalf("a different limit answered %d", code)
+	}
+}

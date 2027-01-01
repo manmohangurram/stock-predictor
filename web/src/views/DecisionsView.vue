@@ -47,6 +47,7 @@ const pageIndex = ref(0);
 /** Where each page starts and the cursor that fetches it; the cursor cannot go backwards. */
 const marks = ref<{ cursor: string | null; start: number }[]>([{ cursor: null, start: 1 }]);
 let etag: string | null = null;
+let loadSeq = 0;
 
 const HORIZONS: { id: Horizon; label: string }[] = [
     { id: "all", label: "All" },
@@ -194,6 +195,7 @@ function reset(): void {
 async function load(index = pageIndex.value): Promise<void> {
     const mark = marks.value[index];
     if (!mark) return;
+    const seq = ++loadSeq;
     pageIndex.value = index;
     try {
         const res = await api.decisions({
@@ -204,7 +206,7 @@ async function load(index = pageIndex.value): Promise<void> {
             etag: index === 0 ? etag : null,
             focus: index === 0 ? focusId.value : null,
         });
-        if (res.notModified) return;
+        if (seq !== loadSeq || res.notModified) return;
         const data = res.data!;
         page.value = data;
         rows.value = data.rows;
@@ -217,9 +219,9 @@ async function load(index = pageIndex.value): Promise<void> {
         error.value = "";
         if (index === 0) void revealFocus();
     } catch (e) {
-        error.value = String(e);
+        if (seq === loadSeq) error.value = String(e);
     } finally {
-        loaded.value = true;
+        if (seq === loadSeq) loaded.value = true;
     }
 }
 

@@ -9,6 +9,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import { ChevronRight, RefreshCw, Trash2, Wallet } from "lucide-vue-next";
 import {
     api,
+    dashboardCached,
     type Dashboard,
     type FreshListing,
     type Mode,
@@ -284,23 +285,32 @@ const bandText = (r: FreshListing): string =>
         ? `${money(r.band_low, 0)}–${money(r.band_high, 0)}`
         : "—";
 
+const dashEtags: Partial<Record<Mode, string>> = {};
+let loadSeq = 0;
+
 async function load(): Promise<void> {
+    const seq = ++loadSeq;
     busy.value = true;
     try {
-        if (!isIpo.value) {
-            data.value = await api.dashboard(dashMode.value);
+        if (!isIpo.value && !isWatching.value) {
+            const mode = dashMode.value;
+            const res = await dashboardCached(mode, dashEtags[mode] ?? null);
+            if (seq !== loadSeq) return;
+            if (!res.notModified && res.data) data.value = res.data;
+            if (res.etag) dashEtags[mode] = res.etag;
         }
         error.value = "";
         if (isWatching.value) {
             await loadWatch();
+            if (seq !== loadSeq) return;
         } else if (!isIpo.value) {
             void loadSparks(data.value!.positions);
             void loadPending(dashMode.value);
         }
     } catch (e) {
-        error.value = String(e);
+        if (seq === loadSeq) error.value = String(e);
     } finally {
-        busy.value = false;
+        if (seq === loadSeq) busy.value = false;
     }
 }
 
@@ -337,7 +347,7 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
             <button class="d-btn d-btn-xs" type="button" @click="load()">Retry</button>
         </div>
 
-        <template v-else-if="data || isIpo">
+        <template v-else-if="data || isIpo || isWatching">
             <header class="pg-top">
                 <div class="pg-main">
                     <div class="pg-eyebrow">
@@ -792,19 +802,17 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                                     v-for="r in watchRows"
                                     :key="r.id"
                                     class="wrow"
-                                    tabindex="0"
-                                    role="link"
-                                    :aria-label="`${prettyName(r.name)}, open the stock page`"
                                     @click="openWatch(r)"
-                                    @keydown.enter="openWatch(r)"
-                                    @keydown.space.prevent="openWatch(r)"
                                 >
                                     <td class="nm">
                                         <div class="nm-line">
                                             <div class="nm-id">
-                                                <span class="nm-name">{{
-                                                    prettyName(r.name)
-                                                }}</span>
+                                                <RouterLink
+                                                    class="nm-name"
+                                                    :to="`/i/${encodeURIComponent(r.symbol)}`"
+                                                    @click.stop
+                                                    >{{ prettyName(r.name) }}</RouterLink
+                                                >
                                                 <span class="tk"
                                                     >{{ shortSymbol(r.symbol)
                                                     }}<template v-if="r.sessions !== null">
@@ -863,9 +871,11 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                         </table>
                         <p v-if="!watchRows.length" class="empty-note">
                             {{
-                                watchBy
-                                    ? "No watched stock in this filter."
-                                    : "No stock is being watched yet."
+                                busy
+                                    ? "Reading watched names…"
+                                    : watchBy
+                                      ? "No watched stock in this filter."
+                                      : "No stock is being watched yet."
                             }}
                         </p>
                         <AppPager
@@ -882,6 +892,7 @@ watch([mode, watchOffset, watchLimit, watchBy], load);
                 </section>
             </template>
         </template>
+        <p v-else class="empty-note">Reading the book…</p>
     </div>
 </template>
 

@@ -131,7 +131,7 @@ function decisionCard(reply: string, when: string, names: Record<string, string>
     r.entry !== null ? figure("Entry", money(r.entry)) : "",
     r.stop !== null ? figure("Stop", money(r.stop)) : "",
     r.target !== null ? figure("Target", money(r.target)) : "",
-    r.confidence ? figure("Confidence", r.confidence) : "",
+    r.confidence ? figure("Confidence", escapeHtml(r.confidence)) : "",
   ].join("");
   const wants = r.wantsHeadlines.length
     ? `<p class="answer-note">Asked for headline ${r.wantsHeadlines.join(", ")}${
@@ -143,7 +143,7 @@ function decisionCard(reply: string, when: string, names: Record<string, string>
         .map((c) => `<span class="chip">source ${c}</span>`)
         .join("")}</div>`
     : "";
-  return `<article class="answer" data-verdict="${r.verdict.toLowerCase()}">
+  return `<article class="answer" data-verdict="${escapeHtml(r.verdict.toLowerCase())}">
     ${head(r.verdict, tone, r.verdict === "PASS" ? "Passed" : "Decision")}
     <div class="answer-body">
       ${figures ? `<div class="answer-figures">${figures}</div>` : ""}

@@ -22,8 +22,11 @@ func TestAFoldedSeriesGivesTheSameIndicators(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SMA50 != want.SMA50 {
-		t.Fatalf("SMA50 comes from the daily rows and must be identical: %.9f vs %.9f", got.SMA50, want.SMA50)
+	if got.SMA50 != want.SMA50 || got.SMA10 != want.SMA10 || got.Bars != len(daily)+182 {
+		t.Fatalf("daily indicators: %+v vs %+v", got, want)
+	}
+	if !got.HasShort() || !got.HasRsi() || !got.HasMedium() || !got.HasLong() {
+		t.Fatalf("folded series must report its session count: %+v", got)
 	}
 	// RSI and ATR are Wilder-smoothed from the start of the series, so a shorter past leaves a
 	// residue: after 70 sessions the seed's weight is (13/14)^70, under 0.6%. The folded series is

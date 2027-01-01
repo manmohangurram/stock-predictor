@@ -47,45 +47,56 @@ Then, with the MCP attached to that page:
 | Wrong password                      | _That password does not match._, and the band takes focus                 |
 | Signed out, any page                | Redirects to `/login`; the book never flashes                             |
 | Refresh                             | A reload keeps the session (the HttpOnly cookie mints a new access token) |
-| Sign out (settings rail)            | Returns to `/login`; the old refresh token is refused                     |
+| Sign out (account menu)             | Returns to `/login`; the old refresh token is refused                     |
 | Password change (Settings → Access) | Ends every session and returns to `/login`                                |
 
-## 1. Rail (every page)
+## 1. Shell (every page)
 
-| Control      | Must do                 | How to check                                                                            |
-| ------------ | ----------------------- | --------------------------------------------------------------------------------------- |
-| Ledger       | Go to `/`               | `nav.rail a[href="/"]` exists                                                           |
-| Audit        | Go to `/calls`          | `href="/calls"`                                                                         |
-| Settings     | Go to `/settings`       | `href="/settings"`                                                                      |
-| Archived     | Go to `/archived`       | `href="/archived"`                                                                      |
-| Market state | Dot + words + next open | `.rail-market .lbl` non-empty; `[data-market][data-state]` is `open`/`closed`/`holiday` |
+| Control      | Must do                   | How to check                                                      |
+| ------------ | ------------------------- | ----------------------------------------------------------------- |
+| Book         | Go to `/`                 | `.topnav a[href="/"]` exists                                      |
+| Suggestions  | Go to `/decisions`        | `.topnav a[href="/decisions"]`                                    |
+| News         | Go to `/news`             | `.topnav a[href="/news"]`                                         |
+| Archived     | Go to `/archived`         | `.topnav a[href="/archived"]`                                     |
+| Audit        | Go to `/calls`            | `.topnav a[href="/calls"]`                                        |
+| Account menu | Settings, theme, sign out | `.acct-menu` opens; Settings goes to `/settings`                  |
+| Market state | Dot + words + next open   | `.mkt` non-empty; `.mkt[data-state]` is `open`/`closed`/`holiday` |
+| Skip link    | Focuses the page content  | `.skip[href="#main"]` exists and is first in tab order            |
 
-The rail is a frame: it never scrolls, and only `.main` moves.
+On a phone the destinations move to a bottom tab bar with the same links.
 
 ## 2. Ledger — long-term (`/`)
 
-| Control                        | Must do                                                                                                        |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| Head figures                   | Invested, Now, Unrealised, Free to deploy — the last with _of 2,00,000_                                        |
-| Search icon (top bar)          | Opens the search popup (§4); no page carries an add control                                                    |
-| Long-term / Short-term tabs    | `href="/?mode=long"` / `/?mode=trade`; the active one has `aria-current="page"`                                |
-| Suggestion filter icons        | `href` carries `?mode=long&decisions=pending                                                                   | approved | rejected | all` |
-| Approve (✓)                    | Opens `.approve-form` **unhidden**, pre-filled with qty/price/date; no money moves yet                         |
-| Approve → Post fill            | Records the fill, decision leaves the pending list, position size changes                                      |
-| Cancel                         | The open form hides, nothing written                                                                           |
-| Reject (✕)                     | Opens `.reject-form` with a reason field                                                                       |
-| Reject → **Reject suggestion** | Suggestion leaves pending; no money moves                                                                      |
-| Stocks table                   | Holding, Qty, Bought, Invested, Now, Value, P&L, Signal, Exit plan — numbers right-aligned to their own header |
-| Empty suggestions box          | _Nothing under review._                                                                                        |
+| Control               | Must do                                                                                                        |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Head figures          | Portfolio value, unrealised P&L and free-to-deploy from the dashboard                                          |
+| Search icon (top bar) | Opens the search popup (§4); no page carries an add control                                                    |
+| Book tabs             | Long-term · Short-term · IPO · Watching; the active one has `aria-pressed="true"` and the URL carries `?mode=` |
+| Pending strip         | Shows the waiting count and links to `/decisions`; deciding happens on that page, not here                     |
+| Stocks table          | Holding, Qty, Invested, Now, Value, P&L, Signal, Exit plan — numbers right-aligned to their own header         |
+| Recent fills          | Newest five fills, grouped by day, with signed net                                                             |
+| Empty book            | _Nothing here yet — add an instrument above._                                                                  |
 
 ## 3. Ledger — short-term (`/?mode=trade`)
 
-| Control        | Must do                                                           |
-| -------------- | ----------------------------------------------------------------- |
-| Title          | **Short-term book**, subtitle _separate capital, separate limits_ |
-| Free to deploy | The **trade** purse, not the long one                             |
-| Section        | **Short-term positions** only — long holdings absent              |
-| Suggestions    | Trade-purse suggestions only; an expiry SELL shows its reason     |
+| Control        | Must do                                                                |
+| -------------- | ---------------------------------------------------------------------- |
+| Subtitle       | _Short-term book · separate purse_                                     |
+| Free to deploy | The **trade** purse, not the long one                                  |
+| Section        | Trade-purse positions only — long holdings absent                      |
+| Pending strip  | Links to `/decisions?mode=trade`; a trade expiry SELL shows its reason |
+
+## 3a. Suggestions (`/decisions`)
+
+| Control                    | Must do                                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Horizon and status filters | All / Long / Short and Pending / Approved / Rejected, carried in the URL (`?mode=&status=`)             |
+| Pending wire suggestions   | Wait on the same page and approve or reject without moving money                                        |
+| Approve a decision or plan | Opens the sign-off form pre-filled with qty/price or amount/NAV; posting records the fill(s) atomically |
+| Cancel                     | Closes the form; nothing is written                                                                     |
+| Reject                     | Takes an optional reason; a plan is rejected whole; no money moves                                      |
+| Pager                      | Pages forward with a cursor; the server answers 304 when nothing changed                                |
+| Empty queue                | Shows a loading sentence while reading, then the empty state after `loaded`                             |
 
 ## 4. Search popup (every page)
 
@@ -103,14 +114,14 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 
 ## 5. Fund suggestions (`plan_mf_v1`)
 
-| Control                                       | Must do                                                                                          |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Ledger suggestions box                        | A fund plan sits under **Funds**, never **Stocks**                                               |
-| Plan docket                                   | `Amount 2,250.00` per move, never `Qty`/`Stop`/`Target` — a fund exits at a NAV                  |
-| Approve a fund plan move                      | Fields are **Amount ₹** and **NAV** (NAV prefilled), _Proposed_ reads _size on approval · NAV …_ |
-| Post the fill                                 | Units are `amount ÷ NAV`, floored to 3 decimals, and the money leaves the **fund** purse         |
-| Approve a fund plan with an empty stock purse | It posts — the check reads the fund purse, not the main one                                      |
-| A fund held with a NAV series                 | The daily fund scan refreshes its bars and proposes no signal                                    |
+| Control                                       | Must do                                                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Suggestions page (`/decisions`)               | A fund plan sits under its own fund plan card with _Amount_ per move, never _Qty_/_Stop_/_Target_ |
+| Plan docket                                   | `Amount 2,250.00` per move, never `Qty`/`Stop`/`Target` — a fund exits at a NAV                   |
+| Approve a fund plan move                      | Fields are **Amount ₹** and **NAV** (NAV prefilled), _Proposed_ reads _size on approval · NAV …_  |
+| Post the fill                                 | Units are `amount ÷ NAV`, floored to 3 decimals, and the money leaves the **fund** purse          |
+| Approve a fund plan with an empty stock purse | It posts — the check reads the fund purse, not the main one                                       |
+| A fund held with a NAV series                 | The daily fund scan refreshes its bars and proposes no signal                                     |
 
 ## 6. Instrument page (`/i/INFY.NS`)
 
@@ -128,8 +139,7 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Archive (held)             | Disabled, with _cannot be archived — sell it first_                                                                                             |
 | Delete (not held)          | Opens a dialog; typing the symbol enables _Delete instrument_, which removes that stock and its records and returns to the ledger               |
 | Delete (held)              | Disabled, with _cannot be deleted — sell it first_                                                                                              |
-| Suggestion tabs            | `href` carries `?decisions=pending                                                                                                              | approved | rejected | all` |
-| A suggestion row           | Clicking or pressing Enter opens Suggestions on that signal's status tab and purse, with the page starting at it and its card outlined          |
+| Suggestion links           | Open `/decisions` with the signal's status tab and purse, with the page starting at it and its card outlined                                    |
 | Headline links             | Open the publisher in a new tab                                                                                                                 |
 
 ## 7. Archived (`/archived`)
@@ -166,16 +176,17 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | Risk limits   | Per-purse min/max profit and trade size, long and trade separately                                                                                                                           |
 | Model         | Provider, model, base URL, key — a stored key is never shown again                                                                                                                           |
 | Notifications | ntfy and PushGo sections, each with an **On / Off** switch; a provider refuses to turn on without its required fields; **Send test** goes to every enabled service and reports what happened |
-| Cadence       | Poll seconds, off-hours seconds, prompt window, daily cap, minimum price move                                                                                                                |
+| Cadence       | Poll/off-hours seconds, news poll minutes, prompt window, daily cap, minimum price move, scan filters, plan run times                                                                        |
 | Network       | One **Proxy URL** field taking the complete URL with credentials (masked, write-only, blank keeps it), bypass list, **Test** and **Remove proxy**                                            |
 | Save          | Writes, says _Saved_, and the value survives a reload                                                                                                                                        |
-| Discard       | Reverts the field to the stored value without writing                                                                                                                                        |
+| Discard       | Reverts the field to the stored value without writing; switching tabs keeps a dirty draft for that tab                                                                                       |
 
-## 10. Access (`/settings/access`)
+## 10. Access (`/settings/access`) and Logs (`/settings/logs`)
 
 | Control                   | Must do                                                                                         |
 | ------------------------- | ----------------------------------------------------------------------------------------------- |
-| Access tab                | Seventh tab in the settings rail, marked current on `/settings/access`                          |
+| Access tab                | Separate route in the settings rail, marked current on `/settings/access`                       |
+| Logs tab                  | Separate route `/settings/logs`, showing recent MCP tool calls                                  |
 | Key table                 | Name, scope, prefix, created, expires, last used; a revoked key stays listed and says _revoked_ |
 | Create                    | Name, scope, lifetime (1/7/30/90/365 days or never) -- the plaintext appears once in a panel    |
 | Copy                      | Copies the token; the panel can be dismissed and the token is then gone for good                |
@@ -185,8 +196,6 @@ The rail is a frame: it never scrolls, and only `.main` moves.
 | A read key's `tools/list` | 23 read tools (book, watch room, fresh listings, IPO, news, wire, audit), no write tool at all  |
 
 ## 11. Mobile (390 x 844)
-
-× 844)
 
 | Page                | Must do                                                                  |
 | ------------------- | ------------------------------------------------------------------------ |

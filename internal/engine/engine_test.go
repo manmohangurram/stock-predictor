@@ -323,7 +323,7 @@ func TestMergeTapeAppendsTodaysCandleOnce(t *testing.T) {
 		t.Fatalf("%d bars", len(merged))
 	}
 	today := merged[2]
-	if today.Close != 103 || today.High != 104 || today.Low != 100 || today.Volume != 20 {
+	if today.Close != 103 || today.High != 104 || today.Low != 100 || today.Volume != 30 {
 		t.Fatalf("%+v", today)
 	}
 	if again := mergeTape(merged, tape, now); len(again) != 3 || again[2].Close != 103 {

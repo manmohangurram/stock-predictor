@@ -9,7 +9,7 @@
   <a href="https://github.com/manmohangurram/stock-predictor/actions/workflows/docker-publish.yml"><img src="https://github.com/manmohangurram/stock-predictor/actions/workflows/docker-publish.yml/badge.svg" alt="Docker"></a>
   <a href="https://github.com/manmohangurram/stock-predictor/blob/main/LICENSE"><img src="https://img.shields.io/github/license/manmohangurram/stock-predictor" alt="Licence"></a>
   <a href="https://github.com/manmohangurram/stock-predictor/tags"><img src="https://img.shields.io/github/v/tag/manmohangurram/stock-predictor?label=release" alt="Release"></a>
-  <a href="https://github.com/manmohangurram/stock-predictor/pkgs/container/stock-predictor"><img src="https://img.shields.io/badge/GHCR-linux%2Famd64%20%7C%20linux%2Farm64-blue" alt="Container image"></a>
+  <a href="https://github.com/manmohangurram/stock-predictor/pkgs/container/stock-predictor"><img src="https://img.shields.io/badge/GHCR-linux%2Farm64-blue" alt="Container image"></a>
 </p>
 
 **Stock Predictor** is a self-hosted portfolio ledger for Indian markets. It watches what you hold,
@@ -43,17 +43,18 @@ real model without keeping a key at rest. Development convenience, not a deploym
 - **Decisions need your say-so.** Every suggestion is `pending` until you approve it — with the fill
   you actually got, quantity and price editable — or reject it with a reason. The ledger shows what
   is still under review; approved and rejected live behind a filter.
-- **Rotation.** When a buy is right but the cash is gone, the model may propose a swap: sell
-  something in profit to fund it. One decision with two legs, approved or refused as a unit, and a
-  swap that does not balance is refused before any money moves.
+- **Swaps are book decisions.** A stock plan may sell one holding to fund another in one group,
+  approved or refused as a unit, and a swap that does not balance is refused before any money
+  moves.
 - **The model sees the book, not one stock.** Every prompt carries the holdings and a plain sentence
   saying what the purse can spend, and once a day two book calls ask separately: `plan_stock_v1` may
   propose up to three **stock** moves that stand or fall together — sell one holding to fund another,
   approved as one plan — and `plan_mf_v1` up to two **fund** moves sized in rupees from the fund
   purse. The rules layer nominates and prices a candidate; it raises no buy of its own, so a stop,
   target or expiry SELL is the only signal written without a model call.
-- **Two pots, one process.** Long-term and trading books with separate capital, separate limits and
-  separate history. Neither can starve the other; the same stock can sit in both.
+- **Three purses, one process.** Long-term stocks, mutual funds and the short-term book each have
+  their own capital and history; the stock and trade books have their own limits. None can starve
+  another, and the same stock can sit in both books.
 - **Stocks and mutual funds, handled as what they are.** Funds are bought at NAV and held — no
   intraday exit exists, so they cannot be filled into the short-term pot, and their table has its own
   columns.
@@ -82,10 +83,11 @@ real model without keeping a key at rest. Development convenience, not a deploym
   their one-minute tape and shown in a **Freshly listed** panel on Watching with their IPO band and
   first-day move. A rise of at least ₹10 since the app last looked asks the short-term plan for a
   normal buy — including issues you never applied to — with the stop under the move it was bought on.
-- **Short-term discovery.** NSE's daily movers (top ten across all securities) are checked on every
-  tick; each name is asked about only when _it_ changed, and the answer is a short-term decision with
-  a horizon and an expiry no longer than a week — and the pass sends **one push per batch**, listing
-  the names with entry, stop and target, so you hear about them without opening the app.
+- **Short-term book.** Once per IST day the app stores NSE's gainers and the Nifty 50's own movers,
+  then the scheduled `plan_trade_v1` call sees the trade purse and those candidates and may propose
+  **0–2 moves** that only make sense together — every buy carries a stop and a target and an expiry
+  no longer than three sessions. The app closes a trade at its stop, target or expiry in its own
+  pending SELL decision, and pushes once per plan.
 - **Everything is a settings row** — budget, limits, model and key, ntfy, polling cadence and an
   HTTP proxy — edited in the UI and applied on the next tick. Four environment variables remain.
 - **Auditable.** Every outbound call stores its prompt and its raw reply; the Audit page renders the
@@ -113,7 +115,7 @@ AMFI (India) ───┤ mutual fund NAV                                       
                           ledger row + one ntfy push (deduplicated)
 ```
 
-Long version, including why the two pots are separate: [`docs/how-it-works.md`](docs/how-it-works.md).
+Long version, including why the three purses are separate: [`docs/how-it-works.md`](docs/how-it-works.md).
 
 ## Getting Started
 
@@ -167,9 +169,10 @@ Four environment variables, and nothing else:
 | `PUBLIC_URL` | _(empty)_                 | The address you reach it at, for the deep link on a notification |
 | `SECRET_KEY` | _(key file)_              | 32 bytes that encrypt the stored secrets: `openssl rand -hex 32` |
 
-Budget, currency, the two pots' limits, the model provider and its key, ntfy, the polling cadence and
-the proxy are **settings rows edited in the UI**, applied on the next tick. Provider keys, the ntfy
-token and the proxy password are encrypted at rest.
+Budget, currency, the three purses' settings, the limits, the model provider and its key, ntfy/PushGo,
+the polling cadence, plan run times and the proxy are **settings rows edited in the UI**, applied on
+the next tick. Provider keys, the ntfy token, the PushGo secrets and the proxy URL are encrypted at
+rest.
 
 Full reference — every setting, the proxy, the secrets, the risk limits, the provider table:
 [`docs/configuration.md`](docs/configuration.md). Every endpoint, and which the UI uses:
@@ -214,7 +217,7 @@ including the provider key, the ntfy token and the proxy password -- **written b
 A key cannot mint or list keys, so a token cannot extend itself. Every tool call is recorded, and
 revoking is one click on the same tab.
 
-Keys guard `/mcp` only. The web UI and `/api/...` are unchanged.
+Keys guard `/mcp` only. The web UI and `/api/...` use the admin session token from `/api/auth/login`.
 
 ## Development
 
@@ -242,9 +245,11 @@ Spec and plan live in [`docs/superpowers/`](docs/superpowers/), the design syste
 
 ## Security
 
-There is **no authentication**, by design: this is a single-user home tool. Bind it to your LAN or a
-VPN, never port-forward it, and treat the ntfy topic as a secret. Secrets are encrypted at rest, which
-protects a copied database — not a machine. The full note is in
+One admin account guards the app: the first visit sets its password, the browser holds a short-lived
+access token and a rotating HttpOnly refresh cookie, and every `/api/...` route except health and the
+auth routes refuses an unauthenticated request. MCP clients use separate scoped bearer keys that guard
+`/mcp` only. Put it on a trusted LAN or behind a VPN rather than the open internet. Secrets are
+encrypted at rest, which protects a copied database — not a machine. The full note is in
 [`docs/deployment.md`](docs/deployment.md#security).
 
 ## Limitations worth knowing
@@ -253,9 +258,9 @@ protects a copied database — not a machine. The full note is in
 - **Yahoo and AMFI are unofficial.** A shape change breaks the fetch; the parsers fail loudly rather
   than inventing a number.
 - **The short-term book is a model plan, not a backtested strategy.** Entries come from the day's
-  movers and freshly listed IPOs, carry an expiry of at most three sessions, and stops are advisory
-  between plans.
-- **No stop-loss automation.** The app never trades; it tells you what it would do.
+  movers and freshly listed IPOs, carry an expiry of at most three sessions, and stop, target and
+  expiry exits are emitted as pending SELL decisions on the poll tick.
+- **No order automation.** The app never places a trade; it records the fills you approve.
 - **One process, one SQLite file.** No clustering, no read replicas. That is the point.
 
 ## Licence

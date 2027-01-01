@@ -152,3 +152,21 @@ func TestEnablingAProviderNeedsItsFields(t *testing.T) {
 		t.Fatalf("cfg %+v", cfg)
 	}
 }
+
+func TestTheProviderKeyIsSealedWhenSaved(t *testing.T) {
+	p := pool(t)
+	if err := Seed(p); err != nil {
+		t.Fatal(err)
+	}
+	key := "sk-live-provider-key"
+	if err := SetSettings(p, SettingsPatch{DeepseekKey: &key}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.For(p).Settings.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored["deepseek_key"], key) || !secrets.IsEncrypted(stored["deepseek_key"]) {
+		t.Fatalf("deepseek_key is not sealed: %q", stored["deepseek_key"])
+	}
+}

@@ -2,13 +2,30 @@
 
 CI now scans the Go module graph for known vulnerabilities, the flagged dependencies are current, and a mutual fund picked from search opens its page.
 
+### Added
+
+- **Architecture decision records** in `docs/decisions/` (0001–0016) covering the Go rewrite, SQLite and migrations, repository-owned SQL, transactional money writes, UUIDv7 ids, secrets at rest, DB-only proxy, three purses, the approval queue, auth and MCP keys, provider-agnostic LLM calls, DB settings, scheduled markers, Vue/design tokens and the PR release process.
+- **`GET /api/schedule`** now also returns the configured `plan_times`.
+
 ### Changed
 
 - **CI runs `govulncheck ./...`** in the backend job after `go vet`.
 - **Go directive and dependencies bumped** — Go 1.27.5, `golang.org/x/net` v0.65.0, `github.com/quic-go/quic-go` v0.67.0, `golang.org/x/crypto` v0.61.0 — so the vulnerability scan is clean.
+- **Documentation drift corrected** — the API table lists every route and its real query/body contract, the auth requirement is stated where docs previously claimed no authentication, configuration/deployment/how-it-works/flows/AGENTS match the four env vars, six settings tabs plus Access and Logs, three purses, arm64 image, `.env` reading and POST `/mcp` key scope.
+- **Dead helpers removed** (`internal/api` placeholder vars, unused `api.dashboard` frontend wrapper) and `api.recordTrade` return type / `addWatch` arity aligned with the server.
 
 ### Fixed
 
+- **Concurrent approvals of one decision could post two fills.** `Signals.ApproveTx` now requires `status = 'pending'` inside the fill transaction, so the loser receives a `400` and no money moves twice.
+- **`PATCH /api/positions/{id}` trusted any quantity/state and only posted cash on decreases.** It now validates a positive quantity and `open`/`closed`, and posts a buy or sell cash adjustment for the difference in either direction.
+- **MCP redaction missed provider keys.** Secret-key suffix redaction now covers `*_key`, `*_token`, `*_password` and `*_pass`; storing the DeepSeek key now uses the encrypted secret path immediately rather than waiting for reboot migration.
+- **Bars, indicators and charts mixed tiers.** `Bars.Stored` is daily-only, `Fold` waits for whole bucket groups, `ChartSeries("bucket")` returns the newest buckets, analysis computes indicators from daily+buckets, a flat RSI is neutral 50, ATR uses the prior close on the first bar, and the short card ranges only the newest 252 sessions.
+- **Trade exits missed stop/target and could read the wrong purse.** The trade exit sweep now emits pending trade-mode SELLs for stop, target, fresh-listing SMA10 break and expiry, and the long-book poll filters positions by mode instead of taking a trade position as a long holding.
+- **Plan validation skipped the profit band and limits.** Plan buys are checked against `CheckProfit` and per-trade limits; fund plans no longer hit the stock trade-size ceiling; sells are no longer truncated by the buy exposure cap.
+- **Today's first tape bar lost its volume** when merged into the daily candle; second-round plan failures now close their runs; failed news searches leave the daily marker unset; trade-plan error/refusal paths sweep glances; engine signals use per-instrument history in analysis.
+- **Auth and API edges:** refresh rotation is atomic, login rate limiting uses the real remote address rather than a spoofable trusted header, instrument promote updates name/class, archive/refresh resolve loose symbols, and a fund add cannot bypass the Indian-listing rule.
+- **Dashboard and decisions caching:** the dashboard ETag now covers bars, fingerprints and totals, and the decisions ETag includes cursor/limit so paging cannot answer a stale 304.
+- **Frontend:** stamps/pills/confidence/verdict attributes escape interpolated text; watch rows use a real link instead of a clickable row with a nested button; decision cards fetch live prices in parallel; fill edits preserve the original timestamp unless the date changed; out-of-order responses no longer corrupt decisions/news/ledger paging; Settings keeps per-tab drafts and reports test-notification errors; mobile fill editing is available; news polling no longer resets Load more pages; loading and empty states are distinct; search fields keep focus outlines; the search dialog/combobox has an accessible name and active option; a skip link reaches `#main`; the dashboard uses its ETag and skips fetching while Watching.
 - **Selecting a mutual fund from search answered 404.** A stock picked from search was added to the watch room, which created its instrument row; a fund was not, so its page asked `/api/instruments/{symbol}/analysis` for an instrument that did not exist. The search dialog now adds the fund instrument before opening its page, and `POST /api/instruments` accepts the supplied name for a fund instead of re-querying AMFI or Yahoo.
 - **Deleting an instrument left its Watching-tab rows behind.** Deleting a freshly listed or watched stock removed the instrument but not its `fresh_listings` or `watchlist` row, so the panel still linked to a missing instrument.
 

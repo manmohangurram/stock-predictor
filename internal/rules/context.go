@@ -133,7 +133,7 @@ func ComputeShortContext(bars, intraday []models.Bar, now time.Time) ShortContex
 		tail := bars[len(bars)-14:]
 		sum := 0.0
 		for i := range tail {
-			prevClose := tail[0].Open
+			prevClose := bars[len(bars)-15].Close
 			if i != 0 {
 				prevClose = tail[i-1].Close
 			}
@@ -183,7 +183,7 @@ func ComputeShortContext(bars, intraday []models.Bar, now time.Time) ShortContex
 
 	hi := math.Inf(-1)
 	lo := math.Inf(1)
-	for _, b := range bars {
+	for _, b := range bars[max(0, len(bars)-252):] {
 		hi = math.Max(hi, b.High)
 		lo = math.Min(lo, b.Low)
 	}

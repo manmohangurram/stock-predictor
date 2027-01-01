@@ -1161,10 +1161,14 @@
         border-bottom: 1px solid var(--rule);
     }
     /* No horizontal padding: the typed text starts on the same edge as every row below it. */
+    .dlg-search input:focus-visible {
+        outline: 2px solid var(--rule-focus);
+        outline-offset: 2px;
+        border-radius: 2px;
+    }
     .dlg-search input {
         flex: 1;
         border: 0;
-        outline: 0;
         background: transparent;
         color: var(--ink);
         font-family: var(--font-form);

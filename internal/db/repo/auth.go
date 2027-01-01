@@ -105,32 +105,60 @@ func (a *Auth) InsertRefreshToken(t RefreshToken) error {
 	return err
 }
 
-func (a *Auth) RefreshTokenByHash(hash string) (RefreshToken, bool, error) {
-	var t RefreshToken
+type RotateOutcome struct {
+	AdminID string
+	Found   bool
+	Reused  bool
+	Expired bool
+}
+
+func (a *Auth) RotateRefresh(oldHash string, replacement RefreshToken, now time.Time) (RotateOutcome, error) {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return RotateOutcome{}, err
+	}
+	defer tx.Rollback()
+	var stored RefreshToken
 	var revoked sql.NullString
-	err := a.db.QueryRow(
-		"SELECT id, admin_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ?", hash).
-		Scan(&t.ID, &t.AdminID, &t.ExpiresAt, &revoked)
+	err = tx.QueryRow(
+		"SELECT id, admin_id, expires_at, revoked_at FROM refresh_tokens WHERE token_hash = ?", oldHash).
+		Scan(&stored.ID, &stored.AdminID, &stored.ExpiresAt, &revoked)
 	if err == sql.ErrNoRows {
-		return RefreshToken{}, false, nil
+		return RotateOutcome{}, nil
 	}
 	if err != nil {
-		return RefreshToken{}, false, err
+		return RotateOutcome{}, err
 	}
-	t.Revoked = revoked.Valid
-	return t, true, nil
-}
-
-func (a *Auth) TokenID(hash string) (string, error) {
-	var id string
-	err := a.db.QueryRow("SELECT id FROM refresh_tokens WHERE token_hash = ?", hash).Scan(&id)
-	return id, err
-}
-
-func (a *Auth) RevokeReplaced(id, replacement string, now time.Time) error {
-	_, err := a.db.Exec("UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? WHERE id = ?",
-		tstamp.From(now), replacement, id)
-	return err
+	if revoked.Valid {
+		return RotateOutcome{AdminID: stored.AdminID, Found: true, Reused: true}, nil
+	}
+	if until, perr := time.Parse(time.RFC3339, stored.ExpiresAt); perr == nil && !now.Before(until) {
+		return RotateOutcome{AdminID: stored.AdminID, Found: true, Expired: true}, nil
+	}
+	res, err := tx.Exec(
+		"UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? WHERE id = ? AND revoked_at IS NULL",
+		tstamp.From(now), replacement.ID, stored.ID)
+	if err != nil {
+		return RotateOutcome{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return RotateOutcome{}, err
+	}
+	if n == 0 {
+		return RotateOutcome{AdminID: stored.AdminID, Found: true, Reused: true}, nil
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO refresh_tokens (id, admin_id, token_hash, created_at, expires_at, user_agent)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+		replacement.ID, replacement.AdminID, replacement.TokenHash, replacement.CreatedAt,
+		replacement.ExpiresAt, replacement.UserAgent); err != nil {
+		return RotateOutcome{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RotateOutcome{}, err
+	}
+	return RotateOutcome{AdminID: stored.AdminID, Found: true}, nil
 }
 
 func (a *Auth) Revoke(hash string, now time.Time) error {

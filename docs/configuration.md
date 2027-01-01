@@ -1,9 +1,9 @@
 # Configuration
 
-Everything the app reads, and where to change it. The short version: three environment variables,
+Everything the app reads, and where to change it. The short version: four environment variables,
 and everything else is a settings row edited on the Settings page.
 
-**Three environment variables. Everything else is a settings row, edited in the UI.**
+**Four environment variables. Everything else is a settings row, edited in the UI.**
 
 | Variable     | Default                   | Meaning                                                                                            |
 | ------------ | ------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -24,22 +24,26 @@ variables above are the whole surface.
 Every knob that used to be an environment variable is now a tab on the Settings page, applied
 without a restart — the scheduler reads them at the top of every tick:
 
-| Tab               | What it holds                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| **Money**         | the long-term pot, the short-term pot, the currency                                         |
-| **Risk limits**   | both pots side by side: min and max profit %, smallest and largest trade, one-stock cap     |
-| **Model**         | provider, model, base URL, API key                                                          |
-| **Notifications** | ntfy and PushGo with an On/Off switch each, and a test button                               |
-| **Cadence**       | `POLL_SECS`, `OFF_HOURS_SECS`, `PROMPT_WINDOW_HOURS`, `LLM_DAILY_CAP`, `LLM_MIN_PRICE_MOVE` |
-| **Network**       | the complete proxy URL (credentials encrypted) and a bypass list, with test and remove      |
+| Tab               | What it holds                                                                                                                    |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| **Money**         | the three purses (long-term stock, mutual fund, short-term), the currency and pause windows                                      |
+| **Risk limits**   | both stock/trade limit sets side by side, entry slippage, the ATR limit band and the tax rates                                   |
+| **Model**         | provider, model, base URL, API key                                                                                               |
+| **Notifications** | ntfy and PushGo with an On/Off switch each, and a test button                                                                    |
+| **Cadence**       | poll/off-hours seconds, news poll minutes, prompt window hours, daily call cap, minimum price move, scan filters, plan run times |
+| **Network**       | the complete proxy URL (credentials encrypted) and a bypass list, with test and remove                                           |
 
-| Retired variable              | Now                                                                            |
-| ----------------------------- | ------------------------------------------------------------------------------ |
-| `POLL_SECS`, `OFF_HOURS_SECS` | Cadence tab (default 900 s / 7200 s)                                           |
-| `LLM_MIN_PRICE_MOVE`          | Cadence tab (default 2.0) — below this move, and with no new headline, no call |
-| `LLM_DAILY_CAP`               | Cadence tab (default 200 calls)                                                |
-| `PROMPT_WINDOW_HOURS`         | Cadence tab (default 4 hours of tape)                                          |
-| `DEEPSEEK_BASE_URL`           | gone — the Model tab's Base URL, or the provider's default                     |
+The Settings rail also routes **Access** (`/settings/access`, the admin password, MCP keys and live
+sessions) and **Logs** (`/settings/logs`, recent MCP tool calls).
+
+| Retired variable              | Now                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------- |
+| `POLL_SECS`, `OFF_HOURS_SECS` | Cadence tab (default 900 s / 7200 s)                                                        |
+| `LLM_MIN_PRICE_MOVE`          | Cadence tab (default 2.0) — below this move, and with no new headline, no call              |
+| `LLM_DAILY_CAP`               | Cadence tab (default 200 calls)                                                             |
+| `LLM_MAX_SILENCE_SECS`        | retired — no silent-gap call; per-stock calls follow the gate and the book plans their slot |
+| `PROMPT_WINDOW_HOURS`         | Cadence tab (default 4 hours of tape)                                                       |
+| `DEEPSEEK_BASE_URL`           | gone — the Model tab's Base URL, or the provider's default                                  |
 
 If one of those is still set, the app logs a warning at boot and ignores it. That is deliberate: a
 silently ignored `POLL_SECS=600` costs an evening of wondering why nothing changed.
@@ -47,8 +51,9 @@ silently ignored `POLL_SECS=600` costs an evening of wondering why nothing chang
 ### The proxy
 
 One proxy for all outbound traffic — market data, the model API and phone pushes. It lives in the
-settings, so **the environment is never consulted**: the client is built with `no_proxy()` first,
-which is what stops `HTTP_PROXY` from quietly outranking what the page says.
+settings, so **the environment is never consulted**: `internal/httpx` builds the one transport with
+`Proxy` set only from the stored setting (nil for direct), which is what stops `HTTP_PROXY` from
+quietly outranking what the page says.
 
 Paste the complete URL, credentials included — they are sent as a proxy authorization header:
 
@@ -69,8 +74,9 @@ proxy URL are stored encrypted with XChaCha20-Poly1305, as `enc:v1:…`. The key
 
 What this buys: a copied `stock-predictor.db`, a backup, or `sqlite3` open in a terminal shows
 ciphertext instead of your keys. What it does **not** buy: protection from anyone who has the data
-directory or `SECRET_KEY` — and it is still not authentication, because this server has none.
-Lose the key and the stored secrets are gone; they are re-entered on the Settings page.
+directory or `SECRET_KEY`. Authentication is a separate layer — one admin account with a
+short-lived access token and a rotating refresh cookie. Lose the key and the stored secrets are gone;
+they are re-entered on the Settings page.
 
 ## Phone notifications
 
@@ -106,11 +112,11 @@ the other, and the notification is only recorded as sent when at least one accep
 From a terminal, the equivalent is:
 
 ```bash
-./target/release/stock-predictor --test-notify
+go run ./cmd/server --test-notify          # or /usr/local/bin/stock-predictor in the image
 ```
 
-The same values can be seeded from `NTFY_TOPIC`, `NTFY_TOKEN`, `NTFY_BASE_URL` and `PUBLIC_URL`
-on first boot; after that the database owns them and edits apply on the next poll.
+The notification settings live only in the database; there is no environment seeding. Edits apply on
+the next poll.
 
 **What gets sent:**
 
@@ -146,7 +152,7 @@ same numbers, so a fallback cannot sneak past them either.
 
 ## Choosing a model provider
 
-**Settings → Model provider.** Any of these, with one key field for whichever is selected:
+**Settings → Model.** Any of these, with one key field for whichever is selected:
 
 | Provider          | Default model      | Notes                                                                                                       |
 | ----------------- | ------------------ | ----------------------------------------------------------------------------------------------------------- |

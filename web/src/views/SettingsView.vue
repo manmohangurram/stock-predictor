@@ -162,14 +162,26 @@ const tab = computed<Tab>(() => {
 const spec = computed(() => TABS.find((t) => t.id === tab.value)!);
 const dirty = computed(() => JSON.stringify(values) !== JSON.stringify(saved.value));
 
+const drafts: Partial<Record<Tab, Record<string, string>>> = {};
+
+function stashDraft(which: Tab): void {
+    if (dirty.value) drafts[which] = { ...values };
+    else delete drafts[which];
+}
+
 function seedTab(): void {
     if (!data.value) return;
     const seeded = seed(tab.value, data.value);
     for (const k of Object.keys(values)) delete values[k];
-    Object.assign(values, seeded);
+    Object.assign(values, drafts[tab.value] ?? seeded);
     saved.value = { ...seeded };
     customOpen.value = {};
     status.value = "";
+}
+
+function resetTab(): void {
+    delete drafts[tab.value];
+    seedTab();
 }
 
 async function load(): Promise<void> {
@@ -199,6 +211,7 @@ async function save(): Promise<void> {
             }
             return;
         }
+        delete drafts[tab.value];
         await load();
         status.value = "Saved.";
     } catch (e) {
@@ -210,10 +223,14 @@ async function save(): Promise<void> {
 
 async function testNotify(): Promise<void> {
     notifyStatus.value = "Sending…";
-    const res = await api.testNotify();
-    notifyStatus.value = res.ok
-        ? "Sent to every enabled service. Check your phone."
-        : `Failed: ${res.body.error ?? "unknown error"}`;
+    try {
+        const res = await api.testNotify();
+        notifyStatus.value = res.ok
+            ? "Sent to every enabled service. Check your phone."
+            : `Failed: ${res.body.error ?? "unknown error"}`;
+    } catch (e) {
+        notifyStatus.value = String(e);
+    }
 }
 
 const isOn = (key: string): boolean => values[key] === "1";
@@ -231,6 +248,7 @@ async function clearProxy(): Promise<void> {
             proxyStatus.value = String(res.body.error ?? "rejected");
             return;
         }
+        delete drafts[tab.value];
         await load();
         proxyStatus.value = "Proxy removed — requests go direct.";
     } catch (e) {
@@ -263,7 +281,10 @@ const tabLabel = (t: (typeof TABS)[number]): string => {
 };
 
 onMounted(load);
-watch(tab, seedTab);
+watch(tab, (_next, prev) => {
+    if (prev) stashDraft(prev);
+    seedTab();
+});
 watch(
     () => route.params.tab,
     (want) => {
@@ -304,7 +325,7 @@ const every = (key: "poll_secs" | "off_hours_secs"): string =>
                             <button
                                 class="d-btn d-btn-sm d-btn-ghost"
                                 type="button"
-                                @click="seedTab"
+                                @click="resetTab"
                             >
                                 Discard
                             </button>

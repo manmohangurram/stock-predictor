@@ -148,6 +148,7 @@ onBeforeUnmount(() => {
 
 <template>
     <div class="app">
+        <a class="skip" href="#main">Skip to content</a>
         <header class="topbar">
             <a class="brand" href="/" aria-label="Stock Predictor, Book">
                 <img src="/favicon.svg" width="30" height="30" alt="" aria-hidden="true" />

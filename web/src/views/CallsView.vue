@@ -388,9 +388,11 @@ watch(() => route.fullPath, load);
                 v-if="!rows.length"
                 :icon="Inbox"
                 :text="
-                    filtered
-                        ? 'No calls match these filters.'
-                        : 'No calls yet. The next scheduled run writes its exchange here.'
+                    !loadedAt
+                        ? 'Reading the audit…'
+                        : filtered
+                          ? 'No calls match these filters.'
+                          : 'No calls yet. The next scheduled run writes its exchange here.'
                 "
             >
                 <button
