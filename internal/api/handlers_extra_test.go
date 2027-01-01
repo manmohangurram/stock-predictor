@@ -198,3 +198,29 @@ func TestAnInstrumentCanStillBeAdded(t *testing.T) {
 		t.Fatalf("adding twice made %d rows", n)
 	}
 }
+
+func TestAMutualFundFromSearchGetsItsInstrumentRow(t *testing.T) {
+	pool, r, _ := setup(t)
+	dead := "http://127.0.0.1:9"
+	if err := rules.SetSettings(pool, rules.SettingsPatch{Proxy: &dead}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := do(t, r, http.MethodPost, "/api/instruments", map[string]any{
+		"code": "0P0000XW77.BO", "name": "Anjali Mutual Fund Direct Growth", "class": "mutual_fund",
+	}, nil)
+	if code != http.StatusOK {
+		t.Fatalf("add fund: %d %s", code, body)
+	}
+	code, body = do(t, r, http.MethodGet, "/api/instruments/0P0000XW77.BO/analysis", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("analysis: %d %s", code, body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	inst, _ := got["instrument"].(map[string]any)
+	if inst["symbol"] != "0P0000XW77.BO" || inst["class"] != "mutual_fund" {
+		t.Fatalf("instrument %v", inst)
+	}
+}
