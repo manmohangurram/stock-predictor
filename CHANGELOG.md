@@ -1,6 +1,6 @@
-## v1.10.5
+## v1.11.0
 
-CI now scans the Go module graph for known vulnerabilities, the flagged dependencies are current, and a mutual fund picked from search opens its page.
+A codebase audit hardens approvals, positions, bars, trade exits and plan validation; the UI fixes escaping, keyboard access, paging and mobile fills; architecture decisions are recorded as ADRs; and the docs now match the current auth, settings and release process.
 
 ### Added
 
