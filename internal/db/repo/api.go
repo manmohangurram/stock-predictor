@@ -273,6 +273,8 @@ func (r *Instruments) DeleteRecords(id, symbol string, cash func(tx *sql.Tx, ref
 	for _, q := range []string{
 		"DELETE FROM trend_candidates WHERE symbol = ?",
 		"DELETE FROM plan_candidates WHERE symbol = ?",
+		"DELETE FROM fresh_listings WHERE symbol = ?",
+		"DELETE FROM watchlist WHERE symbol = ?",
 	} {
 		if _, err := tx.Exec(q, symbol); err != nil {
 			return err

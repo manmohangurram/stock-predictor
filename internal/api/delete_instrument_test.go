@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
@@ -105,5 +106,37 @@ func TestDeletingAHeldStockIsRefused(t *testing.T) {
 	}
 	if held != 10 {
 		t.Fatalf("a refused delete still moved the position: %v held", held)
+	}
+}
+
+func TestDeletingAnInstrumentClearsItsPanelRows(t *testing.T) {
+	pool, r, _ := setup(t)
+	now := time.Now().UTC()
+	if _, err := pool.Exec(
+		`INSERT INTO fresh_listings (symbol, name, listed_on, open_price, last_price, price_at,
+            last_looked, updated_at)
+         VALUES ('INFY.NS', 'Infosys', '2026-12-28', 100, 101, ?, 100, ?)`,
+		now.Format(time.RFC3339), now.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(
+		`INSERT INTO watchlist (id, symbol, name, added_at, lease_until)
+         VALUES ('01a2ce00-0000-7000-8000-000000000001', 'INFY.NS', 'Infosys', ?, ?)`,
+		now.Format(time.RFC3339), now.Add(24*time.Hour).Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	code, body := do(t, r, http.MethodDelete, "/api/instruments/INFY.NS/records", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	var fresh, watched int
+	if err := pool.QueryRow("SELECT COUNT(*) FROM fresh_listings WHERE symbol = 'INFY.NS'").Scan(&fresh); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow("SELECT COUNT(*) FROM watchlist WHERE symbol = 'INFY.NS'").Scan(&watched); err != nil {
+		t.Fatal(err)
+	}
+	if fresh != 0 || watched != 0 {
+		t.Fatalf("deleted instrument still on the panels: %d fresh, %d watched", fresh, watched)
 	}
 }

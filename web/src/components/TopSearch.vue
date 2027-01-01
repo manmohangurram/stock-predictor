@@ -2,13 +2,14 @@
 /**
  * The app's only door. An icon in the top bar opens one dialog; a query answers from two places —
  * the market for instruments, the local copy of NSE's list for issues — and each result knows where
- * it leads: a stock goes to its page, an issue to the form.
+ * it leads: a stock is watched on the way, a fund is added, an issue goes to the form.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Search } from "lucide-vue-next";
 import { useRouter } from "vue-router";
 import { api, type Hit, type IpoHit } from "../api";
 import { prettyName } from "../format";
+import { ensureSearchHit } from "../search-add";
 
 type Option =
     | { kind: "instrument"; hit: Hit }
@@ -141,15 +142,7 @@ async function choose(option: Option | undefined): Promise<void> {
             return;
         }
         const hit = option.hit;
-        if (hit.class === "stock" && !watched.value.has(hit.code)) {
-            try {
-                await api.addWatch(hit.code, hit.name, hit.class);
-            } catch (e) {
-                // An active instrument is refused, and that is fine: its page is what we want.
-                const text = String(e);
-                if (!text.toLowerCase().includes("in the book")) throw e;
-            }
-        }
+        await ensureSearchHit(hit, watched.value);
         close();
         await router.push(`/i/${encodeURIComponent(hit.code)}`);
     } catch (e) {

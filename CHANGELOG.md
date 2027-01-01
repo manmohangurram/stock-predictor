@@ -1,11 +1,16 @@
 ## v1.10.5
 
-CI now scans the Go module graph for known vulnerabilities, and the flagged dependencies are current.
+CI now scans the Go module graph for known vulnerabilities, the flagged dependencies are current, and a mutual fund picked from search opens its page.
 
 ### Changed
 
 - **CI runs `govulncheck ./...`** in the backend job after `go vet`.
 - **Go directive and dependencies bumped** — Go 1.27.5, `golang.org/x/net` v0.65.0, `github.com/quic-go/quic-go` v0.67.0, `golang.org/x/crypto` v0.61.0 — so the vulnerability scan is clean.
+
+### Fixed
+
+- **Selecting a mutual fund from search answered 404.** A stock picked from search was added to the watch room, which created its instrument row; a fund was not, so its page asked `/api/instruments/{symbol}/analysis` for an instrument that did not exist. The search dialog now adds the fund instrument before opening its page, and `POST /api/instruments` accepts the supplied name for a fund instead of re-querying AMFI or Yahoo.
+- **Deleting an instrument left its Watching-tab rows behind.** Deleting a freshly listed or watched stock removed the instrument but not its `fresh_listings` or `watchlist` row, so the panel still linked to a missing instrument.
 
 ---
 

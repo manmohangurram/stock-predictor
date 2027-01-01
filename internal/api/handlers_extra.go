@@ -103,31 +103,35 @@ func addInstrument(c *gin.Context, st *AppState) {
 	name := code
 	if body.Class != nil && *body.Class == "mutual_fund" {
 		class = models.ClassMutualFund
-		var hit *market.Hit
-		if text := st.AMFIText(); text != nil {
-			hit = market.AMFIByCode(*text, code)
-		}
-		if hit != nil {
-			name = hit.Name
+		if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
+			name = strings.TrimSpace(*body.Name)
 		} else {
-			known, _ := market.Search(client, code, nil)
-			found := false
-			for _, h := range known {
-				if strings.EqualFold(h.Code, code) {
-					name = h.Name
-					found = true
-					break
+			var hit *market.Hit
+			if text := st.AMFIText(); text != nil {
+				hit = market.AMFIByCode(*text, code)
+			}
+			if hit != nil {
+				name = hit.Name
+			} else {
+				known, _ := market.Search(client, code, nil)
+				found := false
+				for _, h := range known {
+					if strings.EqualFold(h.Code, code) {
+						name = h.Name
+						found = true
+						break
+					}
+				}
+				if !found {
+					respondErr(c, badRequest(fmt.Sprintf(
+						"%s is not in the AMFI scheme list and is not a Yahoo symbol — search for the fund by name and pick a suggestion",
+						code)))
+					return
 				}
 			}
-			if !found {
-				respondErr(c, badRequest(fmt.Sprintf(
-					"%s is not in the AMFI scheme list and is not a Yahoo symbol — search for the fund by name and pick a suggestion",
-					code)))
-				return
-			}
 		}
-	} else if body.Name != nil {
-		name = *body.Name
+	} else if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
+		name = strings.TrimSpace(*body.Name)
 	} else if hits, serr := market.Search(client, market.NewsQuery(code), nil); serr == nil {
 		// A symbol is not a name: the ledger reads better with the one Yahoo knows.
 		for _, h := range hits {
