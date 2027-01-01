@@ -1,50 +1,52 @@
 # How it decides
 
-The pipeline, the two pots, and why the two books are separate even for the same symbol.
+The pipeline, the three purses, and why the stock and short-term books are separate even for the
+same symbol.
 
-- **Tracks a real portfolio** across stocks, mutual funds and IPO applications, with two
-  independent pots (long-term and trading) that never draw on each other.
+- **Tracks a real portfolio** across stocks, mutual funds and IPO applications, with three
+  independent purses — long-term stocks, mutual funds and the short-term book — that never draw on
+  each other.
 - **Keeps a permanent record**: every buy and sell is a row in `trades`, with the market close on
   the day of the fill, and realised profit/loss computed at sale time. Older fills can be
   backdated.
-- **Suggests decisions with an exit plan.** A buy must carry both a stop and a take-profit, or it
-  is discarded. Every decision shows money at risk, risk per unit and reward:risk, computed from
+- **Suggests decisions with an exit plan.** A stock buy must carry both a stop and a take-profit, or
+  it is discarded. Every decision shows money at risk, risk per unit and reward:risk, computed from
   the validated levels rather than reported by the model.
 - **Respects your budget.** Spend is capped by the ledger; a signal that would overspend is
   recorded as `BLOCKED` with the shortfall and never pushes a notification.
-- **Knows its own limits.** Each pot has five numbers — minimum and maximum profit, minimum and
-  maximum per trade, and a cap on exposure to any single instrument. They are passed into the
-  prompt and enforced in the validator, so neither the rules nor the model can exceed them.
+- **Knows its own limits.** Each stock/trade limit set has five numbers — minimum and maximum profit,
+  minimum and maximum per trade, and a cap on exposure to any single instrument. They are passed into
+  the prompt and enforced in the validator, so neither the rules nor the model can exceed them.
 - **Explains silence.** Each instrument page shows which rule blocked a trade and with what
   numbers, so an empty ledger is never a mystery.
-- **Pushes to your phone** through ntfy — configured in Settings, testable from the same page,
-  one notification per actionable change and nothing else.
-- **Costs little.** The model is only called when the price moved ₹2, when a new headline
-  arrived, or once an hour; the static prompt block is a cacheable prefix.
+- **Pushes to your phone** through ntfy, PushGo, or both — configured in Settings, testable from the
+  same page, one notification per actionable change or plan and nothing else.
+- **Costs little.** A per-stock model call needs a price move or a new headline, and the daily and
+  scheduled book plans (`plan_stock_v1`, `plan_mf_v1`, `plan_trade_v1`) are asked once per slot; the
+  static prompt block is a cacheable prefix.
 
-Two books, one process. The difference is *capital and rules*, not a different engine.
+Three purses, one process. The difference is _capital and rules_, not a different engine.
 
-| | Long-term | Short-term |
-|---|---|---|
-| Capital | Long-term pot | Its own pot; never draws on the other, and the other never draws on it |
-| Limits | Its own five numbers | Its own five numbers, usually tighter |
-| Holdings | Separate positions, even in the same symbol | Separate positions, even in the same symbol |
-| Mutual funds | Yes — bought at NAV and held | **No**: no intraday exit exists, so the API and the page refuse it |
-| History | Own fills and realised P&L | Own fills and realised P&L |
-| Polling | Same poll, same cadence | Same poll, same cadence |
+|              | Long-term stocks                                                      | Mutual funds                                           | Short-term                                                         |
+| ------------ | --------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------ |
+| Purse        | Long-term stock pot                                                   | Fund pot                                               | Trade pot                                                          |
+| Limits       | Its own five numbers                                                  | No stop/target; no per-trade ceiling (sized in rupees) | Its own five numbers, usually tighter                              |
+| Holdings     | Separate positions, even in the same symbol                           | Separate fund positions                                | Separate positions, even in the same symbol                        |
+| Mutual funds | No                                                                    | Yes — bought at NAV and held                           | **No**: no intraday exit exists, so the API and the page refuse it |
+| History      | Own fills and realised P&L                                            | Own fills and NAV history                              | Own fills and realised P&L                                         |
+| Decision     | Daily `plan_stock_v1` book plan plus per-stock calls on the poll tick | Daily `plan_mf_v1` book plan                           | Scheduled `plan_trade_v1` book plan every 2 hours in session       |
 
-**How the server behaves differently for them:** the poll tick walks the watchlist once and
-evaluates each instrument against the pot it belongs to, using that pot's limits — so a switch to
-the Short-term tab changes which book you see, not how often anything is fetched. Cash, exposure and
-the per-trade caps are computed per pot, which is why a swing trade cannot block a long-term buy.
-Because both live in one process, one instrument can appear in both books with two independent
-positions (the screenshot above shows TCS in the trading book while the long-term book holds it
-separately).
+**How the server behaves differently for them:** the poll tick gathers the active instruments for the
+long-term book using its limits, while the fund and trade books are decided by their own book plans
+from their own purse, candidates and limits. Cash, exposure and the per-trade caps are computed per
+purse, which is why a swing trade cannot block a long-term buy. One instrument can appear in both
+books with two independent positions (for example, a stock held long-term while the trade book holds
+it separately).
 
-**What is *not* different yet, plainly:** there is no separate trading strategy and no candidate
-discovery. Both pots run the same rules (trend, RSI, ATR) and the same prompt, with the trading
-pot distinguished by its capital, its limit set and its own books. A momentum scanner and a
-swing-specific prompt are the missing half of the short-term mode, and they are not built.
+The short-term plan reads the day's NSE movers and freshly listed IPOs, may propose 0–2 moves as one
+group, gives every buy a stop, target and expiry of at most three sessions, and its stop, target and
+expiry exits are recorded as pending SELL decisions on the poll tick. The long-term and fund plans
+are asked once per partition day and may propose moves across the whole book.
 
 ---
 

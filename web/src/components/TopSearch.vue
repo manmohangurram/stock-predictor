@@ -64,6 +64,14 @@ const groups = computed(() => {
 });
 
 const flat = computed(() => groups.value.flatMap((g) => g.options).slice(0, SHOWN));
+const optionId = (o: Option): string => {
+    const key = o.kind === "instrument" ? o.hit.code : o.kind === "issue" ? o.hit.symbol : "new";
+    return `search-opt-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+};
+const activeId = computed(() => {
+    const o = flat.value[active.value];
+    return o ? optionId(o) : undefined;
+});
 const selected = (o: Option): boolean => {
     const at = flat.value[active.value];
     if (!at) return false;
@@ -195,7 +203,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
         <Search :size="16" :stroke-width="1.75" aria-hidden="true" />
     </button>
 
-    <dialog ref="dialog" class="add-dialog" @close="open = false">
+    <dialog ref="dialog" class="add-dialog" aria-label="Search" @close="open = false">
         <div class="add-dialog-body">
             <div class="dlg-search">
                 <input
@@ -205,8 +213,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                     aria-label="Search stocks, funds and issues"
                     placeholder="Infosys, INFY, or an IPO name…"
                     role="combobox"
-                    aria-expanded="true"
+                    :aria-expanded="flat.length > 0"
                     aria-controls="results"
+                    :aria-activedescendant="activeId"
                     :value="query"
                     @input="
                         query = ($event.target as HTMLInputElement).value;
@@ -234,6 +243,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
                                       ? o.hit.symbol
                                       : 'new'
                             "
+                            :id="optionId(o)"
                             class="dlg-opt watch-opt"
                             :class="{ sel: selected(o) }"
                             role="option"

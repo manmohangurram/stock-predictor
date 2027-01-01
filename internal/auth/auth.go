@@ -169,24 +169,33 @@ func Rename(pool *sql.DB, password, username string) (*Admin, error) {
 }
 
 // Issue mints the pair. Only the refresh token is stored, and only as a hash.
-func Issue(pool *sql.DB, key []byte, a *Admin, userAgent string, now time.Time) (Tokens, error) {
-	access, err := IssueAccess(key, a.ID, now)
+func newTokens(key []byte, adminID, userAgent string, now time.Time) (Tokens, repo.RefreshToken, error) {
+	access, err := IssueAccess(key, adminID, now)
 	if err != nil {
-		return Tokens{}, err
+		return Tokens{}, repo.RefreshToken{}, err
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return Tokens{}, err
+		return Tokens{}, repo.RefreshToken{}, err
 	}
 	refresh := base64.RawURLEncoding.EncodeToString(raw)
 	expires := now.Add(RefreshLife)
-	if err := repo.For(pool).Auth.InsertRefreshToken(repo.RefreshToken{
-		ID: ids.New(), AdminID: a.ID, TokenHash: hashToken(refresh), CreatedAt: tstamp.From(now),
+	row := repo.RefreshToken{
+		ID: ids.New(), AdminID: adminID, TokenHash: hashToken(refresh), CreatedAt: tstamp.From(now),
 		ExpiresAt: tstamp.From(expires), UserAgent: userAgent,
-	}); err != nil {
+	}
+	return Tokens{Access: access, AccessExpires: now.Add(AccessLifetime), Refresh: refresh, RefreshExpires: expires}, row, nil
+}
+
+func Issue(pool *sql.DB, key []byte, a *Admin, userAgent string, now time.Time) (Tokens, error) {
+	tokens, row, err := newTokens(key, a.ID, userAgent, now)
+	if err != nil {
 		return Tokens{}, err
 	}
-	return Tokens{Access: access, AccessExpires: now.Add(AccessLifetime), Refresh: refresh, RefreshExpires: expires}, nil
+	if err := repo.For(pool).Auth.InsertRefreshToken(row); err != nil {
+		return Tokens{}, err
+	}
+	return tokens, nil
 }
 
 func IssueAccess(key []byte, adminID string, now time.Time) (string, error) {
@@ -228,33 +237,28 @@ func VerifyAccess(key []byte, token string, now time.Time) (string, error) {
 // Rotate spends the presented refresh token and returns the replacement. A token that has already
 // been spent means the cookie was replayed, so every token of that admin is revoked.
 func Rotate(pool *sql.DB, key []byte, presented, userAgent string, now time.Time) (*Admin, Tokens, error) {
-	stored, ok, err := repo.For(pool).Auth.RefreshTokenByHash(hashToken(presented))
-	if err != nil {
-		return nil, Tokens{}, err
-	}
-	if !ok {
-		return nil, Tokens{}, ErrTokenInvalid
-	}
-	if stored.Revoked {
-		if _, err := repo.For(pool).Auth.RevokeAll(stored.AdminID, now); err != nil {
-			return nil, Tokens{}, err
-		}
-		return nil, Tokens{}, ErrTokenReused
-	}
-	if until, perr := time.Parse(time.RFC3339, stored.ExpiresAt); perr == nil && !now.Before(until) {
-		return nil, Tokens{}, ErrTokenExpired
-	}
 	a, err := Current(pool)
 	if err != nil {
 		return nil, Tokens{}, err
 	}
-	tokens, err := Issue(pool, key, a, userAgent, now)
+	tokens, row, err := newTokens(key, a.ID, userAgent, now)
 	if err != nil {
 		return nil, Tokens{}, err
 	}
-	replacement, _ := repo.For(pool).Auth.TokenID(hashToken(tokens.Refresh))
-	if err := repo.For(pool).Auth.RevokeReplaced(stored.ID, replacement, now); err != nil {
+	outcome, err := repo.For(pool).Auth.RotateRefresh(hashToken(presented), row, now)
+	if err != nil {
 		return nil, Tokens{}, err
+	}
+	switch {
+	case !outcome.Found:
+		return nil, Tokens{}, ErrTokenInvalid
+	case outcome.Reused:
+		if _, err := repo.For(pool).Auth.RevokeAll(outcome.AdminID, now); err != nil {
+			return nil, Tokens{}, err
+		}
+		return nil, Tokens{}, ErrTokenReused
+	case outcome.Expired:
+		return nil, Tokens{}, ErrTokenExpired
 	}
 	return a, tokens, nil
 }

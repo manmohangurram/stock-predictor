@@ -179,7 +179,13 @@ export const escapeHtml = (s: string): string =>
 
 /** Today as a date input wants it: `YYYY-MM-DD`, local. */
 export function today(): string {
-  const d = new Date();
+  return dateInput(new Date());
+}
+
+/** Local calendar day as an input wants it: `YYYY-MM-DD`. */
+export function dateInput(value: string | Date): string {
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.valueOf())) return "";
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

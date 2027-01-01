@@ -109,11 +109,21 @@ func ComputeIndicators(bars []models.Bar) (Indicators, error) {
 // ComputeIndicatorsFrom is ComputeIndicators over the folded series: the newest daily rows, then
 // buckets for everything older. The short indicators can only come from daily rows — RSI and ATR
 // need individual sessions, not means — while the 200-day mean and the 52-week range walk both.
+func bucketSessions(buckets []models.Bucket) int {
+	total := 0
+	for _, b := range buckets {
+		total += b.Sessions
+	}
+	return total
+}
+
 func ComputeIndicatorsFrom(daily []models.Bar, buckets []models.Bucket) (Indicators, error) {
 	if len(daily) < 50 {
 		return Indicators{}, IndicatorError{Msg: fmt.Sprintf("insufficient daily bars: need 50, got %d", len(daily))}
 	}
 	ind := Indicators{
+		Bars:  len(daily) + bucketSessions(buckets),
+		SMA10: meanCloses(daily, len(daily)-MinBars, len(daily)),
 		SMA50: meanCloses(daily, len(daily)-50, len(daily)),
 		RSI14: rsi(daily, 14),
 		ATR14: atr(daily, 14),
@@ -260,6 +270,9 @@ func rsi(bars []models.Bar, period int) float64 {
 		al = (al*float64(period-1) + l) / float64(period)
 	}
 	if al == 0.0 {
+		if ag == 0.0 {
+			return 50.0
+		}
 		return 100.0
 	}
 	rs := ag / al

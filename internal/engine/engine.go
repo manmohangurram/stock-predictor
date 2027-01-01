@@ -159,9 +159,12 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 		return 0, err
 	}
 	stored := 0
+	failed := 0
 	for _, instrument := range instruments {
 		rows, err := deps.NewsSearch(client, instrument.Name, 2)
 		if err != nil {
+			failed++
+			slog.Warn("news search failed", "symbol", instrument.Symbol, "error", err)
 			continue
 		}
 		kept := []models.Headline{}
@@ -181,8 +184,10 @@ func RefreshNews(deps *EngineDeps, now time.Time) (int, error) {
 			return stored, err
 		}
 	}
-	if err := putSetting(repos, "news_search_last", day, now); err != nil {
-		return stored, err
+	if failed == 0 {
+		if err := putSetting(repos, "news_search_last", day, now); err != nil {
+			return stored, err
+		}
 	}
 	return stored, nil
 }
@@ -240,8 +245,9 @@ func refreshWatchedSymbol(deps *EngineDeps, repos *repo.Repos, symbol string, no
 // The morning search walks the book and the watch room: a watched name is an inactive instrument
 // and would otherwise be skipped.
 type newsSubject struct {
-	ID   string
-	Name string
+	ID     string
+	Symbol string
+	Name   string
 }
 
 func newsSubjects(repos *repo.Repos) ([]newsSubject, error) {
@@ -253,7 +259,7 @@ func newsSubjects(repos *repo.Repos) ([]newsSubject, error) {
 	out := []newsSubject{}
 	for _, i := range instruments {
 		seen[i.ID] = true
-		out = append(out, newsSubject{ID: i.ID, Name: i.Name})
+		out = append(out, newsSubject{ID: i.ID, Symbol: i.Symbol, Name: i.Name})
 	}
 	watched, err := repos.NewsInstruments.Watched()
 	if err != nil {
@@ -264,7 +270,7 @@ func newsSubjects(repos *repo.Repos) ([]newsSubject, error) {
 			continue
 		}
 		seen[w.InstrumentID] = true
-		out = append(out, newsSubject{ID: w.InstrumentID, Name: w.Name})
+		out = append(out, newsSubject{ID: w.InstrumentID, Symbol: w.Symbol, Name: w.Name})
 	}
 	return out, nil
 }
@@ -466,6 +472,13 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	case scope.IsTrade():
 		if deps.CandidateBlock != nil {
 			candidates, quotes = deps.CandidateBlock(deps.Pool, deps.Market, deps.Transport, now)
+			if deps.SweepGlances != nil {
+				defer func() {
+					if dropped, err := deps.SweepGlances(deps.Pool); err == nil && dropped > 0 {
+						slog.Info("trade plan swept its glances", "dropped", dropped)
+					}
+				}()
+			}
 		}
 	case scope.IsFund():
 		candidates, err = candidatesForPlan(repos, settings.Currency, scope)
@@ -574,10 +587,6 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 		Purpose:        "plan " + scope.PurseName() + "s",
 	})
 	if err != nil {
-		// A failed call looked at a list too; the glances go back before the error does.
-		if scope.IsTrade() && deps.SweepGlances != nil {
-			_, _ = deps.SweepGlances(deps.Pool)
-		}
 		// A failed call must close its run, or the page shows a spinner that will not stop.
 		if !manual {
 			_ = runs.Fail(deps.Pool, *runID, err.Error())
@@ -609,6 +618,9 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				capLine(available, paused, settings.Currency), limits, candidates+"\n"+asked, fundamentals,
 				wireBlock(deps.Pool, now), available, settings.Currency)
 			if rerr != nil {
+				if !manual {
+					_ = runs.Fail(deps.Pool, *runID, rerr.Error())
+				}
 				return false, "", rerr
 			}
 			slog.Info("plan asked for history", "scope", scope, "names", answer.NeedMore.Symbols)
@@ -623,10 +635,16 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 				Purpose:        "plan " + scope.PurseName() + "s, second look",
 			})
 			if err != nil {
+				if !manual {
+					_ = runs.Fail(deps.Pool, *runID, err.Error())
+				}
 				return false, "", err
 			}
 			answer, err = llm.ParsePlan(reply.Content)
 			if err != nil {
+				if !manual {
+					_ = runs.Fail(deps.Pool, *runID, fmt.Sprintf("the second reply did not parse: %v", err))
+				}
 				return skip("the second reply did not parse")
 			}
 			if answer.NeedMore != nil {
@@ -644,9 +662,6 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 			_ = runs.Finish(deps.Pool, *runID, note, &conversation)
 		}
 		// A trade plan may have looked at twenty tickers to make two moves; the rest are gone.
-		if scope.IsTrade() && deps.SweepGlances != nil {
-			_, _ = deps.SweepGlances(deps.Pool)
-		}
 		return false, note, nil
 	}
 	plan := *answer.Plan
@@ -746,11 +761,6 @@ func planBookWith(deps *EngineDeps, now time.Time, scope llm.Scope, run *string,
 	if scope.IsTrade() && planID != nil {
 		if err := supersedePendingPlans(repos, *planID, now); err != nil {
 			return false, "", err
-		}
-	}
-	if scope.IsTrade() && deps.SweepGlances != nil {
-		if dropped, err := deps.SweepGlances(deps.Pool); err == nil && dropped > 0 {
-			slog.Info("trade plan swept its glances", "dropped", dropped)
 		}
 	}
 	notifyPlan(deps, scope, plan, planID, settings.Currency)
@@ -856,36 +866,57 @@ func DecideOne(deps *EngineDeps, symbol string, now time.Time) (*string, error) 
 	return nil, fmt.Errorf("%s is not an active instrument", symbol)
 }
 
-// The trade book's clock. An idea that has passed its own expiry is closed by the app, not by
+// The trade book's clock. Stop, target and the idea's own expiry are closed by the app, not by
 // the model's opinion of it.
 //
 // One SELL per open position, and none while one is already waiting to be approved.
-func ExpireTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
+func ExitTradePositions(pool *sql.DB, now time.Time) ([]string, error) {
 	repos := repo.For(pool)
-	items, err := repos.Positions.TradeExpiries(now)
+	items, err := repos.Positions.TradeExits(now)
 	if err != nil {
 		return nil, err
 	}
 
 	out := []string{}
 	for _, e := range items {
+		kind, detail := tradeExitReason(e)
+		if kind == "" {
+			continue
+		}
 		reason := mustJSON(map[string]any{
-			"reasons": []string{"the idea's own expiry has passed — neither target nor stop was touched"},
-			"expired": true,
+			"reasons": []string{detail},
+			"kind":    kind,
 		})
-		entry := 0.0
+		entry := e.AvgCost
 		if e.Close != nil {
 			entry = *e.Close
 		}
-		if err := repos.Signals.InsertExpiry(repo.ExpirySignal{
+		if err := repos.Signals.InsertTradeExit(repo.TradeExitSignal{
 			InstrumentID: e.InstrumentID, Qty: e.Qty, Entry: entry,
-			ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now,
+			ValidUntil: now.Add(18 * time.Hour), ReasonJSON: reason, CreatedAt: now, Kind: kind,
 		}); err != nil {
 			return out, err
 		}
-		out = append(out, fmt.Sprintf("%s · %.0f units — %s expired", e.Symbol, e.Qty, e.Name))
+		out = append(out, fmt.Sprintf("%s · %.0f units — %s %s", e.Symbol, e.Qty, e.Name, detail))
 	}
 	return out, nil
+}
+
+func tradeExitReason(e repo.TradeExit) (string, string) {
+	if e.Close != nil && e.Stop != nil && *e.Close < *e.Stop {
+		return "stop", fmt.Sprintf("below its stop %.2f at %.2f", *e.Stop, *e.Close)
+	}
+	if e.Close != nil && e.Target != nil && *e.Close >= *e.Target {
+		return "target", fmt.Sprintf("at or above its target %.2f at %.2f", *e.Target, *e.Close)
+	}
+	if e.Close != nil && e.SMA10 != nil && e.Daily >= rules.MinBars && e.Daily < rules.MediumBars &&
+		*e.Close < *e.SMA10 {
+		return "trend", fmt.Sprintf("below its 10-day mean %.2f at %.2f", *e.SMA10, *e.Close)
+	}
+	if e.Expired {
+		return "expiry", "expired — neither target nor stop was touched"
+	}
+	return "", ""
 }
 
 func PlanTrade(deps *EngineDeps, now time.Time, run *string) (bool, string, error) {
@@ -893,7 +924,7 @@ func PlanTrade(deps *EngineDeps, now time.Time, run *string) (bool, string, erro
 	if err != nil {
 		return false, "", err
 	}
-	lines, err := ExpireTradePositions(deps.Pool, now)
+	lines, err := ExitTradePositions(deps.Pool, now)
 	if err != nil {
 		slog.Warn("expiry sweep failed", "error", err)
 		return planned, note, nil
@@ -904,7 +935,7 @@ func PlanTrade(deps *EngineDeps, now time.Time, run *string) (bool, string, erro
 			Title:     "SELL · " + symbol,
 			Body:      line,
 			Priority:  notify.PriorityHigh,
-			DedupeKey: fmt.Sprintf("expiry-%s-%d", line, now.Unix()/900),
+			DedupeKey: fmt.Sprintf("trade-exit-%s-%d", line, now.Unix()/900),
 			Symbol:    symbol,
 		}
 		if _, err := notify.Dispatch(deps.Pool, deps.Notifier, n); err != nil {
@@ -1221,6 +1252,7 @@ func mergeTape(daily, tape []models.Bar, now time.Time) []models.Bar {
 	synthetic := models.Bar{
 		Ts: today + "T00:00:00.000000000+00:00", Open: today_[0].Open,
 		High: today_[0].High, Low: today_[0].Low, Close: today_[0].Close,
+		Volume: today_[0].Volume,
 	}
 	for _, b := range today_[1:] {
 		if b.High > synthetic.High {
@@ -1771,7 +1803,10 @@ func loadInstruments(repos *repo.Repos) ([]models.Instrument, error) {
 
 // Cap a candidate's size to the pot's limits, or drop it if nothing usable is left.
 func clampToLimits(c models.Candidate, limits rules.Limits, pot, exposure float64) (models.Candidate, bool) {
-	if c.Action != models.ActionBuy && c.Action != models.ActionSell {
+	if c.Action == models.ActionSell {
+		return c, c.Qty > 0
+	}
+	if c.Action != models.ActionBuy {
 		return c, true
 	}
 	maxFill := limits.MaxFill(pot, exposure)
@@ -1780,17 +1815,13 @@ func clampToLimits(c models.Candidate, limits rules.Limits, pot, exposure float6
 	}
 	maxUnits := maxFill / math.Max(c.Entry, 1e-9)
 	if c.Qty > maxUnits {
-		if c.Action == models.ActionSell {
-			c.Qty = math.Min(c.Qty, maxUnits)
-		} else {
-			c.Qty = math.Floor(maxUnits)
-		}
+		c.Qty = math.Floor(maxUnits)
 	}
 	if c.Qty <= 0 {
 		return c, false
 	}
 	// A buy below the minimum is not worth its fees; a sale of a tiny remainder still is.
-	if c.Action == models.ActionBuy && c.Qty*c.Entry < limits.MinTradeAmount {
+	if c.Qty*c.Entry < limits.MinTradeAmount {
 		return c, false
 	}
 	return c, true
@@ -1805,7 +1836,7 @@ func loadTargetProfit(repos *repo.Repos, instrumentID string) (*float64, error) 
 }
 
 func loadPosition(repos *repo.Repos, instrumentID string) (*models.Position, error) {
-	return repos.Positions.OpenFor(instrumentID)
+	return repos.Positions.OpenFor(instrumentID, string(models.ModeLong))
 }
 
 // Refresh the entry on the last signal when it is still a live model decision. Returns false

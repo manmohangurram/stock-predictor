@@ -5,15 +5,15 @@
 # The four environment variables are the only configuration that lives here. Budget, limits, the
 # model and its key, ntfy, polling cadence and the proxy are settings rows edited on the Settings
 # page. Compose substitutes ${…} from a .env file next to this file (see .env.example); the
-# binary itself reads only the process environment and never opens a file.
+# binary reads the process environment and an optional developer .env in its working directory.
 services:
   stock-predictor:
     image: ghcr.io/manmohangurram/stock-predictor:${IMAGE_TAG:-latest}
     container_name: stock-predictor
     restart: unless-stopped
     ports:
-      # LAN only on purpose: there is no authentication. Put it behind a reverse proxy, or publish
-      # to 127.0.0.1, and never forward this port to the internet.
+      # LAN only on purpose: the app has one admin login and MCP keys, not a public deployment.
+      # Bind to 127.0.0.1 or put a reverse proxy in front, and never forward this port to the internet.
       - "${PORT:-8080}:8080"
     environment:
       # BIND (0.0.0.0:8080) and DB_PATH (/data/stock-predictor.db) are set by the image.

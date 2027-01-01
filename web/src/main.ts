@@ -13,10 +13,7 @@ import LogsView from "./views/LogsView.vue";
 import LoginView from "./views/LoginView.vue";
 import SettingsView from "./views/SettingsView.vue";
 
-/**
- * Vue owns the app element and the URL. Until the last page is ported, every route renders through
- * `LegacyView`, which hands the markup to the plain renderers in `renderer.ts`.
- */
+/** Vue owns the app element and the URL; every route is a view, and `api.ts` is the contract. */
 const router = createRouter({
   history: createWebHistory(),
   routes: [

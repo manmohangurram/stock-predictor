@@ -1,8 +1,10 @@
+import { escapeHtml } from "../format";
+
 export type StampKind = "buy" | "sell" | "estimate" | "blocked";
 
 /** Stamps are literal uppercase, not CSS-uppercased: the text must exist in the markup. */
 export const stamp = (kind: StampKind, label: string): string =>
-  `<span class="stamp" data-stamp="${kind}">${label.toUpperCase()}</span>`;
+  `<span class="stamp" data-stamp="${kind}">${escapeHtml(label.toUpperCase())}</span>`;
 
 /** The tone an action is printed in. One map, so a BUY looks the same on every page. */
 export const toneOf = (action: string): StampKind =>
@@ -22,7 +24,8 @@ export const pill = (
   tone: "ok" | "todo" | "running" | "done" | "failed" | "graphite" | "",
   label: string,
   title = "",
-): string => `<span class="pill ${tone}"${title ? ` title="${title}"` : ""}>${label}</span>`;
+): string =>
+  `<span class="pill ${tone}"${title ? ` title="${escapeHtml(title)}"` : ""}>${escapeHtml(label)}</span>`;
 
 /** Approved reads as done, rejected as a to-do, pending as plain. */
 export const statusPill = (status: string): string =>

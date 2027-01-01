@@ -38,7 +38,7 @@ describe("ensureSearchHit", () => {
   it("watches an unwatched stock and skips one already watched", async () => {
     const stock = hit({ code: "INFY.NS", class: "stock", venue: "NSE" });
     await ensureSearchHit(stock, new Set());
-    expect(api.addWatch).toHaveBeenCalledWith("INFY.NS", stock.name, "stock");
+    expect(api.addWatch).toHaveBeenCalledWith("INFY.NS", stock.name);
     vi.clearAllMocks();
     await ensureSearchHit(stock, new Set(["INFY.NS"]));
     expect(api.addWatch).not.toHaveBeenCalled();

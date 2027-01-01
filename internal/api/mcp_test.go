@@ -422,3 +422,25 @@ func containsName(names []string, want string) bool {
 	}
 	return false
 }
+
+func TestMCPAuditRedactsProviderKeys(t *testing.T) {
+	got := redact(map[string]any{
+		"deepseek_key": "sk-live", "openai_key": "sk-openai", "gemini_key": "gm",
+		"custom_key": "ck", "some_new_token": "tok", "proxy_password": "pw", "poll_secs": 300,
+	})
+	fields, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("redact returned %T", got)
+	}
+	for key, value := range fields {
+		if key == "poll_secs" {
+			if value != float64(300) {
+				t.Fatalf("non-secret changed: %v", fields)
+			}
+			continue
+		}
+		if value != "redacted" {
+			t.Fatalf("%s leaked as %v", key, value)
+		}
+	}
+}

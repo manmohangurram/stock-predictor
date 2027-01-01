@@ -80,8 +80,9 @@ func addInstrument(c *gin.Context, st *AppState) {
 		respondErr(c, badRequest("code is required"))
 		return
 	}
+	isFund := body.Class != nil && *body.Class == "mutual_fund"
 	indianListing := strings.HasSuffix(code, ".NS") || strings.HasSuffix(code, ".BO") ||
-		(body.Class != nil && *body.Class == "mutual_fund")
+		(isFund && allDigits(code))
 	if !indianListing {
 		respondErr(c, badRequest(fmt.Sprintf(
 			"%s is not an Indian listing — add an NSE (.NS) or BSE (.BO) symbol, or a fund by its AMFI code",
@@ -101,7 +102,7 @@ func addInstrument(c *gin.Context, st *AppState) {
 
 	class := models.ClassStock
 	name := code
-	if body.Class != nil && *body.Class == "mutual_fund" {
+	if isFund {
 		class = models.ClassMutualFund
 		if body.Name != nil && strings.TrimSpace(*body.Name) != "" {
 			name = strings.TrimSpace(*body.Name)
@@ -187,6 +188,9 @@ func addOrPromote(st *AppState, code, class, name string) (string, string, error
 
 func refreshInstrument(c *gin.Context, st *AppState) {
 	symbol := c.Param("symbol")
+	if resolved, err := st.Repo.Instruments.Symbol(symbol); err == nil {
+		symbol = resolved
+	}
 	id, classRaw, active, err := st.Repo.Instruments.RefreshInfo(symbol)
 	if err == sql.ErrNoRows {
 		respondErr(c, notFound("no instrument "+symbol))
@@ -489,7 +493,11 @@ func marketState(c *gin.Context, st *AppState) {
 	minutes := ist.Hour()*60 + ist.Minute()
 
 	// Only a traded price says the exchange is working; a fund NAV is published after the close.
-	latest, _ := st.Repo.Bars.LastStockTs()
+	latest, lerr := st.Repo.Bars.LastStockTs()
+	if lerr != nil {
+		respondErr(c, internalErr(lerr))
+		return
+	}
 	pricedToday := false
 	if latest.Valid {
 		if d, err := time.Parse(time.RFC3339, latest.String); err == nil {
@@ -677,7 +685,8 @@ func scheduleView(c *gin.Context, st *AppState) {
 	ipoNextAt := tstamp.From(ipoNext)
 
 	c.JSON(http.StatusOK, gin.H{
-		"now": tstamp.From(now),
+		"now":        tstamp.From(now),
+		"plan_times": sched,
 		"prompts": []gin.H{
 			entry("plan_stock", "Stock plan", ruleText(sched.Stock), one(sched.Stock, markerText("stock_plan_last"))),
 			entry("plan_fund", "Fund plan", ruleText(sched.Fund), one(sched.Fund, markerText("mf_plan_last"))),
@@ -723,5 +732,3 @@ func hhmm(t string) string {
 }
 
 func jsonUnmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
-
-var _ = models.ModeLong

@@ -2,9 +2,9 @@
 
 Docker, Compose, a systemd unit, backups, and the container's one sharp edge (uid and `/data`).
 
-The server is a single long-lived process with no session or login: start it and it keeps
-polling. On a home server, either run the container with `restart: unless-stopped` (the Compose
-file does) or a systemd unit:
+The server is a single long-lived process: it keeps polling while the one admin account signs in to
+the UI. On a home server, either run the container with `restart: unless-stopped` (the Compose file
+does) or a systemd unit:
 
 ```ini
 [Unit]
@@ -25,14 +25,13 @@ WantedBy=multi-user.target
 
 What survives a restart: everything in the database. What does not: nothing that matters — the
 poll loop restarts on its own schedule and the next tick resumes where the last one stopped. A
-Yahoo outage, a failed model call or an unreachable ntfy is logged and retried on the next tick
+Yahoo outage, a failed model call or an unreachable push service is logged and retried on the next tick
 rather than stopping the loop.
 
 ## Self-hosting with Docker
 
-One published image, one way to publish it: a `v*` tag builds `linux/amd64` and `linux/arm64` on
-native runners and merges them into a single manifest, so the same tag runs on a laptop and a Pi.
-The image is never built from `main`.
+One published image, one way to publish it: a `v*` tag builds `linux/arm64` on a native arm64
+runner and pushes it under that tag and `latest`. The image is never built from `main`.
 
 ### Docker Compose (recommended)
 
@@ -58,7 +57,7 @@ services:
 
 The container runs as **root**, like the sibling financer image, because a bind mount of `./data`
 must work whatever uid owns it on the host. A fixed unprivileged uid is the tidier choice until
-that uid does not match your directory — which is exactly how *unable to open database file* starts.
+that uid does not match your directory — which is exactly how _unable to open database file_ starts.
 Root inside a container only sees the mounted directory, but it is still worth knowing.
 
 `128m` is comfortable rather than tight: this process sits at about 21 MB resident with a 250-bar
@@ -93,8 +92,9 @@ Not required for correctness, and deliberately so:
 ### Environment declarations
 
 The **app** reads four variables. Compose substitutes `${…}` from a `.env` file next to
-`docker-compose.yml` — that is Compose's feature, not the app's: the binary itself reads only the
-process environment and never opens a file.
+`docker-compose.yml` — that is Compose's feature, not the app's. The binary itself reads the process
+environment and, if present in its working directory, a developer `.env` (which never overrides an
+already-exported variable and is not shipped in the image).
 
 ```sh
 # .env — for docker compose, next to docker-compose.yml (mode 0600). Copy .env.example.
@@ -102,13 +102,13 @@ SECRET_KEY=    # openssl rand -hex 32 — encrypts the stored secrets
 PUBLIC_URL=http://192.168.1.10:8080
 ```
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `BIND` | `127.0.0.1:8080` | Listen address. The image sets `0.0.0.0:8080`. |
-| `DB_PATH` | `data/stock-predictor.db` | SQLite file. The image sets `/data/stock-predictor.db`. |
-| `PUBLIC_URL` | *(empty)* | The address the app is reachable at, for the deep link on a notification. |
-| `SECRET_KEY` | *(key file)* | 32 bytes, 64 hex characters or base64, encrypting stored secrets. |
-| `TZ` | `UTC` | The container clock's zone. Cosmetic: the NSE window is IST and storage is UTC. |
+| Variable     | Default                   | Meaning                                                                         |
+| ------------ | ------------------------- | ------------------------------------------------------------------------------- |
+| `BIND`       | `127.0.0.1:8080`          | Listen address. The image sets `0.0.0.0:8080`.                                  |
+| `DB_PATH`    | `data/stock-predictor.db` | SQLite file. The image sets `/data/stock-predictor.db`.                         |
+| `PUBLIC_URL` | _(empty)_                 | The address the app is reachable at, for the deep link on a notification.       |
+| `SECRET_KEY` | _(key file)_              | 32 bytes, 64 hex characters or base64, encrypting stored secrets.               |
+| `TZ`         | `UTC`                     | The container clock's zone. Cosmetic: the NSE window is IST and storage is UTC. |
 
 The app also serves an icon set (`favicon.svg`, `icon-192.png`, `icon-512.png`,
 `apple-touch-icon.png`, `manifest.webmanifest`) so "Add to Home Screen" gives you the real icon and a
@@ -146,17 +146,20 @@ commits in `-wal` beside it.
 
 ## Security
 
-There is **no authentication**, by design: this is a single-user home tool. It binds to `127.0.0.1`
-locally and to the container's network in Docker. Put it on a trusted LAN or behind a VPN, never
-port-forward it to the internet, and treat the ntfy topic name as a secret — anyone who knows it can
-read your notifications.
+Access is guarded by one admin account: the first visit sets its password, `/api/auth/login` returns a
+short-lived access token and sets a rotating HttpOnly refresh cookie, and every `/api/...` route except
+health and the auth routes requires the token. MCP clients use scoped bearer keys that guard `/mcp`
+only. It still binds to `127.0.0.1` locally and to the container's network in Docker; put it on a
+trusted LAN or behind a VPN, never port-forward it to the internet, and treat the ntfy topic name as
+a secret — anyone who knows it can read your notifications.
 
 Provider keys, the ntfy token and the proxy password are encrypted at rest (XChaCha20-Poly1305, key
 from `SECRET_KEY`). That protects a copied `stock-predictor.db`, a backup, or `sqlite3` open in a
 terminal. It does **not** protect a machine someone already has, and it is not authentication.
 
-If you run it behind the bundled Compose file, no port is published at all: the container is reachable
-only through the `proxy` network. Add `ports: ["8080:8080"]` only for a LAN trial.
+The bundled Compose file publishes `${PORT:-8080}:8080`, so binding the host port to `127.0.0.1` (or
+firewalling it) is what keeps it off other networks. Change the `ports:` mapping to `127.0.0.1::8080`
+if only the host should reach it.
 
 ---
 

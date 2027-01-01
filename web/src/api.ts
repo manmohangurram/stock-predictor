@@ -568,13 +568,10 @@ const json = (body: unknown): RequestInit => ({
 export async function dashboardCached(
   mode: Mode,
   etag: string | null,
-  decisions: "pending" | "approved" | "rejected" | "all" = "pending",
 ): Promise<{ notModified: boolean; data?: Dashboard; etag?: string }> {
   const headers: Record<string, string> = {};
-  // Only the default view is cacheable: a filtered view is a different question.
-  if (etag && decisions === "pending") headers["if-none-match"] = etag;
-  const q = `mode=${mode}${decisions === "pending" ? "" : `&decisions=${decisions}`}`;
-  const r = await sendRaw(`/api/dashboard?${q}`, { headers });
+  if (etag) headers["if-none-match"] = etag;
+  const r = await sendRaw(`/api/dashboard?mode=${mode}`, { headers });
   if (r.status === 304) return { notModified: true };
   if (!r.ok) throw new Error(`dashboard: ${r.status}`);
   return {
@@ -690,13 +687,7 @@ export const api = {
     req<{ id: string; revoked: boolean }>(`/api/keys/${id}`, { method: "DELETE" }),
   /** What an assistant asked the book to do, newest first; the server caps it at 5000. */
   mcpCalls: (limit = 200) => req<{ calls: McpCall[] }>(`/api/mcp/calls?limit=${limit}`),
-  dashboard: (
-    mode: Mode = "long",
-    decisions: "pending" | "approved" | "rejected" | "all" = "pending",
-  ) =>
-    req<Dashboard>(
-      `/api/dashboard?mode=${mode}${decisions === "pending" ? "" : `&decisions=${decisions}`}`,
-    ),
+
   /**
    * The review queue on its own endpoint: a status filter, a purse filter and a cursor. The server
    * answers 304 while nothing changed, so a quiet poll costs headers only.
@@ -912,7 +903,7 @@ export const api = {
     at?: string,
     mode: Mode = "long",
   ) =>
-    req<{ ok: boolean; cash: number; realised: number }>(
+    req<{ recorded: boolean; symbol: string }>(
       `/api/instruments/${encodeURIComponent(symbol)}/trades`,
       json({ side, qty, price, at, mode }),
     ),

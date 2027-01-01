@@ -24,7 +24,7 @@ import {
     type SignalRow,
     type Trade,
 } from "../api";
-import { clock, day, dayTime, money, prettyName, today, units } from "../format";
+import { clock, dateInput, day, dayTime, money, prettyName, today, units } from "../format";
 import DeleteInstrument from "../components/DeleteInstrument.vue";
 import PriceChart from "../components/PriceChart.vue";
 import { renderConfidence } from "../components/confidence";
@@ -315,7 +315,7 @@ async function record(): Promise<void> {
 
 /* ---- correcting and deleting a fill -------------------------------------- */
 const editing = ref<string | null>(null);
-const edit = ref({ qty: "", price: "", at: "" });
+const edit = ref({ qty: "", price: "", at: "", original: "" });
 const fillStatus = ref("");
 const armed = ref<string | null>(null);
 
@@ -324,7 +324,8 @@ function openEdit(t: Trade): void {
     edit.value = {
         qty: String(t.qty),
         price: String(t.price),
-        at: t.traded_at.slice(0, 10),
+        at: dateInput(t.traded_at),
+        original: t.traded_at,
     };
     fillStatus.value = "";
 }
@@ -332,11 +333,12 @@ function openEdit(t: Trade): void {
 async function saveEdit(id: string): Promise<void> {
     fillStatus.value = "Saving…";
     try {
+        const unchangedDay = edit.value.at === dateInput(edit.value.original);
         await api.editTrade(id, {
             qty: Number(edit.value.qty),
             price: Number(edit.value.price),
-            at: edit.value.at,
-        } as never);
+            at: unchangedDay ? edit.value.original : edit.value.at,
+        });
         editing.value = null;
         await load();
     } catch (e) {
@@ -808,16 +810,59 @@ const gone = (): void => void router.push("/archived");
                 text="No fills recorded yet — Record a fill posts the trade, the position and the cash together."
             />
             <div v-if="trades.length" class="rows only-mobile">
-                <div v-for="t in trades" :key="t.id" class="row">
-                    <span class="num when">{{ day(t.traded_at) }}</span>
-                    <span class="who">
-                        <span class="pill" :class="t.side === 'buy' ? 'p-b' : 'p-s'">{{
-                            t.side.toUpperCase()
-                        }}</span>
-                        {{ units(t.qty) }} @ {{ money(t.price) }}
-                    </span>
-                    <b class="num">{{ money(t.qty * t.price) }}</b>
-                </div>
+                <template v-for="t in trades" :key="t.id">
+                    <div class="row trade-row">
+                        <span class="num when">{{ day(t.traded_at) }}</span>
+                        <span class="who">
+                            <span class="pill" :class="t.side === 'buy' ? 'p-b' : 'p-s'">{{
+                                t.side.toUpperCase()
+                            }}</span>
+                            {{ units(t.qty) }} @ {{ money(t.price) }}
+                        </span>
+                        <b class="num">{{ money(t.qty * t.price) }}</b>
+                        <button
+                            class="link"
+                            type="button"
+                            :aria-expanded="editing === t.id"
+                            @click="openEdit(t)"
+                        >
+                            Edit
+                        </button>
+                    </div>
+                    <form
+                        v-if="editing === t.id"
+                        class="edit-form mobile-edit"
+                        @submit.prevent="saveEdit(t.id)"
+                    >
+                        <label class="fld"
+                            ><span>Quantity</span
+                            ><input v-model="edit.qty" name="qty" type="number" min="0" step="any"
+                        /></label>
+                        <label class="fld"
+                            ><span>Price</span
+                            ><input
+                                v-model="edit.price"
+                                name="price"
+                                type="number"
+                                min="0"
+                                step="any"
+                        /></label>
+                        <AppDateField v-model="edit.at" :max="today()" />
+                        <button class="d-btn d-btn-xs d-btn-primary" type="submit">Save</button>
+                        <button class="d-btn d-btn-xs" type="button" @click="editing = null">
+                            Cancel
+                        </button>
+                        <button
+                            class="d-btn d-btn-xs danger"
+                            type="button"
+                            :data-armed="armed === t.id"
+                            @click="deleteFill(t.id)"
+                        >
+                            {{ armed === t.id ? "Delete? Click again" : "Delete fill" }}
+                        </button>
+                        <span v-if="fillStatus" class="hint" role="status">{{ fillStatus }}</span>
+                    </form>
+                </template>
             </div>
             <div class="panel-foot">
                 <span class="hint"
@@ -1729,6 +1774,9 @@ const gone = (): void => void router.push("/archived");
     padding: 9px 14px;
     border-top: 1px solid var(--rule-subtle);
     font-size: 11.5px;
+}
+.rows .trade-row {
+    grid-template-columns: 54px minmax(0, 1fr) auto auto;
 }
 .rows .row:first-child {
     border-top: 0;

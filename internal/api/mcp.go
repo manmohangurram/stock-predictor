@@ -166,11 +166,19 @@ func redact(args any) any {
 		return map[string]any{}
 	}
 	for _, secret := range []string{
-		"llm_key", "ntfy_token", "pushgo_password", "pushgo_token", "proxy_url", "proxy_pass",
+		"llm_key", "deepseek_key", "openai_key", "gemini_key", "custom_key",
+		"ntfy_token", "pushgo_password", "pushgo_token", "proxy_url", "proxy_pass",
 		"proxy", "api_key", "token",
 	} {
 		if _, ok := fields[secret]; ok {
 			fields[secret] = "redacted"
+		}
+	}
+	for key := range fields {
+		lower := strings.ToLower(key)
+		if strings.HasSuffix(lower, "_key") || strings.HasSuffix(lower, "_token") ||
+			strings.HasSuffix(lower, "_password") || strings.HasSuffix(lower, "_pass") {
+			fields[key] = "redacted"
 		}
 	}
 	return fields

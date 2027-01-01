@@ -56,10 +56,11 @@ const live = ref<Record<string, number>>({});
 
 onMounted(async () => {
     if (!pending.value || isFund.value) return;
-    for (const l of props.legs) {
-        const price = await livePrice(l.symbol);
-        if (price !== null) live.value[l.symbol] = price;
-    }
+    const symbols = [...new Set(props.legs.map((l) => l.symbol))];
+    const prices = await Promise.all(symbols.map((symbol) => livePrice(symbol)));
+    symbols.forEach((symbol, i) => {
+        if (prices[i] !== null) live.value[symbol] = prices[i]!;
+    });
 });
 
 function open(kind: "approve" | "reject"): void {

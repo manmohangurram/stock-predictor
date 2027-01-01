@@ -13,12 +13,10 @@ import (
 
 	"stock-predictor/internal/db/repo"
 	"stock-predictor/internal/ledger"
-	"stock-predictor/internal/llm"
 	"stock-predictor/internal/market"
 	"stock-predictor/internal/models"
 	"stock-predictor/internal/rules"
 	"stock-predictor/internal/runs"
-	"stock-predictor/internal/schedule"
 	"stock-predictor/internal/tape"
 	"stock-predictor/internal/trades"
 	"stock-predictor/internal/watchlist"
@@ -108,7 +106,11 @@ func dashboardHandler(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err8))
 		return
 	}
-	realised, _ := trades.RealisedIn(st.Pool, mode)
+	realised, err9 := trades.RealisedIn(st.Pool, mode)
+	if err9 != nil {
+		respondErr(c, internalErr(err9))
+		return
+	}
 	c.Header("ETag", etag)
 	c.JSON(http.StatusOK, Dashboard{
 		Currency: settings.Currency, Budget: budget, Committed: committed,
@@ -390,18 +392,11 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 	if err != nil {
 		return nil, internalErr(err)
 	}
-	allSignals := []SignalRow{}
-	for _, mode := range []models.Mode{models.ModeLong, models.ModeTrade} {
-		rows, err := loadSignals(st, mode, "everything")
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range rows {
-			if s.Symbol == symbol {
-				allSignals = append(allSignals, s)
-			}
-		}
+	storedSignals, err := st.Repo.Signals.ForInstrument(inst.ID, 100)
+	if err != nil {
+		return nil, internalErr(err)
 	}
+	allSignals := signalRows(storedSignals)
 	position, err := ledger.OpenPositionFor(st.Pool, symbol)
 	if err != nil {
 		return nil, internalErr(err)
@@ -418,6 +413,11 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 	}
 	out.Trailing1Y = trailingReturn(bars, 365)
 	ind, indErr := rules.ComputeIndicators(bars)
+	if daily, buckets, berr := st.Repo.Bars.DailyWithBuckets(inst.ID, rules.DailyFloor, rules.BucketKeep); berr == nil && len(buckets) > 0 {
+		if from, ferr := rules.ComputeIndicatorsFrom(daily, buckets); ferr == nil {
+			ind, indErr = from, nil
+		}
+	}
 	if s, significant := tape.WeekendEffect(bars); s.N > 0 {
 		out.Weekend = &WeekendStat{N: s.N, Mean: s.Mean, Up: s.Up, Worst: s.Worst, Significant: significant}
 	}
@@ -435,7 +435,10 @@ func buildAnalysis(c *gin.Context, st *AppState, symbol string, full bool) (*Ana
 				State: position.State,
 			}
 		}
-		available, _ := rules.Available(st.Pool)
+		available, aerr := rules.Available(st.Pool)
+		if aerr != nil {
+			return nil, internalErr(aerr)
+		}
 		checks := rules.Diagnose(rules.CandidateInput{
 			Instrument: &models.Instrument{
 				ID: inst.ID, Symbol: inst.Symbol, Class: class, Name: inst.Name,
@@ -514,10 +517,6 @@ func loadHeadlines(st *AppState, instrumentID string, limit int) ([]HeadlineRow,
 	return out, nil
 }
 
-func loadSignals(st *AppState, mode models.Mode, status string) ([]SignalRow, error) {
-	return loadSignalPage(st, mode, status, "", "", false, 50)
-}
-
 // A page of the queue, in creation order, starting below the cursor. The id is the tiebreak inside
 // one instant, so a plan whose legs share a timestamp still pages deterministically. inclusive
 // starts the page at the cursor row itself, which is how a link opens one suggestion.
@@ -532,6 +531,10 @@ func loadSignalPage(st *AppState, mode models.Mode, status, cursorAt, cursorID s
 	if err != nil {
 		return nil, internalErr(err)
 	}
+	return signalRows(stored), nil
+}
+
+func signalRows(stored []repo.QueueSignal) []SignalRow {
 	out := []SignalRow{}
 	for _, q := range stored {
 		class, _ := models.ParseAssetClass(q.Class)
@@ -613,7 +616,7 @@ func loadSignalPage(st *AppState, mode models.Mode, status, cursorAt, cursorID s
 		}
 		out = append(out, r)
 	}
-	return out, nil
+	return out
 }
 
 // A page of the queue plus everything the page needs to draw it in one answer: the status counts
@@ -681,7 +684,7 @@ func decisionsHandler(c *gin.Context, st *AppState) {
 		cursorAt, cursorID, inclusive = anchor.CreatedAt, anchor.ID, true
 	}
 
-	etag, err := decisionsETag(st, mode, status, focus)
+	etag, err := decisionsETag(st, mode, status, focus, cursorAt, cursorID, inclusive, limit)
 	if err != nil {
 		respondErr(c, internalErr(err))
 		return
@@ -867,8 +870,16 @@ func listRuns(c *gin.Context, st *AppState) {
 		respondErr(c, internalErr(err))
 		return
 	}
-	running, _ := runs.Running(st.Pool)
-	today, _ := runs.TodayCount(st.Pool)
+	running, err := runs.Running(st.Pool)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
+	today, err := runs.TodayCount(st.Pool)
+	if err != nil {
+		respondErr(c, internalErr(err))
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"runs": rows, "running": running, "runs_today": today})
 }
 
@@ -877,6 +888,3 @@ func strconvParse(raw string) (int64, error) {
 	_, err := fmt.Sscanf(strings.TrimSpace(raw), "%d", &v)
 	return v, err
 }
-
-var _ = schedule.ISTDay
-var _ = llm.DefaultCallGate

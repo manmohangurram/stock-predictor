@@ -224,3 +224,43 @@ func TestAMutualFundFromSearchGetsItsInstrumentRow(t *testing.T) {
 		t.Fatalf("instrument %v", inst)
 	}
 }
+
+func TestInstrumentAnalysisKeepsItsOwnOlderSignals(t *testing.T) {
+	pool, r, id := setup(t)
+	other := ids.New()
+	if _, err := pool.Exec(
+		`INSERT INTO instruments (id, symbol, class, name, currency, active)
+         VALUES (?, 'TCS.NS', 'stock', 'TCS', 'INR', 1)`, other); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for i := 0; i < 55; i++ {
+		if _, err := pool.Exec(
+			`INSERT INTO signals (id, instrument_id, action, qty, entry, created_at, status, mode)
+             VALUES (?, ?, 'BUY', 1, 100, ?, 'approved', 'long')`,
+			ids.New(), other, now.Add(-time.Duration(i)*time.Minute).Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := pool.Exec(
+			`INSERT INTO signals (id, instrument_id, action, qty, entry, created_at, status, mode)
+             VALUES (?, ?, 'BUY', 1, 100, ?, 'approved', 'long')`,
+			ids.New(), id, now.AddDate(0, 0, -10-i).Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := do(t, r, http.MethodGet, "/api/instruments/INFY.NS/analysis", nil, nil)
+	if code != http.StatusOK {
+		t.Fatalf("%d %s", code, body)
+	}
+	var got struct {
+		Signals []SignalRow `json:"signals"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Signals) != 5 {
+		t.Fatalf("expected the instrument's own five signals, got %d", len(got.Signals))
+	}
+}

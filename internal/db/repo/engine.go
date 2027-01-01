@@ -132,7 +132,7 @@ func (b *Bars) Stored(instrumentID string, limit int) ([]models.Bar, error) {
 	rows, err := b.db.Query(
 		`SELECT ts, COALESCE(open, close), COALESCE(high, close), COALESCE(low, close), close,
                 COALESCE(volume, 0)
-         FROM bars WHERE instrument_id = ? ORDER BY ts DESC LIMIT ?`, instrumentID, limit)
+         FROM bars WHERE instrument_id = ? AND resolution = 'daily' ORDER BY ts DESC LIMIT ?`, instrumentID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -176,29 +176,43 @@ func (b *Bars) DailyBySymbol(symbol string) ([]models.Bar, error) {
 	return out, rows.Err()
 }
 
-type TradeExpiry struct {
+type TradeExit struct {
 	InstrumentID string
 	Symbol       string
 	Name         string
 	Qty          float64
+	AvgCost      float64
+	Stop         *float64
+	Target       *float64
 	Close        *float64
+	Daily        int
+	SMA10        *float64
+	Expired      bool
 }
 
-func (p *Positions) TradeExpiries(now time.Time) ([]TradeExpiry, error) {
+func (p *Positions) TradeExits(now time.Time) ([]TradeExit, error) {
 	rows, err := p.db.Query(
-		`SELECT p.instrument_id, i.symbol, i.name, p.qty,
+		`SELECT p.instrument_id, i.symbol, i.name, p.qty, p.avg_cost, p.stop, p.target,
                 (SELECT b.close FROM bars b WHERE b.instrument_id = p.instrument_id
-                 ORDER BY b.ts DESC LIMIT 1) AS close
+                 ORDER BY b.ts DESC LIMIT 1) AS close,
+                (SELECT COUNT(*) FROM bars b WHERE b.instrument_id = p.instrument_id
+                   AND b.resolution = 'daily') AS daily,
+                (SELECT AVG(b.close) FROM bars b
+                  WHERE b.instrument_id = p.instrument_id AND b.resolution = 'daily'
+                    AND b.ts >= COALESCE((SELECT b2.ts FROM bars b2
+                                           WHERE b2.instrument_id = p.instrument_id
+                                             AND b2.resolution = 'daily'
+                                           ORDER BY b2.ts DESC LIMIT 1 OFFSET 9), '')) AS sma10,
+                EXISTS (
+                    SELECT 1 FROM signals s
+                     WHERE s.instrument_id = p.instrument_id
+                       AND s.mode = 'trade' AND s.action = 'BUY'
+                       AND s.status = 'approved'
+                       AND s.valid_until IS NOT NULL
+                       AND s.valid_until <= ?) AS expired
            FROM positions p
            JOIN instruments i ON i.id = p.instrument_id
           WHERE p.mode = 'trade' AND p.state = 'open'
-            AND EXISTS (
-                SELECT 1 FROM signals s
-                 WHERE s.instrument_id = p.instrument_id
-                   AND s.mode = 'trade' AND s.action = 'BUY'
-                   AND s.status = 'approved'
-                   AND s.valid_until IS NOT NULL
-                   AND s.valid_until <= ?)
             AND NOT EXISTS (
                 SELECT 1 FROM signals s2
                  WHERE s2.instrument_id = p.instrument_id
@@ -209,14 +223,18 @@ func (p *Positions) TradeExpiries(now time.Time) ([]TradeExpiry, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []TradeExpiry{}
+	out := []TradeExit{}
 	for rows.Next() {
-		var e TradeExpiry
-		var close sql.NullFloat64
-		if err := rows.Scan(&e.InstrumentID, &e.Symbol, &e.Name, &e.Qty, &close); err != nil {
+		var e TradeExit
+		var close, stop, target, sma10 sql.NullFloat64
+		if err := rows.Scan(&e.InstrumentID, &e.Symbol, &e.Name, &e.Qty, &e.AvgCost,
+			&stop, &target, &close, &e.Daily, &sma10, &e.Expired); err != nil {
 			return nil, err
 		}
+		e.Stop = nullableFloatPtr(stop)
+		e.Target = nullableFloatPtr(target)
 		e.Close = nullableFloatPtr(close)
+		e.SMA10 = nullableFloatPtr(sma10)
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -236,12 +254,13 @@ func (p *Positions) LongExposure(instrumentID string) (float64, error) {
 	return sum.Float64, err
 }
 
-func (p *Positions) OpenFor(instrumentID string) (*models.Position, error) {
+func (p *Positions) OpenFor(instrumentID, mode string) (*models.Position, error) {
 	var row models.Position
 	var stop, target sql.NullFloat64
 	err := p.db.QueryRow(
 		`SELECT id, instrument_id, qty, avg_cost, stop, target, state FROM positions
-         WHERE instrument_id = ? AND state = 'open' ORDER BY id DESC LIMIT 1`, instrumentID,
+         WHERE instrument_id = ? AND mode = ? AND state = 'open' ORDER BY id DESC LIMIT 1`,
+		instrumentID, mode,
 	).Scan(&row.ID, &row.InstrumentID, &row.Qty, &row.AvgCost, &stop, &target, &row.State)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -428,22 +447,23 @@ func (s *Signals) InsertPlanRefusal(r PlanRefusal) error {
 	return err
 }
 
-type ExpirySignal struct {
+type TradeExitSignal struct {
 	InstrumentID string
 	Qty          float64
 	Entry        float64
 	ValidUntil   time.Time
 	ReasonJSON   string
 	CreatedAt    time.Time
+	Kind         string
 }
 
-func (s *Signals) InsertExpiry(e ExpirySignal) error {
+func (s *Signals) InsertTradeExit(e TradeExitSignal) error {
 	_, err := s.db.Exec(
 		`INSERT INTO signals (id, instrument_id, action, qty, entry, valid_until, reason_json,
                 created_at, mode, kind, status)
-             VALUES (?, ?, 'SELL', ?, ?, ?, ?, ?, 'trade', 'expiry', 'pending')`,
+             VALUES (?, ?, 'SELL', ?, ?, ?, ?, ?, 'trade', ?, 'pending')`,
 		ids.New(), e.InstrumentID, e.Qty, e.Entry, tstamp.From(e.ValidUntil), e.ReasonJSON,
-		tstamp.From(e.CreatedAt),
+		tstamp.From(e.CreatedAt), e.Kind,
 	)
 	return err
 }

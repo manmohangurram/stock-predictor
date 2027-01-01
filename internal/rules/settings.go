@@ -513,7 +513,7 @@ func SetSettings(pool *sql.DB, patch SettingsPatch) error {
 
 	if patch.DeepseekKey != nil {
 		if key := strings.TrimSpace(*patch.DeepseekKey); key != "" {
-			if err := putSetting(pool, "deepseek_key", key); err != nil {
+			if err := secrets.PutSecret(pool, "deepseek_key", key); err != nil {
 				return SettingsError{Code: ErrInvalidAmount}
 			}
 		}
